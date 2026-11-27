@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ogre</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #0d1207; color: #e8ecd8; font: 15px/1.5 system-ui, sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+  #start { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; gap: 14px; padding: 16px; overflow: auto; }
+  [hidden] { display: none !important; }
+  h1 { margin: 0; font-size: 28px; font-weight: 600; }
+  label, button { font: inherit; color: inherit; background: none; border: 1px solid #5d6b3f; border-radius: 6px; padding: 10px 18px; cursor: pointer; }
+  button.primary { background: #b9d36a; border-color: #b9d36a; color: #141a05; font-weight: 600; }
+  label:hover, button:hover { filter: brightness(1.2); }
+  :focus-visible, label:focus-within { outline: 2px solid #e4f2b4; outline-offset: 2px; }
+  label input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  p { margin: 0; max-width: 54ch; color: #a8b08f; }
+  kbd { font: 12px ui-monospace, monospace; border: 1px solid #4f5a37; border-radius: 4px; padding: 1px 5px; }
+  progress { width: min(320px, 80vw); accent-color: #b9d36a; }
+  #status[data-error] { color: #ff9d8a; }
+  #modes { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(14px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; width: min(680px, calc(100vw - 32px)); }
+  #modes.still { opacity: 0; }
+  #modes:hover, #modes:focus-within { opacity: 1; }
+  #modes { transition: opacity .4s; bottom: auto; top: max(14px, env(safe-area-inset-top)); }
+  #modes button[aria-pressed=true] { border-color: #b9d36a; color: #e4f2b4; }
+  #modes button[hidden] { display: none; }
+  #face { position: fixed; right: 16px; top: 76px; width: min(260px, calc(100vw - 32px)); max-height: calc(100vh - 100px); overflow: auto; display: grid; gap: 6px; padding: 14px; border-radius: 8px; background: #11170ae0; border: 1px solid #5d6b3f; box-sizing: border-box; }
+  #faces { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #faces button { padding: 6px; min-height: 40px; }
+  #faces button[aria-pressed=true] { border-color: #b9d36a; color: #e4f2b4; }
+  #face .row { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 8px; border: 0; padding: 0; cursor: default; font-size: 13px; }
+  #face input { position: static; opacity: 1; width: 100%; height: auto; margin: 0; accent-color: #b9d36a; min-height: 28px; }
+  #modes button { background: #11170ac8; padding: 6px 12px; min-height: 44px; }
+</style>
+<!-- Cloudflare Pages adds its analytics script to an explicit body. -->
+<body>
+<canvas id="view" tabindex="0" aria-label="An ogre boss with his creep entourage"></canvas>
+<main id="start">
+  <h1>Ogre</h1>
+  <button id="play" class="primary" hidden>Start</button>
+  <label id="choose">Choose demo folder <input id="folder" type="file" webkitdirectory></label>
+  <p id="need">Needs the unpacked files of NVIDIA's demo. They stay on this computer.</p>
+  <p>An ogre boss with his creep entourage: subdivision surfaces, bump-mapped skin and soft shadows.</p>
+  <p>Left drag turns (and keeps turning when let go), right drag zooms, middle drag pans; the wheel or a pinch zooms too. The menu at the top left works as in the original.</p>
+  <p><kbd>Space</kbd> pause · <kbd>O</kbd> slow motion · <kbd>F</kbd> (held) fast · <kbd>A</kbd> music · <kbd>W</kbd> wireframe · <kbd>M</kbd> sliders · <kbd>L</kbd> move the light · <kbd>C</kbd> camera · <kbd>R</kbd> reset · <kbd>Enter</kbd> full screen</p>
+  <p>NVIDIA's “Ogre” demo (Spellcraft Studio), 2003.</p>
+  <progress id="progress" hidden></progress>
+  <p id="status" role="status"></p>
+</main>
+<script type="module">
+  import init, { WebFiles, WebPlayer } from "./pkg/ogre.js";
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("view");
+  const status = (text, error) => {
+    $("status").textContent = text;
+    $("status").toggleAttribute("data-error", !!error);
+  };
+  const size = () => {
+    const s = window.devicePixelRatio || 1;
+    return [Math.round(canvas.clientWidth * s), Math.round(canvas.clientHeight * s)];
+  };
+  // ?time=&yaw=&pitch=&key= shows one still, for checking frames.
+  const params = new URLSearchParams(location.search);
+  const still = params.has("time");
+  let files = null, player = null;
+
+  // The soundtrack starts from the top whenever the animations do, unless
+  // music is off; slow motion plays it at a quarter of its rate.
+  const sound = {
+    source: null, buffer: null, started: -1, node: null,
+    open() {
+      this.context = new AudioContext();
+      this.buffer = (async () => {
+        try {
+          const data = this.source ? await this.source.arrayBuffer() : await fetch("./local/OgreWurly.flac").then((r) => r.ok ? r.arrayBuffer() : null);
+          return data && await this.context.decodeAudioData(data);
+        } catch { return null; } // The demo goes on without sound.
+      })();
+    },
+    async follow([start, on, paused, rate]) {
+      if (!this.context) return;
+      if (!on) { this.node?.stop(); this.node = null; }
+      if (on && start !== this.started) {
+        this.started = start;
+        this.node?.stop();
+        const buffer = await this.buffer;
+        if (!buffer) return;
+        this.node = new AudioBufferSourceNode(this.context, { buffer });
+        this.node.connect(this.context.destination);
+        this.node.start();
+      }
+      if (this.node) this.node.playbackRate.value = rate;
+      const want = paused || document.hidden ? "suspended" : "running";
+      if (this.context.state !== want && this.wanted !== want) {
+        this.wanted = want;
+        (want === "running" ? this.context.resume() : this.context.suspend()).then(() => { this.wanted = null; });
+      }
+    },
+  };
+
+  function offer() {
+    $("play").hidden = false;
+    $("play").focus();
+    status("");
+    if (still) start();
+  }
+
+  async function start() {
+    if (player) return;
+    // Browsers allow sound only from a click.
+    if (!still) sound.open();
+    $("play").disabled = true;
+    status("Loading…");
+    await new Promise((r) => setTimeout(r));
+    try {
+      [canvas.width, canvas.height] = size();
+      player = await WebPlayer.create(canvas, files);
+    } catch (e) {
+      console.error(e);
+      $("play").disabled = false;
+      return status(`Could not start: ${e.message ?? e}`, true);
+    }
+    status("Preparing graphics…");
+    while (!player.ready()) await new Promise((r) => setTimeout(r, 30));
+    $("start").hidden = true;
+    canvas.focus();
+    run();
+  }
+
+  function run() {
+    let last = size().join(), n = 0;
+    const number = (k) => Number(params.get(k) ?? 0);
+    if (still) player.freeze(number("time"), number("yaw"), number("pitch"), params.get("key") ?? "");
+    const tick = (now) => {
+      const [w, h] = size();
+      if (`${w},${h}` !== last) {
+        last = `${w},${h}`;
+        [canvas.width, canvas.height] = [w, h];
+        player.resize(w, h);
+      }
+      player.frame(now / 1000);
+      if (still) {
+        if (++n < 3) requestAnimationFrame(tick);
+        else document.documentElement.dataset.done = n;
+        return;
+      }
+      sound.follow(player.music());
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    if (still) return;
+    document.addEventListener("visibilitychange", () => sound.follow(player.music()));
+
+    addEventListener("keydown", (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (e.key === "Enter") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+      else if (!player.key(e.key)) return;
+      e.preventDefault();
+    });
+    addEventListener("keyup", (e) => player.key_up(e.key));
+
+    const at = (e) => [e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight];
+    const touches = new Map();
+    const pinch = () => {
+      const [a, b] = [...touches.values()];
+      return Math.hypot(a[0] - b[0], a[1] - b[1]);
+    };
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      touches.set(e.pointerId, at(e));
+      if (touches.size === 1) player.button(e.button, true, ...at(e));
+      else player.button(0, false, ...at(e));
+    });
+    const up = (e) => {
+      if (!touches.delete(e.pointerId)) return;
+      if (touches.size === 0) player.button(e.button < 0 ? 0 : e.button, false, ...at(e));
+    };
+    for (const t of ["pointerup", "pointercancel"]) canvas.addEventListener(t, up);
+    canvas.addEventListener("pointermove", (e) => {
+      if (touches.size === 2 && touches.has(e.pointerId)) {
+        const before = pinch();
+        touches.set(e.pointerId, at(e));
+        return player.zoom((pinch() - before) * 2);
+      }
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, at(e));
+      player.motion(...at(e));
+    });
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); player.zoom(-e.deltaY * 0.002); }, { passive: false });
+    // For automated checks.
+    window.demo = { player };
+  }
+
+  async function take(list) {
+    const found = new WebFiles();
+    for (const f of list) {
+      if (/\.(nmb|dds|tga|txt)$/i.test(f.name)) found.insert(f.webkitRelativePath.split("/").slice(1).join("/"), new Uint8Array(await f.arrayBuffer()));
+      else if (/\.wav$/i.test(f.name)) sound.source = f;
+    }
+    try {
+      found.check();
+    } catch (e) {
+      return status(`That folder will not do: ${e.message ?? e}`, true);
+    }
+    files = found;
+    offer();
+  }
+
+  try {
+    await init();
+  } catch (e) {
+    console.error(e);
+    status(`Could not load the player: ${e.message ?? e}`, true);
+  }
+  $("play").addEventListener("click", start);
+  $("folder").addEventListener("change", (e) => take([...e.target.files]));
+  // Content served with the page: scripts/serve.py locally, or a bundled deployment.
+  const mb = (n) => (n / 1e6).toFixed(1);
+  try {
+    const manifest = await fetch("./local/assets.json", { cache: "no-cache" }).catch(() => null);
+    if (manifest?.ok && manifest.headers.get("content-type")?.includes("json")) {
+      const { files: names, size: total } = await manifest.json();
+      for (const id of ["choose", "need"]) $(id).hidden = true;
+      $("progress").hidden = false;
+      const parts = [];
+      let done = 0;
+      for (const name of names) {
+        const r = await fetch(`./local/${encodeURIComponent(name)}`);
+        if (!r.ok || !r.body) throw new Error(`Asset download failed (${r.status})`);
+        for (const reader = r.body.getReader(); ; ) {
+          const { done: end, value } = await reader.read();
+          if (end) break;
+          parts.push(value);
+          done += value.length;
+          [$("progress").max, $("progress").value] = [total, Math.min(done, total)];
+          status(`Downloading ${mb(done)} of ${mb(total)} MB…`);
+        }
+      }
+      if (done !== total) throw new Error("Incomplete asset download");
+      files = WebFiles.open(new Uint8Array(await new Blob(parts).arrayBuffer()));
+      offer();
+    }
+  } catch (e) {
+    console.error(e);
+    for (const id of ["choose", "need"]) $(id).hidden = false;
+    status(`Download failed: ${e.message ?? e}`, true);
+  }
+  $("progress").hidden = true;
+</script>
+</body>
+</html>
