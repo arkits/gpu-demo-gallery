@@ -17,11 +17,26 @@ fn main() -> Result<(), Error> {
     for l in &s.lights { println!("light {} follow {:?} r {} {}", l.name, l.follow.map(|i| &s.models[i].name), l.inner, l.outer); }
     let mats: Vec<_> = s.materials.iter().filter(|m| m.flags != 0).map(|m| (&m.name, m.flags)).collect();
     println!("material flags {mats:?}");
+    for n in ["spline10_1","spline13","spline11_1"] {
+        if let Some(m) = s.models.iter().find(|m| m.name == n) {
+            let sp = m.spline.as_ref().unwrap();
+            println!("{n}: keys {} segs {} len {} k0 {:?} p(0.5) {:?} world {:?}", sp.keys.len(), sp.segments, sp.length, sp.keys[0], sp.point(0.5), m.world);
+        } else { println!("{n} missing spline") }
+    }
+    for n in ["cube4_1_1", "cube1_1_1_1_1_3"] {
+        let m = s.models.iter().find(|m| m.name == n).unwrap();
+        let c = m.anim.path.as_ref().unwrap();
+        println!("{n} path keys {:?}", c.keys.iter().map(|k| (k.time, k.value)).collect::<Vec<_>>());
+    }
     for t in args[1..].iter().map(|t| t.parse::<f32>().unwrap()) {
         s.update(t);
         let c = &s.camera;
         println!("t={t}: eye {:?} at {:?} fov {}", c.eye, c.at, c.fov);
-        for l in &s.lights { println!("   {} pos {:?} color {:?}", l.name, l.pos, l.color); }
+        for n in ["cube1_1_1_1_1_3","cube1_1_1_1_1_1","null2_1","null3_1","cube4_1_1","expanimnull","plotrecube_1","mlogga_at_1"] {
+            if let Some(m) = s.models.iter().find(|m| m.name == n) { println!("   {n}: {:?} local {:?} rot {:?}", m.world[3], m.trans, m.rot); }
+        }
     }
     Ok(())
 }
+#[allow(dead_code)]
+fn unused() {}

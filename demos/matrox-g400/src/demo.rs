@@ -26,6 +26,9 @@ pub struct Demo {
     still: bool,
     cues: Vec<String>,
     stats: (usize, usize),
+    /// si_Water: the 512x512 reflection and the water's bump map (waterbump.pic).
+    reflection: Option<TextureId>,
+    water_bump: Option<TextureId>,
 }
 
 impl Demo {
@@ -39,7 +42,17 @@ impl Demo {
             };
             tex.push(id);
         }
+        let water_bump = match files.get("waterbump.pic") {
+            Ok(d) if scene.config.bumpmapping => {
+                let (i, _) = crate::image::pic(d)?;
+                let b = crate::scene::bump_map_of(&i);
+                Some(crate::tex::upload_bump(gpu, dev, i.width, i.height, &b))
+            }
+            _ => None,
+        };
         Ok(Self {
+            reflection: None,
+            water_bump,
             scene,
             tex,
             target: None,
@@ -119,7 +132,8 @@ impl Demo {
         dev.set_texture_stage_state(0, d3d::ADDRESS, 1);
         render::background(dev, view);
         dev.set_render_state(d3d::ZFUNC, 4);
-        let gpu = render::Gpu { tex: &self.tex };
+        let tex = self.tex.clone();
+        let gpu = render::Gpu { tex: &tex };
         let mut sorted: Vec<(f32, Option<usize>)> = Vec::new();
         let mut tris = 0;
         let mut drawn = 0;
@@ -149,6 +163,10 @@ impl Demo {
                 drawn += d;
             }
         }
+        if !reflected_only && self.scene.config.water_reflections {
+            self.water(dev, view);
+        }
+        let scene = &mut self.scene;
         // The fire's place in the order, projected with whatever model matrix is current.
         let (p, _) = view.project([10.32, 0.33, -7.7]);
         sorted.push((p[2], None));
@@ -174,6 +192,14 @@ impl Demo {
             self.target = Some(((w, h), dev.render_target(gpu, (w, h))));
         }
         let rt = self.target.unwrap().1;
+        if self.scene.config.water_reflections {
+            // The reflection first, camera flipped through the water (0x453480).
+            let r = *self.reflection.get_or_insert_with(|| dev.render_target(gpu, (512, 512)));
+            dev.set_render_target(Some(r));
+            dev.clear(7, 0xff00_0000, 1.0, 0);
+            let mut mirror = View::new(&self.scene.camera, 512.0, 512.0, true);
+            self.scene_pass(dev, &mut mirror, true);
+        }
         dev.set_render_target(Some(rt));
         dev.clear(7, 0xff00_0000, 1.0, 0);
         let mut view = View::new(&self.scene.camera, w as f32, h as f32, false);
@@ -211,5 +237,78 @@ impl Demo {
         let q = [v(0.0, 0.0, 0.0, 0.0), v(fw, 0.0, 1.0, 0.0), v(fw, fh, 1.0, 1.0), v(0.0, fh, 0.0, 1.0)];
         dev.draw(d3d::TRIANGLELIST, 0x144, Source::Data(&q), Some(&[0, 1, 2, 0, 2, 3]));
         dev.set_render_state(d3d::ZENABLE, 1);
+    }
+
+    /// The water (0x4537c0): its own vertices, the reflection looked up by screen position
+    /// and moved by the scrolling bump map (0x453680).
+    fn water(&mut self, dev: &mut Device, view: &mut View) {
+        let (Some(wi), Some(refl)) = (self.scene.water, self.reflection) else { return };
+        let m = &self.scene.models[wi];
+        let Some(mesh) = &m.mesh else { return };
+        if mesh.vertices.len() > 0x400 {
+            return;
+        }
+        view.set_model(&m.world);
+        let t = self.scene.time;
+        let mut b = render::Batch { v: Vec::new(), flags: Vec::new() };
+        for v in &mesh.vertices {
+            let (p, f) = view.project(v.p);
+            let mut tl = Vertex::screen(p[0], p[1], p[2], 0.5);
+            tl.diffuse = (v.color & 0xffaf_afaf) | 0x00af_afaf;
+            tl.specular = 0xff7f_ffff;
+            let w = t * 0.8 + v.p[0] + v.p[2];
+            tl.uv[0] = [
+                v.p[0] * 0.8 - t * 0.2 + w.sin() * 0.1,
+                v.p[2] * 0.8 - t * 0.2 + w.cos() * 0.1,
+            ];
+            tl.uv[1] = [p[0] / view.w, p[1] / view.h];
+            b.v.push(tl);
+            b.flags.push(f);
+        }
+        let Some((_, idx)) = mesh.groups.first() else { return };
+        let list = render::visible(&b, idx, None);
+        let bump = self.water_bump.filter(|_| self.scene.config.bump_water);
+        dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+        dev.set_render_state(d3d::SRCBLEND, 5);
+        dev.set_render_state(d3d::DESTBLEND, 6);
+        if let Some(bt) = bump {
+            dev.set_texture(0, Some(bt));
+            dev.set_texture_stage_state(0, d3d::COLOROP, d3d::BUMPENVMAP);
+            dev.set_texture_stage_state(0, d3d::COLORARG1, 2);
+            dev.set_texture_stage_state(0, d3d::COLORARG2, 1);
+            dev.set_texture_stage_state(0, d3d::BUMPENVMAT00, 0.35f32.to_bits());
+            dev.set_texture_stage_state(0, d3d::BUMPENVMAT01, 0);
+            dev.set_texture_stage_state(0, d3d::BUMPENVMAT10, 0);
+            dev.set_texture_stage_state(0, d3d::BUMPENVMAT11, 0.35f32.to_bits());
+            dev.set_texture_stage_state(0, d3d::BUMPENVLSCALE, 1.0f32.to_bits());
+            dev.set_texture_stage_state(0, d3d::BUMPENVLOFFSET, 0);
+            dev.set_texture(1, Some(refl));
+            dev.set_texture_stage_state(1, d3d::TEXCOORDINDEX, 1);
+            dev.set_texture_stage_state(1, d3d::COLORARG1, 2);
+            dev.set_texture_stage_state(1, d3d::COLORARG2, 0);
+            dev.set_texture_stage_state(1, d3d::COLOROP, d3d::MODULATE);
+            dev.set_texture_stage_state(1, d3d::ALPHAARG2, 0);
+            dev.set_texture_stage_state(1, d3d::ALPHAOP, d3d::SELECTARG2);
+            dev.set_texture_stage_state(1, d3d::ADDRESS, 3);
+        } else {
+            dev.set_texture(0, Some(refl));
+            dev.set_texture_stage_state(0, d3d::TEXCOORDINDEX, 1);
+            dev.set_texture_stage_state(0, d3d::COLOROP, d3d::MODULATE);
+            dev.set_texture_stage_state(0, d3d::COLORARG1, 2);
+            dev.set_texture_stage_state(0, d3d::COLORARG2, 0);
+        }
+        if !list.is_empty() {
+            dev.draw(d3d::TRIANGLELIST, 0x2c4, Source::Data(&b.v), Some(&list));
+        }
+        dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
+        dev.set_texture(0, None);
+        dev.set_texture_stage_state(0, d3d::COLOROP, d3d::MODULATE);
+        dev.set_texture_stage_state(0, d3d::COLORARG1, 2);
+        dev.set_texture_stage_state(0, d3d::COLORARG2, 0);
+        dev.set_texture_stage_state(0, d3d::TEXCOORDINDEX, 0);
+        dev.set_texture(1, None);
+        dev.set_texture_stage_state(1, d3d::COLOROP, 1);
+        dev.set_texture_stage_state(1, d3d::ALPHAOP, 1);
+        dev.set_texture_stage_state(1, d3d::ADDRESS, 1);
     }
 }

@@ -455,6 +455,10 @@ impl Loader<'_> {
 
 /// Bump differences of a height picture (0x4527a0, format 0xe V8U8): from the red
 /// channel, du = (h - right) / 2, dv = (h - below) / 2, edges repeat.
+pub fn bump_map_of(i: &crate::image::Image) -> Vec<[i8; 2]> {
+    bump_map(i)
+}
+
 fn bump_map(i: &crate::image::Image) -> Vec<[i8; 2]> {
     let (w, h) = (i.width as usize, i.height as usize);
     let at = |x: usize, y: usize| i32::from(i.rgba[(y * w + x) * 4]);
@@ -893,7 +897,9 @@ impl Loader<'_> {
             materials: mats,
             children: Vec::new(),
             trans: [m.translation[0], m.translation[1], -m.translation[2]],
-            rot: [-m.rotation[0], -m.rotation[1], -m.rotation[2]],
+            // si_Model treats the stored angle as radians (x 1/pi x -180), but DKit keeps the
+            // file's degrees: static poses turn by -57.3 times their angle, as in the exe.
+            rot: m.rotation.map(|r| r * 0.318_309_87 * -180.0),
             scale: m.scale,
             anim,
             world: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]],
