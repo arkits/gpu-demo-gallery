@@ -185,7 +185,7 @@
       $("sliders").append(name, input, out);
       inputs.push([input, out, lo, hi]);
     }
-    $("sliders").hidden = false;
+    $("sliders").hidden = !inputs.length;
     const follow = () => {
       inputs.forEach(([input, out, lo, hi], k) => {
         const v = player.slider(k);
