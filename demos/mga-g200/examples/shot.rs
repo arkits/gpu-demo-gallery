@@ -19,12 +19,15 @@ fn main() {
         demo.run_for(t - at);
         at = t;
         eprintln!("{t}: {}", demo.report());
-        dev.begin((w, h));
-        demo.draw(&gpu, &mut dev);
         let tex = gpu.target((w, h), fmt, 1);
-        let mut enc = gpu.device.create_command_encoder(&Default::default());
-        dev.finish(&gpu, &mut demo.c.tex, &mut enc, &tex.create_view(&Default::default()));
-        gpu.queue.submit([enc.finish()]);
+        // Twice, as a frozen browser frame is: undrawn pixels keep the frame.
+        for _ in 0..2 {
+            dev.begin((w, h));
+            demo.draw(&gpu, &mut dev);
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            dev.finish(&gpu, &mut demo.c.tex, &mut enc, &tex.create_view(&Default::default()));
+            gpu.queue.submit([enc.finish()]);
+        }
         let px = gpu.read(&tex);
         let name = if a.len() > 4 { out.replace(".png", &format!("-{t:05.1}.png")) } else { out.clone() };
         let f = std::fs::File::create(&name).unwrap();

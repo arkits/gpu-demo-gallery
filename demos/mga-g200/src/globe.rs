@@ -256,12 +256,14 @@ impl Globe {
         {
             let cm = c.w.cam(self.cam);
             cm.near = 0.0;
+            cm.ratio = 0.0;
             cm.far = 1000.0;
             cm.viewport(0.0, 0.0, 1.0, 1.0);
         }
         for &k in &self.cams {
             let cm = c.w.cam(k);
             cm.near = 0.0;
+            cm.ratio = 0.0;
             cm.far = 1000.0;
             cm.viewport(0.0, 0.0, 1.0, 1.0);
         }

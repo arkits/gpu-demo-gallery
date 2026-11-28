@@ -117,6 +117,10 @@ pub struct Device {
     textures: Vec<Option<GpuTex>>,
     white: GpuTex,
     depth: Option<(wgpu::Texture, (u32, u32))>,
+    /// The picture, kept between frames: the original clears only depth in
+    /// parts of the demo, so what it does not draw keeps older pixels.
+    pic: Option<(wgpu::Texture, (u32, u32))>,
+    blit: Option<wgpu::RenderPipeline>,
     size: (u32, u32),
     cmds: Vec<Cmd>,
 }
@@ -175,6 +179,8 @@ impl Device {
             textures: vec![],
             white,
             depth: None,
+            pic: None,
+            blit: None,
             size: (1, 1),
             cmds: vec![],
         }
@@ -307,7 +313,8 @@ impl Device {
 
     pub fn finish(&mut self, gpu: &Gpu, tex: &mut Textures, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         self.sync_textures(gpu, tex);
-        let size = self.size;
+        let (vx, vy, vw, vh) = self.viewport();
+        let size = (vw.max(1.0) as u32, vh.max(1.0) as u32);
         if self.depth.as_ref().is_none_or(|(_, s)| *s != size) {
             let t = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("depth"),
@@ -321,8 +328,22 @@ impl Device {
             });
             self.depth = Some((t, size));
         }
+        let fresh = self.pic.as_ref().is_none_or(|(_, s)| *s != size);
+        if fresh {
+            let t = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("picture"),
+                size: extent(size.0, size.1),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            self.pic = Some((t, size));
+        }
+        let pic_view = self.pic.as_ref().expect("picture").0.create_view(&Default::default());
         let depth_view = self.depth.as_ref().expect("depth").0.create_view(&Default::default());
-        let (vx, vy, vw, vh) = self.viewport();
         let cmds = std::mem::take(&mut self.cmds);
         // Uniforms and vertices for every draw.
         let mut unis: Vec<Uni> = vec![];
@@ -420,14 +441,14 @@ impl Device {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&s1) },
             ],
         });
-        // The area outside the 4:3 picture stays black.
+        let load = if fresh { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load };
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tl"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
+                view: &pic_view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth_view,
@@ -438,7 +459,7 @@ impl Device {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_viewport(vx, vy, vw, vh, 0.0, 1.0);
+        pass.set_viewport(0.0, 0.0, size.0 as f32, size.1 as f32, 0.0, 1.0);
         pass.set_vertex_buffer(0, vbuf.slice(..));
         for op in &ops {
             match op {
@@ -455,6 +476,55 @@ impl Device {
                 }
             }
         }
+        drop(pass);
+        // The picture onto the target; the area outside it is black.
+        if self.blit.is_none() {
+            self.blit = Some(gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("blit"),
+                layout: Some(&self.layout),
+                vertex: wgpu::VertexState { module: &self.shader, entry_point: Some("vs_blit"), compilation_options: Default::default(), buffers: &[] },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some("fs_blit"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: self.format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            }));
+        }
+        let pic_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &ubuf, offset: 0, size: wgpu::BufferSize::new(256) }),
+                },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&pic_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&s1) },
+            ],
+        });
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("blit"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_viewport(vx, vy, vw, vh, 0.0, 1.0);
+        pass.set_pipeline(self.blit.as_ref().expect("blit"));
+        pass.set_bind_group(0, &pic_bg, &[0]);
+        pass.draw(0..3, 0..1);
     }
 
     fn clear_pipe(&mut self, gpu: &Gpu, color: bool) -> wgpu::RenderPipeline {

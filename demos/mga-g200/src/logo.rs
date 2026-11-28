@@ -84,7 +84,7 @@ impl World {
         let (cx, cy, hw, hh) = cm.half_pub();
         let sx = w * hw * p.0 + cx;
         let sy = p.1 * hh * w + cy;
-        if p.2 <= 1.0 && cm.near / cm.far <= p.2 {
+        if p.2 <= 1.0 && cm.ratio <= p.2 {
             let h = ((hw * 60.0) / (cm.far * p.2)) * cm.zoom;
             let mut a = [sx - h, sy - h];
             let mut b = [sx + h, sy + h];

@@ -647,6 +647,9 @@ fn chunk(r: &mut R, id: u16, start: usize, end: usize, f: &mut File, st: &mut St
                         }
                         k.v = [acc.0, acc.1, acc.2, acc.3];
                     }
+                    // FUN_00447d70 turns roll degrees into negative radians;
+                    // FOV stays in degrees (FUN_00447c50).
+                    0xb024 => k.v = [r.f32() * -0.017_453_294, 0.0, 0.0, 0.0],
                     _ => k.v = [r.f32(), 0.0, 0.0, 0.0],
                 }
                 t.insert(k);

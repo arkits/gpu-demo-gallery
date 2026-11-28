@@ -106,7 +106,7 @@ pub struct Caps {
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { vertex_fog: false, filter: 3, mipmap: true }
+        Caps { vertex_fog: true, filter: 3, mipmap: true }
     }
 }
 

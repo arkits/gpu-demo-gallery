@@ -90,6 +90,7 @@ impl Seabed {
             let cm = c.w.cam(cam);
             cm.far = 900.0;
             cm.near = 0.01;
+            cm.ratio = 0.01 / 900.0;
         }
         {
             let s = c.w.scene_p(land_scene);
@@ -229,6 +230,7 @@ impl Seabed {
         {
             let cm = c.w.cam(self.cam);
             cm.far = self.far;
+            cm.ratio = cm.near / cm.far;
         }
         if 11000.0 < self.time {
             self.far = (900.0 - (self.time - 11000.0) as f64 * 0.37) as f32;

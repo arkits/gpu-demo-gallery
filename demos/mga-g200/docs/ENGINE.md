@@ -25,7 +25,11 @@ and `matrox.wav`.
 - Keyframes (FUN_00459990): TCB position and scalar tracks with the exe's own continuity
   formula and ease; rotation keys accumulated from axis-angle, the first key ignored,
   squad whose both inner points come from the key before the span (FUN_00448c90). No
-  scale tracks. Camera targets: the target node's world position from its last draw.
+  scale tracks. Roll keys are degrees turned into negative radians at load
+  (FUN_00447d70); FOV keys stay degrees. Camera targets: the target node's world position
+  from its last draw.
+- A camera's near/far ratio (+0xcc), which the clipper uses, is only set by the near and
+  far setters; the seabed's sky camera never calls them, so it clips nothing in front.
 - Visibility per mesh (FUN_00411610) with the exe's squared-against-linear distance test.
 
 ## Pipeline (VD)
@@ -40,8 +44,11 @@ The renderer (vtable 0x10048320) turns materials into D3D5 states: blend codes
 (FUN_10005280), Gouraud or flat, CCW culling unless two-sided, constant colour for shading
 0, texture handle from the last changed of two maps, filtering by the texture's flag.
 Transparent materials drawn with z writes on are deferred to the end of the scene and
-drawn in order with z writes off. Fog: table fog, whose mode the driver sets to LINEAR and
-straight after to EXP with density 0.5; that last state is what the port uses.
+drawn in order with z writes off. Fog: the driver has two paths chosen by a device
+capability. Table fog sets LINEAR and straight after EXP with density 0.5 (a faint haze);
+vertex fog writes a linear factor from the scene's start to end into each vertex's
+specular alpha. Footage of the original on a G200 shows the heavy linear layering, so the
+port uses the vertex path.
 
 ## Parts
 
@@ -74,11 +81,13 @@ restarts.
   two private ones) in the order the exe calls them at 60 frames a second.
 - The spark flare raises two factors to the power of an uninitialised stack word (a heap
   pointer, in the millions); the port uses its limit (0 below 1, 1 at 1).
+- In the seabed and the second loop the frame clears only depth; pixels nothing covers
+  keep what was there. The port keeps its picture between frames to match.
 - Textures are reduced to RGB565 and resampled to a square power of two as the exe does;
   the original's 16-bit frame buffer and dithering are not reproduced.
 - The ring texture's start angle comes from the ring's heap address; the port uses
   plausible addresses.
 - Not ported: the GDI launcher with its splash screen and the in-demo settings overlay
   (resolution, filtering, buffering).
-- No reference frames: under CrossOver the original's DirectDraw set-up wants a
-  640x480 fullscreen mode Wine's windowed desktop does not offer.
+- Compared with footage of the original (not run here: under CrossOver its DirectDraw
+  set-up wants a 640x480 fullscreen mode Wine's windowed desktop does not offer).

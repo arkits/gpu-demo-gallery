@@ -140,6 +140,8 @@ impl MeshData {
 #[derive(Clone, Debug)]
 pub struct Cam {
     pub near: f32,
+    /// +0xcc, near / far as the exe last set it (a fresh camera leaves it 0).
+    pub ratio: f32,
     pub far: f32,
     /// +0x274.
     pub zoom: f32,
@@ -150,7 +152,7 @@ pub struct Cam {
 
 impl Default for Cam {
     fn default() -> Self {
-        Cam { near: 1.0, far: 100.0, zoom: 1.0, vp: [0.0, 0.0, 1.0, 1.0], aspect: 1.0 }
+        Cam { near: 1.0, ratio: 0.0, far: 100.0, zoom: 1.0, vp: [0.0, 0.0, 1.0, 1.0], aspect: 1.0 }
     }
 }
 
@@ -435,6 +437,7 @@ impl World {
                     let c = &file.cameras[ci];
                     let cam = Cam {
                         near: 1.0,
+                        ratio: 1.0 / c.far,
                         far: c.far,
                         zoom: 1.0 / ((c.lens as f64 * 0.017_453_292_384_743_69 * 0.5).tan()) as f32,
                         ..Default::default()
@@ -733,7 +736,7 @@ impl World {
         for v in env.iter_mut() {
             *v *= 0.5;
         }
-        let near_ratio = cam.near / cam.far;
+        let near_ratio = cam.ratio;
         let view = View {
             m,
             eye,
@@ -762,7 +765,7 @@ impl World {
             let w = 1.0 / p.2;
             let sx = p.0 * w * hw + cx;
             let sy = p.1 * w * hh + cy;
-            if !(p.2 <= 1.0 && cam.near / cam.far <= p.2) {
+            if !(p.2 <= 1.0 && cam.ratio <= p.2) {
                 continue;
             }
             let h = ((hw * cloud.sizes[i]) / (cam.far * p.2)) * cam.zoom;
