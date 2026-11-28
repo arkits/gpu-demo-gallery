@@ -86,8 +86,13 @@ Shaders are translated line by line in `shaders/ogre.wgsl`; `bump_f` and
 - The shadow pass draws 19 shapes with `transform.vp20`, no colour and
   glPolygonOffset(4, 512) into a 1024² depth map from the shadow camera
   (near 10, far 1000). The map clamps to its border (`wrap` 2 →
-  GL_CLAMP_TO_BORDER, `FUN_0051a780`), so beyond the light's frustum
-  everything is in shadow [V].
+  GL_CLAMP_TO_BORDER, `FUN_0051a780`), and the program never sets a
+  border colour, which by the GL rules would shadow everything beyond the
+  light's frustum. Captures of the original on a GeForce FX 5200
+  (YouTube `I70tSO-SwhE`, `t54nn5UYpEw`; frames in `_rea/ogre/ref`) show
+  the ground lit to the horizon instead, so the port counts points outside
+  the map as lit [V by video]. With that, sky, horizon, lit ground and
+  shadow match the captures to within a few levels.
 - The ground blends with srcBlend 5 / destBlend 4 = GL_ONE_MINUS_SRC_ALPHA /
   GL_SRC_ALPHA (`FUN_005183b4`): its texture's alpha is 0 in the middle and
   1 at the edge [V]. It is drawn after the other shapes (sort type 1) [I].

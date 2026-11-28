@@ -116,13 +116,15 @@ fn x1(v: f32) -> f32 {
     return clamp(v, -2.0, 2.0);
 }
 
-/// TXP with a depth compare: 1 where lit. Outside the map the border (0)
-/// shadows, as GL_CLAMP_TO_BORDER does (`wrapU/V` 2).
+/// TXP with a depth compare: 1 where lit. The map wraps to its border
+/// (`wrapU/V` 2), which would shadow everything outside the light's view,
+/// but captures of the original on GeForce FX show the ground lit to the
+/// horizon, so outside the map counts as lit [V by video].
 fn shadow_test(c: vec4f) -> f32 {
     let p = c.xyz / c.w;
     let lit = textureSampleCompareLevel(shadow_map, shadow_compare, vec2f(p.x, 1.0 - p.y), p.z);
-    let inside = all(p.xy >= vec2f(0.0)) && all(p.xy <= vec2f(1.0));
-    return select(0.0, lit, inside);
+    let inside = all(p.xy >= vec2f(0.0)) && all(p.xy <= vec2f(1.0)) && p.z <= 1.0;
+    return select(1.0, lit, inside);
 }
 
 /// `normalizeCube`: the bump vector made unit length (remapped maps arrive
