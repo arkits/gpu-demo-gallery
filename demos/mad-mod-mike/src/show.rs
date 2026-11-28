@@ -66,11 +66,43 @@ pub enum Face {
     Posed(Vec<(usize, f32)>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interlude {
+    Help,
+    Montage,
+    Build,
+    Credits,
+}
+
+// The consume_anim order and durations in bin/args.txt.
+const STORY: &[(usize, Option<Interlude>, f64)] = &[
+    (0, None, TAKES[0].stop),
+    (0, Some(Interlude::Help), 2.0),
+    (1, None, TAKES[1].stop),
+    (1, Some(Interlude::Montage), 5.16666666667),
+    (3, None, TAKES[3].stop),
+    (4, None, TAKES[4].stop),
+    (5, None, TAKES[5].stop),
+    (6, None, TAKES[6].stop),
+    (6, Some(Interlude::Build), 3.20833333333),
+    (7, None, TAKES[7].stop),
+    (8, None, TAKES[8].stop),
+    (9, None, TAKES[9].stop),
+    (9, Some(Interlude::Credits), 21.58333333333),
+];
+
+struct StoryMoment {
+    take: usize,
+    interlude: Option<(Interlude, f32)>,
+    local: f64,
+}
+
 pub struct Frame {
     /// Which of `demo::TAKES`.
     pub take: usize,
     /// Seconds since it started.
     pub local: f64,
+    pub interlude: Option<(Interlude, f32)>,
     pub camera: Camera,
     pub face: Face,
     pub jaw: f32,
@@ -82,6 +114,7 @@ pub struct Frame {
 pub struct Show {
     time: f64,
     started: f64,
+    story: Option<f64>,
     last_wall: Option<f64>,
     touched: f64,
     take: usize,
@@ -113,6 +146,7 @@ impl Show {
         let mut show = Self {
             time: 0.0,
             started: 0.0,
+            story: None,
             last_wall: None,
             touched: 0.0,
             take: 0,
@@ -129,7 +163,7 @@ impl Show {
             menu: false,
         };
         show.home();
-        show.begin(0);
+        show.restart();
         show
     }
 
@@ -142,6 +176,7 @@ impl Show {
     }
 
     pub fn begin(&mut self, take: usize) {
+        self.story = None;
         self.take = take % TAKES.len();
         self.started = self.time;
         self.cues.push(Cue {
@@ -150,8 +185,47 @@ impl Show {
         });
     }
 
+    fn restart(&mut self) {
+        self.begin(0);
+        self.story = Some(self.time);
+        self.mode = Mode::Movie;
+        self.paused = false;
+    }
+
+    fn story_cut(&self) -> Option<StoryMoment> {
+        let mut elapsed = (self.time - self.story?).max(0.0);
+        elapsed %= STORY.iter().map(|cut| cut.2).sum::<f64>();
+        for &(take, card, duration) in STORY {
+            if elapsed < duration {
+                let card = card.map(|card| (card, (elapsed / duration) as f32));
+                return Some(StoryMoment {
+                    take,
+                    interlude: card,
+                    local: if card.is_some() {
+                        TAKES[take].stop
+                    } else {
+                        elapsed
+                    },
+                });
+            }
+            elapsed -= duration;
+        }
+        None
+    }
+
+    fn leave_story(&mut self) {
+        if let Some(moment) = self.story_cut() {
+            self.take = moment.take;
+            self.started = self.time - moment.local.min(TAKES[moment.take].stop - 0.05);
+        }
+        self.story = None;
+    }
+
     /// Changes what the camera does, and the take if that differs.
     fn set(&mut self, mode: Mode, take: usize) {
+        if mode != Mode::Movie {
+            self.leave_story();
+        }
         if self.take != take % TAKES.len() {
             self.begin(take);
         }
@@ -167,7 +241,7 @@ impl Show {
     }
 
     pub fn take(&self) -> usize {
-        self.take
+        self.story_cut().map_or(self.take, |cut| cut.take)
     }
 
     pub fn expression(&self) -> usize {
@@ -203,9 +277,13 @@ impl Show {
         }
         self.time += dt;
         if self.mode != Mode::Movie && self.time - self.touched > demo::IDLE {
-            self.set(Mode::Movie, 0);
+            self.restart();
         }
-        if self.time - self.started > TAKES[self.take].stop {
+        if let Some(start) = self.story {
+            if self.time - start >= STORY.iter().map(|cut| cut.2).sum::<f64>() {
+                self.restart();
+            }
+        } else if self.time - self.started > TAKES[self.take].stop {
             self.begin(self.take);
         }
     }
@@ -218,9 +296,15 @@ impl Show {
 
     pub fn frame(&self) -> Frame {
         let jaw = EXPRESSIONS[self.expression].jaw;
-        Frame {
+        let moment = self.story_cut().unwrap_or(StoryMoment {
             take: self.take,
+            interlude: None,
             local: self.time - self.started,
+        });
+        Frame {
+            take: moment.take,
+            local: moment.local,
+            interlude: moment.interlude,
             camera: match self.mode {
                 Mode::Movie => Camera::Movie,
                 Mode::Helmet => Camera::Helmet,
@@ -255,6 +339,7 @@ impl Show {
         self.touched = self.time;
         match key {
             " " | "p" | "P" => self.paused = !self.paused,
+            "r" | "R" => self.restart(),
             "m" | "M" => self.menu = !self.menu,
             "c" | "C" => self.set(
                 match self.mode {
@@ -262,7 +347,7 @@ impl Show {
                     Mode::Free => Mode::Helmet,
                     Mode::Helmet => Mode::Movie,
                 },
-                self.take,
+                self.take(),
             ),
             "Home" => {
                 self.home();
@@ -270,8 +355,8 @@ impl Show {
             }
             "ArrowUp" => self.express(self.expression + EXPRESSIONS.len() - 1),
             "ArrowDown" => self.express(self.expression + 1),
-            "ArrowRight" => self.begin(self.take + 1),
-            "ArrowLeft" => self.begin(self.take + TAKES.len() - 1),
+            "ArrowRight" => self.begin(self.take() + 1),
+            "ArrowLeft" => self.begin(self.take() + TAKES.len() - 1),
             _ => match key.parse::<usize>() {
                 Ok(n @ 1..=9) => {
                     self.begin(n - 1);
@@ -308,6 +393,7 @@ impl Show {
     fn take_hold(&mut self) {
         self.touched = self.time;
         if self.mode == Mode::Movie {
+            self.leave_story();
             self.home();
             self.mode = Mode::Free;
         }
@@ -366,6 +452,32 @@ mod tests {
         assert_eq!(s.take_cues()[0].name, "soundtrack");
         until(&mut s, TAKES[0].stop + 0.5);
         assert_eq!(s.take(), 0);
+    }
+
+    #[test]
+    fn story_uses_interludes_and_manual_takes_still_loop() {
+        let mut s = Show::new();
+        for (seconds, card) in [
+            (21.0, Interlude::Help),
+            (29.0, Interlude::Montage),
+            (65.0, Interlude::Build),
+            (120.0, Interlude::Credits),
+        ] {
+            s.freeze(seconds, 0.0, 0.0, "r");
+            assert_eq!(s.frame().interlude.map(|(card, _)| card), Some(card));
+        }
+        s.freeze(23.0, 0.0, 0.0, "r");
+        assert_eq!(s.frame().take, 1);
+        assert!((s.frame().local - 0.5).abs() < 1e-7);
+        s.key("c");
+        assert!(s.frame().interlude.is_none());
+        assert_eq!(s.frame().take, 1);
+        s.key("3");
+        for i in 0..160 {
+            s.advance(f64::from(i) * 0.05);
+        }
+        assert_eq!(s.frame().take, 2);
+        assert!(s.frame().local < TAKES[2].stop);
     }
 
     #[test]

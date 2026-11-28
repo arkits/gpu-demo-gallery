@@ -10,8 +10,14 @@ use crate::effects::{self, Effects, MAX_PARTICLES, Particle};
 use crate::gpu::{DEPTH, Gpu, SAMPLES, SLOT};
 use crate::lighting::Rig;
 use crate::model::{Fixed, Geometry, Model, Moving, Pass, Shape};
-use crate::show::{Camera, Frame, Preset, Shot, Show};
+use crate::show::{Camera, Frame, Interlude, Preset, Shot, Show};
 use crate::{dds, demo, hair, tga, tree};
+
+mod cards;
+mod radiance;
+
+use cards::{BuildStage, StoryCards};
+use radiance::{Cube, Radiance};
 
 /// Bone matrices in the shader.
 const BONES: usize = 96;
@@ -67,6 +73,13 @@ struct Targets {
     depth: wgpu::TextureView,
     scene: wgpu::TextureView,
     heat: wgpu::TextureView,
+    far_color: wgpu::TextureView,
+    far_depth: wgpu::TextureView,
+    far_scene: wgpu::TextureView,
+    far_horizontal: wgpu::TextureView,
+    far_blurred: wgpu::TextureView,
+    far_scene_group: wgpu::BindGroup,
+    far_horizontal_group: wgpu::BindGroup,
     post_group: wgpu::BindGroup,
 }
 
@@ -91,12 +104,18 @@ pub struct Scene {
     fallback_presets: Vec<Option<Preset>>,
     menu: Menu,
     menu_pipeline: wgpu::RenderPipeline,
+    cards: StoryCards,
+    build: BuildStage,
     moon: wgpu::BindGroup,
     moon_pipeline: wgpu::RenderPipeline,
     lights: Rig,
     monitor_frames: Vec<wgpu::BindGroup>,
     shadow: ShadowMap,
+    radiance: Radiance,
     post_pipeline: wgpu::RenderPipeline,
+    far_uniforms: wgpu::Buffer,
+    far_constants: wgpu::BindGroup,
+    far_blur: [wgpu::RenderPipeline; 2],
     texture_layout: wgpu::BindGroupLayout,
     post_sampler: wgpu::Sampler,
     noise: wgpu::TextureView,
@@ -185,6 +204,21 @@ impl ShadowMap {
     }
 }
 
+fn attachment(
+    view: &wgpu::TextureView,
+    clear: wgpu::Color,
+) -> Option<wgpu::RenderPassColorAttachment<'_>> {
+    Some(wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: wgpu::Operations {
+            load: wgpu::LoadOp::Clear(clear),
+            store: wgpu::StoreOp::Store,
+        },
+    })
+}
+
 struct ParticleGpu {
     smoke: wgpu::RenderPipeline,
     streak: wgpu::RenderPipeline,
@@ -255,8 +289,7 @@ impl Loader<'_> {
 
     fn material(&mut self, model: &Model, shape: &Shape) -> Result<wgpu::BindGroup, Error> {
         use crate::model::Texture as Tex;
-        // Roles by parameter name: albedo, bump, detail, and blank for the
-        // environment and shadow maps the port does not sample.
+        // Roles by parameter name: albedo, bump, occlusion and material properties.
         let pick = |wants: &[&str]| wants.iter().find_map(|w| shape.textures.get(*w));
         let file = |name: Option<&String>| match name.and_then(|n| model.textures.get(n)) {
             Some(Tex::Plane { file, .. }) | Some(Tex::Volume { file }) => Some(file.as_str()),
@@ -272,7 +305,7 @@ impl Loader<'_> {
             self.view(t0)?,
             self.view(t1)?,
             self.view(t2)?,
-            self.view(None)?,
+            self.view(file(pick(&["miscTex"])))?,
         );
         Ok(self.group(vec![v0, v1, v2, v3]))
     }
@@ -414,16 +447,18 @@ impl Pipelines<'_> {
                     cull_mode: s.cull.then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
-                depth_stencil: (s.samples == SAMPLES).then_some(wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(s.depth.unwrap_or(false)),
-                    depth_compare: Some(match s.depth {
-                        Some(_) => wgpu::CompareFunction::LessEqual,
-                        None => wgpu::CompareFunction::Always,
-                    }),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
+                depth_stencil: (s.samples == SAMPLES || s.depth.is_some()).then_some(
+                    wgpu::DepthStencilState {
+                        format: DEPTH,
+                        depth_write_enabled: Some(s.depth.unwrap_or(false)),
+                        depth_compare: Some(match s.depth {
+                            Some(_) => wgpu::CompareFunction::LessEqual,
+                            None => wgpu::CompareFunction::Always,
+                        }),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    },
+                ),
                 multisample: wgpu::MultisampleState {
                     count: s.samples,
                     ..Default::default()
@@ -488,7 +523,9 @@ impl Pipelines<'_> {
                         {
                             "fs_room_alpha"
                         }
+                        _ if shape.fragment.starts_with("room_metal") => "fs_room_metal",
                         _ if shape.fragment.starts_with("room_") => "fs_room",
+                        _ if shape.fragment.starts_with("mike_metal") => "fs_metal",
                         _ if shape.fragment.starts_with("mike_skin") => "fs_skin",
                         _ if shape.blend != crate::model::Blend::None => "fs_main_alpha",
                         _ => "fs_main",
@@ -599,12 +636,25 @@ impl Actor {
 }
 
 /// A shape to draw: actor, shape, and where its bones are.
+#[derive(Clone, Copy)]
 struct Call {
     actor: usize,
     shape: usize,
     backbone: usize,
     distance: f32,
     transparent: bool,
+}
+
+fn draw_order(calls: &[Call]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..calls.len()).collect();
+    // Opaque first, then transparent back to front.
+    order.sort_by(|&a, &b| {
+        let (s, t) = (&calls[a], &calls[b]);
+        s.transparent
+            .cmp(&t.transparent)
+            .then(t.distance.total_cmp(&s.distance))
+    });
+    order
 }
 
 // The game sets the movie lens to 59 degrees at 5:4 and scales it by height/width.
@@ -642,6 +692,7 @@ impl Scene {
         let geometry = files.binary(demo::GEOM)?;
         let world = Model::new(&geometry, files)?;
         let lights = Rig::read(&geometry, &world);
+        let build = BuildStage::new(&world);
         let note_focus = world
             .shapes
             .iter()
@@ -766,6 +817,16 @@ impl Scene {
                 multisampled: false,
             },
         );
+        let cube_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::Cube,
+                multisampled: false,
+            },
+            count: None,
+        };
         let scene_resources = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mermaid animation and key light shadow"),
             entries: &[
@@ -785,6 +846,8 @@ impl Scene {
                     binding: 3,
                     ..textures[4]
                 },
+                cube_entry(4),
+                cube_entry(5),
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -835,6 +898,17 @@ impl Scene {
             depth: None,
             samples: 1,
         });
+        let far_blur = ["fs_far_horizontal", "fs_far_vertical"].map(|fragment| {
+            pipelines.make(Style {
+                vertex: "vs_card",
+                fragment,
+                buffers: &[],
+                blend: crate::model::Blend::None,
+                cull: false,
+                depth: None,
+                samples: 1,
+            })
+        });
         let post_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -870,6 +944,7 @@ impl Scene {
             samplers: HashMap::new(),
             layout: second,
         };
+        let cards = StoryCards::new(gpu, &mut loader, &mut pipelines, &post_sampler)?;
         let particle_scene = files.scene(demo::PARTICLES)?;
         let effects = Effects::new(&world, &particle_scene, &takes);
         let smoke_texture = loader.view(Some("textures/jet_smoke_tex_2b.tga"))?;
@@ -903,6 +978,85 @@ impl Scene {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let crisp = Cube::new(gpu, 128, "room reflection cube");
+        let convolution = [
+            Cube::new(gpu, 32, "X-filtered radiance"),
+            Cube::new(gpu, 32, "Y-filtered radiance"),
+            Cube::new(gpu, 32, "diffuse bounce cube"),
+        ];
+        let capture_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("radiance capture bindings"),
+            bind_group_layouts: &[Some(&first), Some(&loader.layout)],
+            ..Default::default()
+        });
+        let filter_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("radiance filter input"),
+            entries: &[cube_entry(5), textures[4]],
+        });
+        let filter_groups = [&crisp, &convolution[0], &convolution[1]].map(|cube| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("unfiltered radiance"),
+                layout: &filter_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&cube.texture),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&post_sampler),
+                    },
+                ],
+            })
+        });
+        let mut cube_pipelines = Pipelines {
+            gpu,
+            layout: capture_layout,
+            shader: pipelines.shader.clone(),
+            format: crate::gpu::COLOR,
+            made: Vec::new(),
+        };
+        let mesh_layout = [
+            Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<Moving>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<Fixed>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![2 => Float32x4, 3 => Float32x2, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4],
+            }),
+        ];
+        let mut capture = |fragment| {
+            cube_pipelines.make(Style {
+                vertex: "vs_main",
+                fragment,
+                buffers: &mesh_layout,
+                blend: crate::model::Blend::None,
+                cull: false,
+                depth: Some(true),
+                samples: 1,
+            })
+        };
+        let room_capture = capture("fs_radiance");
+        let emitter = capture("fs_radiance_emitter");
+        cube_pipelines.layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("cube convolution bindings"),
+            bind_group_layouts: &[Some(&first), Some(&filter_layout)],
+            ..Default::default()
+        });
+        let filter = ["fs_radiance_x", "fs_radiance_y", "fs_radiance_z"].map(|fragment| {
+            cube_pipelines.make(Style {
+                vertex: "vs_card",
+                fragment,
+                buffers: &[],
+                blend: crate::model::Blend::None,
+                cull: false,
+                depth: None,
+                samples: 1,
+            })
+        });
         let quads = files.scene(demo::QUADS)?;
         let mut monitor_frames = Vec::new();
         for tile in quads.nodes("textures").iter().filter(|node| {
@@ -931,6 +1085,14 @@ impl Scene {
                         binding: 3,
                         resource: wgpu::BindingResource::Sampler(&post_sampler),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&crisp.texture),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&convolution[2].texture),
+                    },
                 ],
             }));
         }
@@ -955,27 +1117,49 @@ impl Scene {
         };
         let uniforms = make(frame_size.next_multiple_of(SLOT));
         let bones = make(STRIDE * slots as u64);
-        let part = |buffer, size| {
+        fn part(buffer: &wgpu::Buffer, size: u64) -> wgpu::BindingResource<'_> {
             wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                 buffer,
                 offset: 0,
                 size: std::num::NonZero::new(size),
             })
+        }
+        let bind_frame = |uniforms: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &first,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: part(uniforms, frame_size),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: part(&bones, BONES as u64 * 64),
+                    },
+                ],
+            })
         };
-        let constants = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &first,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: part(&uniforms, frame_size),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: part(&bones, BONES as u64 * 64),
-                },
-            ],
+        let constants = bind_frame(&uniforms);
+        let far_uniforms = make(frame_size.next_multiple_of(SLOT));
+        let far_constants = bind_frame(&far_uniforms);
+        let views = std::array::from_fn(|_| {
+            let buffer = make(frame_size.next_multiple_of(SLOT));
+            let bind_group = bind_frame(&buffer);
+            (buffer, bind_group)
         });
+        let radiance = Radiance {
+            crisp,
+            convolution,
+            depth: gpu
+                .target(128, 128, DEPTH, 1)
+                .create_view(&Default::default()),
+            capture: room_capture,
+            emitter,
+            filter,
+            filter_groups,
+            views,
+        };
         Ok(Self {
             world,
             scalp,
@@ -993,12 +1177,18 @@ impl Scene {
             fallback_presets,
             menu,
             menu_pipeline,
+            cards,
+            build,
             moon,
             moon_pipeline,
             lights,
             monitor_frames,
             shadow,
+            radiance,
             post_pipeline,
+            far_blur,
+            far_uniforms,
+            far_constants,
             texture_layout: loader.layout,
             post_sampler,
             noise,
@@ -1044,6 +1234,28 @@ impl Scene {
             };
             let scene = view(self.format, 1);
             let heat = view(self.format, 1);
+            let reduced = |format, samples| {
+                gpu.target(size.0.div_ceil(3), size.1.div_ceil(3), format, samples)
+                    .create_view(&Default::default())
+            };
+            let far_scene = reduced(self.format, 1);
+            let far_horizontal = reduced(self.format, 1);
+            let far_blurred = reduced(self.format, 1);
+            let blur_input = |view: &wgpu::TextureView| {
+                texture_group(
+                    &gpu.device,
+                    &self.texture_layout,
+                    &[
+                        view.clone(),
+                        self.noise.clone(),
+                        self.noise.clone(),
+                        self.noise.clone(),
+                    ],
+                    &self.post_sampler,
+                )
+            };
+            let far_scene_group = blur_input(&far_scene);
+            let far_horizontal_group = blur_input(&far_horizontal);
             let post_group = texture_group(
                 &gpu.device,
                 &self.texture_layout,
@@ -1051,7 +1263,7 @@ impl Scene {
                     scene.clone(),
                     heat.clone(),
                     self.noise.clone(),
-                    self.noise.clone(),
+                    far_blurred.clone(),
                 ],
                 &self.post_sampler,
             );
@@ -1061,11 +1273,38 @@ impl Scene {
                 depth: view(DEPTH, SAMPLES),
                 scene,
                 heat,
+                far_color: reduced(self.format, SAMPLES),
+                far_depth: reduced(DEPTH, SAMPLES),
+                far_scene,
+                far_horizontal,
+                far_blurred,
+                far_scene_group,
+                far_horizontal_group,
                 post_group,
             });
         }
         let (width, height) = (size.0 as f32, size.1 as f32);
+        let layers = frame
+            .interlude
+            .map(|(card, t)| self.cards.prepare(gpu, card, t, width / height));
+        if let Some(layers) = layers
+            .as_ref()
+            .filter(|_| !matches!(frame.interlude, Some((Interlude::Build, _))))
+        {
+            let mut pass = output_pass(enc, window);
+            pass.set_bind_group(0, &self.constants, &[0]);
+            pass.set_bind_group(2, &self.monitor_frames[0], &[]);
+            self.cards.draw(&mut pass, layers, false);
+            self.draw_menu(&mut pass, frame.menu);
+            return;
+        }
+        let build_time = frame
+            .interlude
+            .and_then(|(card, t)| (card == Interlude::Build).then_some(t));
         let take = frame.take % self.takes.len();
+        let aspect = width / height;
+        let fov = movie_fov(aspect);
+        let build = build_time.map(|t| self.build.pose(&self.world.model, t, fov));
         let animation = &self.takes[take];
         let info = &demo::TAKES[take];
         // Master-timeline seconds: each take plays its own window of the
@@ -1083,15 +1322,16 @@ impl Scene {
                 }
             }
         }
-        let world = self.world.model.pose(Some((animation, seconds)), &[]);
+        let world = build.as_ref().map_or_else(
+            || self.world.model.pose(Some((animation, seconds)), &[]),
+            |(pose, _)| pose.clone(),
+        );
         let scalp_world = self.scalp.model.pose(Some((animation, seconds)), &[]);
         let root = self.root(&world);
         let head_joint = self.head_joint();
         let head = world[head_joint];
         let hair_pose = head * self.world.model.rest()[head_joint].inverse();
         let focus = root.lerp(head.w_axis.truncate(), 0.55);
-        let aspect = width / height;
-        let fov = movie_fov(aspect);
         let clear = |mut shot: Shot, anchor, radius| {
             shot.place = keep_clear(
                 &self.camera_obstacles,
@@ -1113,68 +1353,78 @@ impl Scene {
         let orbit = |target, yaw, pitch, distance| {
             clear(Shot::orbit(target, yaw, pitch, distance, fov), target, 12.0)
         };
-        let shot = match frame.camera {
-            Camera::Helmet => {
-                // The eyeballs sit along local +Y, with +Z forward and +X up.
-                // Place the lens just beyond the helmet brim.
-                let eye = head.transform_point3(Vec3::new(5.0, 0.0, 15.0));
-                let forward = head.z_axis.truncate().normalize();
-                let up = head.x_axis.truncate().normalize();
-                let right = forward.cross(up).normalize();
-                clear_lens(Shot {
-                    place: Mat4::from_cols(
-                        right.extend(0.0),
-                        right.cross(forward).extend(0.0),
-                        (-forward).extend(0.0),
-                        eye.extend(1.0),
-                    ),
-                    fov,
-                })
+        let shot = if let Some((_, shot)) = build {
+            shot
+        } else {
+            match frame.camera {
+                Camera::Helmet => {
+                    // The eyeballs sit along local +Y, with +Z forward and +X up.
+                    // Place the lens just beyond the helmet brim.
+                    let eye = head.transform_point3(Vec3::new(5.0, 0.0, 15.0));
+                    let forward = head.z_axis.truncate().normalize();
+                    let up = head.x_axis.truncate().normalize();
+                    let right = forward.cross(up).normalize();
+                    clear_lens(Shot {
+                        place: Mat4::from_cols(
+                            right.extend(0.0),
+                            right.cross(forward).extend(0.0),
+                            (-forward).extend(0.0),
+                            eye.extend(1.0),
+                        ),
+                        fov,
+                    })
+                }
+                Camera::Movie => match self.movie_rigs[take] {
+                    Some(_) if info.set == demo::Set::None && frame.local >= 3.5 => {
+                        orbit(focus, -2.3, -0.24, 225.0)
+                    }
+                    // These two cuts cross the old computer wall, where the port's
+                    // simplified bedroom pass leaves props in front of the lens.
+                    Some(at) if info.set == demo::Set::OldBedroom && world[at].w_axis.x > 280.0 => {
+                        let yaw = if info.camera == "camera2" { 0.75 } else { -0.8 };
+                        orbit(focus, yaw, -0.28, 170.0)
+                    }
+                    Some(at) => clear_lens(Shot {
+                        place: world[at],
+                        fov,
+                    }),
+                    None => {
+                        let (yaw, pitch, distance) =
+                            self.fallback_presets[take].map_or((-2.28, -0.38, 240.0), |preset| {
+                                (
+                                    preset.yaw,
+                                    preset.pitch,
+                                    preset.distance.clamp(170.0, 800.0),
+                                )
+                            });
+                        orbit(focus, yaw, pitch, distance)
+                    }
+                },
+                Camera::Free {
+                    yaw,
+                    pitch,
+                    distance,
+                    pan,
+                } => orbit(focus + pan, yaw, pitch, distance),
             }
-            Camera::Movie => match self.movie_rigs[take] {
-                Some(_) if info.set == demo::Set::None && frame.local >= 3.5 => {
-                    orbit(focus, -2.3, -0.24, 225.0)
-                }
-                // These two cuts cross the old computer wall, where the port's
-                // simplified bedroom pass leaves props in front of the lens.
-                Some(at) if info.set == demo::Set::OldBedroom && world[at].w_axis.x > 280.0 => {
-                    let yaw = if info.camera == "camera2" { 0.75 } else { -0.8 };
-                    orbit(focus, yaw, -0.28, 170.0)
-                }
-                Some(at) => clear_lens(Shot {
-                    place: world[at],
-                    fov,
-                }),
-                None => {
-                    let (yaw, pitch, distance) =
-                        self.fallback_presets[take].map_or((-2.28, -0.38, 240.0), |preset| {
-                            (
-                                preset.yaw,
-                                preset.pitch,
-                                preset.distance.clamp(170.0, 800.0),
-                            )
-                        });
-                    orbit(focus, yaw, pitch, distance)
-                }
-            },
-            Camera::Free {
-                yaw,
-                pitch,
-                distance,
-                pan,
-            } => orbit(focus + pan, yaw, pitch, distance),
         };
         let eye = shot.place.w_axis.truncate();
         let view = shot.place.inverse();
         let projection =
             glam::camera::rh::proj::directx::perspective(shot.fov, aspect, 1.0, 4000.0);
         let local = frame.local as f32;
-        let fire = if effects::jet_active(take, local) {
+        let room = build_time.is_none() && info.set != demo::Set::None;
+        let third = if frame.interlude.is_none() && matches!(frame.camera, Camera::Movie) {
+            self.cards.lower_third(gpu, take, local, aspect)
+        } else {
+            Vec::new()
+        };
+        let fire = if build_time.is_none() && effects::jet_active(take, local) {
             0.87 + 0.13 * (local * 29.0).sin()
         } else {
             0.0
         };
-        let sparks = if effects::tool_active(take, local) {
+        let sparks = if build_time.is_none() && effects::tool_active(take, local) {
             0.64 + 0.36 * (local * 41.0).sin()
         } else {
             0.0
@@ -1182,14 +1432,41 @@ impl Scene {
         let mut lights = self
             .lights
             .frame(&world, take, info.set, local, fire, sparks);
+        if build_time.is_some() {
+            lights[0] = [0.76, 0.89, 1.0, 1.6];
+            lights[1] = (self.build.center + Vec3::new(-220.0, 180.0, -95.0))
+                .extend(0.0)
+                .into();
+            lights[2] = [0.79, 1.0, 0.63, 1.12];
+            lights[3] = (self.build.center + Vec3::new(135.0, 100.0, 150.0))
+                .extend(0.0)
+                .into();
+            lights[4] = [0.70, 0.83, 1.0, 1.1];
+            lights[5] = (self.build.center + Vec3::new(-150.0, 35.0, 85.0))
+                .extend(0.0)
+                .into();
+            lights[6] = [0.0; 4];
+            lights[10] = [0.23, 0.28, 0.27, 1.0];
+        }
         let focus_distance = if take == 0 && local < 10.0 {
             let note_distance = -view.transform_point3(self.note_focus).z;
-            let blend = ((local - 6.5) / 3.5).clamp(0.0, 1.0);
-            note_distance + (-view.transform_point3(focus).z - note_distance) * blend
+            let door_distance = -view.transform_point3(Vec3::new(135.0, 145.0, 213.0)).z;
+            let blend = ((local - 5.0) / 2.0).clamp(0.0, 1.0);
+            note_distance + (door_distance - note_distance) * blend
         } else {
             -view.transform_point3(focus).z
         };
-        lights[14][0] = focus_distance.clamp(32.0, 550.0);
+        let workshop_focus = if take == 4 { 26.0 } else { 0.0 };
+        lights[14][0] = (focus_distance + workshop_focus).clamp(32.0, 550.0);
+        // The workshop dialogue and the display reveal hold more of the set in focus.
+        lights[14][1] = match take {
+            4 => 0.25,
+            7 if local > 14.0 => 0.32,
+            9 => 0.65,
+            _ => 0.78,
+        };
+        let probe = root.lerp(head.w_axis.truncate(), 0.35);
+        lights[15] = probe.extend(f32::from(room)).into();
         let monitor_frame = (local * 30.0).max(0.0) as usize % 87;
         let resources = &self.monitor_frames[monitor_frame / 9];
         let key = if sparks > 0.0 {
@@ -1219,9 +1496,13 @@ impl Scene {
             time: [local, width, height, 0.0],
             effects: [
                 monitor_frame as f32,
-                f32::from(info.set == demo::Set::Workshop),
-                key as f32,
-                f32::from(info.set != demo::Set::None),
+                f32::from(info.set == demo::Set::Workshop || build_time.is_some()),
+                if build_time.is_some() {
+                    -1.0
+                } else {
+                    key as f32
+                },
+                f32::from(room),
             ],
             shadow_view_proj: (light_projection * light_pose.inverse()).to_cols_array_2d(),
             lights,
@@ -1236,7 +1517,11 @@ impl Scene {
         backbone = draw_actor(
             0,
             &mut self.world,
-            Some(&self.visible_in_take[take]),
+            Some(if build_time.is_some() {
+                &self.build.visible
+            } else {
+                &self.visible_in_take[take]
+            }),
             &world,
             &view,
             &values,
@@ -1245,54 +1530,104 @@ impl Scene {
             &mut data,
             &mut calls,
             backbone,
+            false,
         );
-        backbone = draw_actor(
-            1,
-            &mut self.scalp,
-            None,
-            &scalp_world,
-            &view,
-            &values,
-            frame,
-            gpu,
-            &mut data,
-            &mut calls,
-            backbone,
-        );
-        if info.set != demo::Set::None {
-            for (n, overlay) in self.overlays.iter_mut().enumerate() {
-                backbone = draw_actor_static(
-                    2 + n,
-                    overlay,
-                    Mat4::IDENTITY,
-                    &view,
-                    &mut data,
-                    &mut calls,
+        if build_time.is_none() {
+            backbone = draw_actor(
+                1,
+                &mut self.scalp,
+                None,
+                &scalp_world,
+                &view,
+                &values,
+                frame,
+                gpu,
+                &mut data,
+                &mut calls,
+                backbone,
+                false,
+            );
+            if info.set != demo::Set::None {
+                for (n, overlay) in self.overlays.iter_mut().enumerate() {
+                    backbone = draw_actor_static(
+                        2 + n,
+                        overlay,
+                        Mat4::IDENTITY,
+                        &view,
+                        &mut data,
+                        &mut calls,
+                        backbone,
+                    );
+                }
+            }
+            let hair = 2 + self.overlays.len();
+            backbone = draw_actor_static(
+                hair,
+                &mut self.strands,
+                hair_pose,
+                &view,
+                &mut data,
+                &mut calls,
+                backbone,
+            );
+        }
+        let mut far_calls = Vec::new();
+        if room {
+            far_calls.extend(
+                calls
+                    .iter()
+                    .filter(|call| call.actor != 0 || self.world.model.shapes[call.shape].far)
+                    .copied(),
+            );
+            backbone = draw_actor(
+                0,
+                &mut self.world,
+                Some(&self.visible_in_take[take]),
+                &world,
+                &view,
+                &values,
+                frame,
+                gpu,
+                &mut data,
+                &mut far_calls,
+                backbone,
+                true,
+            );
+        }
+        let mut radiance_calls = Vec::new();
+        if room {
+            for (shape, model_shape) in self.world.model.shapes.iter().enumerate() {
+                if !model_shape.radiance || !self.visible_in_take[take][shape] {
+                    continue;
+                }
+                let matrices = self.world.model.bones(model_shape, &world);
+                let start = data.len();
+                for matrix in matrices {
+                    data.extend_from_slice(bytemuck::bytes_of(&matrix.to_cols_array_2d()));
+                }
+                if data.len() == start {
+                    data.extend_from_slice(bytemuck::bytes_of(&Mat4::IDENTITY.to_cols_array_2d()));
+                }
+                data.resize(start + STRIDE as usize, 0);
+                radiance_calls.push(Call {
+                    actor: 0,
+                    shape,
                     backbone,
-                );
+                    distance: 0.0,
+                    transparent: false,
+                });
+                backbone += 1;
             }
         }
-        let hair = 2 + self.overlays.len();
-        draw_actor_static(
-            hair,
-            &mut self.strands,
-            hair_pose,
-            &view,
-            &mut data,
-            &mut calls,
-            backbone,
-        );
         gpu.queue.write_buffer(&self.bones, 0, &data);
-        let mut order: Vec<usize> = (0..calls.len()).collect();
-        // Opaque shapes first, then transparent ones back to front.
-        order.sort_by(|&a, &b| {
-            let (s, t) = (&calls[a], &calls[b]);
-            s.transparent
-                .cmp(&t.transparent)
-                .then(t.distance.total_cmp(&s.distance))
-        });
+        if !radiance_calls.is_empty() {
+            self.radiance
+                .draw(gpu, enc, uniforms, probe, &radiance_calls, &self.world);
+        }
+        let order = draw_order(&calls);
+        let far_order = draw_order(&far_calls);
 
-        if info.set != demo::Set::None {
+        if room {
             let mut shadow = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("primary light depth"),
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -1333,6 +1668,59 @@ impl Scene {
             }
         }
         let target = self.targets.as_ref().expect("made above");
+        if uniforms.effects[3] > 0.5 {
+            // Put the near clip behind the focal plane. This renders real
+            // background geometry behind foreground silhouettes for the blur.
+            let mut far = uniforms;
+            let start = uniforms.lights[14][0] + 24.0;
+            far.projection =
+                glam::camera::rh::proj::directx::perspective(shot.fov, aspect, start, 4000.0)
+                    .to_cols_array_2d();
+            gpu.queue
+                .write_buffer(&self.far_uniforms, 0, bytemuck::bytes_of(&far));
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("far depth-of-field layer"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.far_color,
+                    depth_slice: None,
+                    resolve_target: Some(&target.far_scene),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &target.far_depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(2, resources, &[]);
+            self.draw_meshes(&mut pass, &self.far_constants, &far_calls, &far_order);
+            drop(pass);
+            for (i, (view, input)) in [
+                (&target.far_horizontal, &target.far_scene_group),
+                (&target.far_blurred, &target.far_horizontal_group),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("separable far-field blur"),
+                    color_attachments: &[attachment(view, wgpu::Color::TRANSPARENT)],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&self.far_blur[i]);
+                pass.set_bind_group(0, &self.constants, &[0]);
+                pass.set_bind_group(1, input, &[]);
+                pass.set_bind_group(2, resources, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1356,59 +1744,17 @@ impl Scene {
         });
         pass.set_bind_group(0, &self.constants, &[0]);
         pass.set_bind_group(2, resources, &[]);
-        if info.set == demo::Set::None {
+        if build_time.is_some() {
+            self.cards.draw(&mut pass, &[4], true);
+        } else if info.set == demo::Set::None {
             pass.set_pipeline(&self.moon_pipeline);
             pass.set_bind_group(1, &self.moon, &[]);
             pass.draw(0..3, 0..1);
         }
-        let hair = 2 + self.overlays.len();
-        for i in order {
-            let call = &calls[i];
-            let actor = if call.actor == 0 {
-                &self.world
-            } else if call.actor == 1 {
-                &self.scalp
-            } else if call.actor == hair {
-                &self.strands
-            } else {
-                &self.overlays[call.actor - 2]
-            };
-            let shape = &actor.shapes[call.shape];
-            let material = &actor.model.shapes[call.shape];
-            if material.fragment == "flames" {
-                continue;
-            }
-            pass.set_pipeline(&shape.pipeline);
-            pass.set_bind_group(
-                0,
-                &self.constants,
-                &[(call.backbone as u64 * STRIDE) as u32],
-            );
-            pass.set_bind_group(1, &shape.group, &[]);
-            match &shape.buffers {
-                Buffers::Mesh {
-                    moving,
-                    fixed,
-                    indices,
-                    count,
-                    ..
-                } => {
-                    pass.set_vertex_buffer(0, moving.slice(..));
-                    pass.set_vertex_buffer(1, fixed.slice(..));
-                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..*count, 0, 0..1);
-                }
-                Buffers::Hair { points, count } => {
-                    pass.set_vertex_buffer(0, points.slice(..));
-                    pass.draw(0..6, 0..*count);
-                }
-                Buffers::Particles { points, count } => {
-                    pass.set_vertex_buffer(0, points.slice(..));
-                    pass.draw(0..6, 0..*count);
-                }
-            }
-        }
-        let particles = self.effects.at(take, local, eye);
+        self.draw_meshes(&mut pass, &self.constants, &calls, &order);
+        let particles = self
+            .effects
+            .at(take, if build_time.is_some() { -1.0 } else { local }, eye);
         let stride = size_of::<Particle>() as u64;
         pass.set_bind_group(0, &self.constants, &[0]);
         pass.set_bind_group(1, &self.particles.group, &[]);
@@ -1484,25 +1830,74 @@ impl Scene {
                 }
             }
         }
-        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Mad Mod Mike composite"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: window,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+        let mut pass = output_pass(enc, window);
         pass.set_pipeline(&self.post_pipeline);
         pass.set_bind_group(2, resources, &[]);
         pass.set_bind_group(0, &self.constants, &[0]);
         pass.set_bind_group(1, &target.post_group, &[]);
         pass.draw(0..3, 0..1);
-        if frame.menu {
+        if build_time.is_some() {
+            self.cards.draw(&mut pass, &[5], false);
+        } else if !third.is_empty() {
+            self.cards.draw(&mut pass, &third, false);
+        }
+        self.draw_menu(&mut pass, frame.menu);
+    }
+
+    fn draw_meshes(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        constants: &wgpu::BindGroup,
+        calls: &[Call],
+        order: &[usize],
+    ) {
+        let hair = 2 + self.overlays.len();
+        for &i in order {
+            let call = &calls[i];
+            let actor = if call.actor == 0 {
+                &self.world
+            } else if call.actor == 1 {
+                &self.scalp
+            } else if call.actor == hair {
+                &self.strands
+            } else {
+                &self.overlays[call.actor - 2]
+            };
+            let shape = &actor.shapes[call.shape];
+            let material = &actor.model.shapes[call.shape];
+            if material.fragment == "flames" {
+                continue;
+            }
+            pass.set_pipeline(&shape.pipeline);
+            pass.set_bind_group(0, constants, &[(call.backbone as u64 * STRIDE) as u32]);
+            pass.set_bind_group(1, &shape.group, &[]);
+            match &shape.buffers {
+                Buffers::Mesh {
+                    moving,
+                    fixed,
+                    indices,
+                    count,
+                    ..
+                } => {
+                    pass.set_vertex_buffer(0, moving.slice(..));
+                    pass.set_vertex_buffer(1, fixed.slice(..));
+                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..*count, 0, 0..1);
+                }
+                Buffers::Hair { points, count } => {
+                    pass.set_vertex_buffer(0, points.slice(..));
+                    pass.draw(0..6, 0..*count);
+                }
+                Buffers::Particles { points, count } => {
+                    pass.set_vertex_buffer(0, points.slice(..));
+                    pass.draw(0..6, 0..*count);
+                }
+            }
+        }
+    }
+
+    fn draw_menu(&self, pass: &mut wgpu::RenderPass<'_>, visible: bool) {
+        if visible {
             pass.set_pipeline(&self.menu_pipeline);
             pass.set_vertex_buffer(0, self.menu.points.slice(..));
             for b in &self.menu.batches {
@@ -1511,6 +1906,25 @@ impl Scene {
             }
         }
     }
+}
+
+fn output_pass<'a>(
+    enc: &'a mut wgpu::CommandEncoder,
+    window: &wgpu::TextureView,
+) -> wgpu::RenderPass<'a> {
+    enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("Mad Mod Mike composite"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: window,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    })
 }
 
 /// Submits one actor's shapes: morphs, bones and sort order.
@@ -1527,6 +1941,7 @@ fn draw_actor(
     data: &mut Vec<u8>,
     calls: &mut Vec<Call>,
     backbone: usize,
+    far: bool,
 ) -> usize {
     let mut base = backbone;
     for (k, (shape, gpu_shape)) in actor
@@ -1536,7 +1951,12 @@ fn draw_actor(
         .zip(actor.shapes.iter_mut())
         .enumerate()
     {
-        if !shape.primary
+        let in_pass = if far {
+            shape.far && !shape.primary
+        } else {
+            shape.primary
+        };
+        if !in_pass
             || shape.pass == Pass::Depth
             || shape.pass == Pass::Skip
             || visibility.is_some_and(|visible| !visible[k])
@@ -1761,6 +2181,8 @@ fn grow(files: &Files) -> Result<Model, Error> {
             geometry: Geometry::Hair(hair),
             transform: None,
             primary: true,
+            radiance: false,
+            far: false,
             bones: Vec::new(),
             vertex: String::new(),
             fragment: "hair".to_owned(),

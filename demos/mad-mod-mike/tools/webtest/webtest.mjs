@@ -95,7 +95,7 @@ const commands = {
     await page.waitForTimeout(150);
     const used = await uses();
     if (used !== gpu) check(false, `canvas uses ${used}`);
-    await shot(`still-${take}`);
+    await shot(key === "r" ? `still-story-${seconds}` : `still-${take}`);
     check(true, "still");
   },
 };

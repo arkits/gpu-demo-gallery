@@ -135,15 +135,18 @@ in `docs/DEVELOPMENT.md`.
 
 ## Left out or approximate
 
-- NVIDIA's full 25-pass pipeline uses omnidirectional shadow and radiance
-  cubemaps, planar shadow maps, a two-layer depth-of-field compositor,
-  and a separate highlight chain. This port uses one projected shadow map,
-  a bounce-light approximation, and a compact depth/glow compositor.
-  Particle activation ranges and bounce are reconstructed from the storyboard,
-  footage and available collider fields.
-- Cube reflections, adaptive subdivision, screen feedback mode, clickable
-  original menus, eye tracking, cloth physics, artist controls, and the
-  original motion-graphics interludes remain unported.
+- The live radiance probe uses the shipped room proxies and three angular blur
+  passes for bounce. The probe position, capture lighting and gains are
+  reconstructed. The port uses one projected shadow map where NVIDIA combines
+  omnidirectional hard and soft shadows with planar shadows.
+- Depth of field uses the authored far meshes with a moving near clip plane,
+  a reduced-resolution blur and a depth-aware near gather. The original
+  sample pattern, focal settings and separate highlight chain are approximated.
+- The scripted movie uses the shipped card art, placement and storyboard
+  durations. The case rotation, lower-third timings and fades are reconstructed.
+- Adaptive subdivision, screen feedback mode, clickable original menus, eye
+  tracking, cloth physics and artist controls remain unported. Particle
+  activation ranges and bounce use the storyboard, footage and collider fields.
 - Camera clearance samples the active set’s opaque geometry, including the posed door frame. The movie uses replacement framing at the computer wall and during the flyaway.
 - `rot
 ...[truncated 737 chars]

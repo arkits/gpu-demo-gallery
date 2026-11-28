@@ -86,8 +86,12 @@ scripts/dev.sh all
 | `mike_wetball_*` | `fs_wetball` | Transparent cornea with analytic gloss |
 | `hair*.vp30`, `hair*.fp30` | `vs_hair`, `fs_hair` | Camera-facing ribbons attached to the head |
 | `particle_*` | `vs_smoke`, `fs_smoke`, `vs_streak`, `fs_streak` | Filed tool and jet emitters with deterministic animation history |
-| `flames*`, `composite_heat.fp30`, `composite.fp30` | `vs_flame`, `fs_flame_mask`, `fs_composite` | Depth-tested heat mask, refraction, glow, depth-aware softness |
-| `cast_hard_omnishadow*`, `*ShadowCube*`, `cube_blur_*` | `vs_shadow` for the primary source | The original cube-map and radiance loops remain unported |
+| `flames*`, `composite_heat.fp30` | `vs_flame`, `fs_flame_mask`, `fs_composite` | Depth-tested heat mask, refraction and glow |
+| `blit_far.fp30`, `composite.fp30` | `fs_far_horizontal`, `fs_far_vertical`, `fs_composite` | Separate far geometry and depth, wide blur, near-field gather and blend |
+| `RadianceSoftShadowCube*`, `cube_blur_*` | `fs_radiance`, `fs_radiance_x/y/z` | Moving six-face probe from the room proxies, three angular blur passes for bounce |
+| `mike_metal*`, `room_metal*` | `fs_metal`, `fs_room_metal` | Seven samples from the crisp room cube for reflected highlights |
+| `cast_hard_omnishadow*` | `vs_shadow` | Single projected key shadow |
+| `card1*` | `vs_story`, `fs_story` | Shipped card placement and textures, timed montage and credits, live spinning case |
 
 Compare the opening and doorway, the grinder and welder, the flyaway smoke
 trail, and the upgraded display against
