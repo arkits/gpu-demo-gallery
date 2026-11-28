@@ -1,0 +1,456 @@
+//! The demo mode (Dawning.exe's AnimationLoop): the four chapters of atiscript.txt in
+//! turn, each run by its script's events against the camera's frame (FUN_00407020),
+//! with the transitions of transitions.txt, the flashes, and the Rage logo.
+use crate::Error;
+use crate::d3d::{self, Device, Gpu, Source, TextureId, Vertex};
+use crate::data::Files;
+use crate::prism::{self, Light, State, View};
+use crate::scene::{Chapter, Event, Scene};
+
+pub const FILES: &[&str] = &[];
+pub const KINDS: &[&str] = &[".ras", ".wav"];
+pub const REQUIRED: &[&str] = &["atiscript.txt"];
+pub const SOUNDS: &[&str] = &["cleofin1-6s.wav", "cleofin1-6s.flac"];
+pub const BUTTONS: &[(&str, &str)] = &[];
+pub const SLIDERS: &[(&str, f32, f32)] = &[];
+
+/// The virtual screen the demo is laid out on.
+const SCREEN: (f32, f32) = (640.0, 480.0);
+
+struct Run {
+    chapter: usize,
+    states: Vec<State>,
+    /// Index of the frame source ("Camera") among the objects.
+    camera: usize,
+    /// Events already done.
+    done: Vec<bool>,
+    /// Seconds since the chapter began.
+    time: f32,
+    /// Seconds since the chapter reached its last frame.
+    ending: Option<f32>,
+    /// Tag 1: the Rage logo in the corner.
+    logo: bool,
+}
+
+pub struct Demo {
+    scene: Scene,
+    tex: Vec<TextureId>,
+    white: TextureId,
+    logo_tex: Option<TextureId>,
+    run: Run,
+    logo_on: bool,
+    pub time: f64,
+    still: bool,
+    finished: bool,
+    cues: Vec<String>,
+    stats: (usize, usize),
+}
+
+impl Demo {
+    pub fn new(gpu: &Gpu, dev: &mut Device, files: &Files) -> Result<Self, Error> {
+        let scene = Scene::load(files)?;
+        let tex = scene
+            .textures
+            .images
+            .iter()
+            .zip(&scene.textures.mips)
+            .map(|(img, &mips)| dev.texture(gpu, img, mips > 1))
+            .collect();
+        let white = dev.texture(gpu, &crate::image::Image::solid([255; 4]), false);
+        let logo_tex = files
+            .get("gfx/onscreenlogo.tga")
+            .ok()
+            .and_then(|d| crate::image::read("onscreenlogo.tga", d).ok())
+            .map(|img| match files.get("gfx/alpha_onscreenlogo.tga").ok().and_then(|d| crate::image::read("alpha.tga", d).ok()) {
+                Some(a) => img.with_alpha(&a),
+                None => img,
+            })
+            .map(|img| dev.texture(gpu, &img, false));
+        let run = Run::start(&scene, 0);
+        Ok(Self {
+            scene,
+            tex,
+            white,
+            logo_tex,
+            run,
+            logo_on: true,
+            time: 0.0,
+            still: false,
+            finished: false,
+            cues: vec!["music".into()],
+            stats: (0, 0),
+        })
+    }
+
+    pub fn step(&mut self, dt: f64) {
+        if self.still || self.finished {
+            return;
+        }
+        self.time += dt;
+        let dt = dt as f32;
+        self.run.step(&self.scene, dt);
+        let ch = &self.scene.chapters[self.run.chapter];
+        let out = ch.transition_out.map_or(0.0, |t| t.duration);
+        if self.run.ending.is_some_and(|e| e >= out) {
+            if self.run.chapter + 1 < self.scene.chapters.len() {
+                let logo = self.run.logo;
+                self.run = Run::start(&self.scene, self.run.chapter + 1);
+                self.run.logo = logo;
+            } else {
+                self.finished = true;
+                self.cues.push("stop".into());
+            }
+        }
+    }
+
+    /// Goes to `seconds` from the start by running the timeline there.
+    pub fn freeze(&mut self, seconds: f64, _keys: &str) {
+        self.run = Run::start(&self.scene, 0);
+        self.time = 0.0;
+        self.finished = false;
+        let step = 1.0 / 60.0;
+        while self.time + step <= seconds && !self.finished {
+            self.step(step);
+        }
+        self.still = true;
+    }
+
+    pub fn key(&mut self, key: &str, down: bool) -> bool {
+        if !down {
+            return false;
+        }
+        match key {
+            // Toggles the Rage logo, as the demo's L key does.
+            "l" | "L" => {
+                self.logo_on = !self.logo_on;
+                true
+            }
+            "r" | "R" => {
+                self.run = Run::start(&self.scene, 0);
+                self.time = 0.0;
+                self.finished = false;
+                self.cues.push("music".into());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn pointer(&mut self, _x: f64, _y: f64, _buttons: u8) {}
+    pub fn wheel(&mut self, _amount: f64) {}
+    pub fn quit(&self) -> bool {
+        false
+    }
+    pub fn cues(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.cues)
+    }
+    pub fn slider(&self, _i: usize) -> f32 {
+        0.0
+    }
+    pub fn set_slider(&mut self, _i: usize, _v: f32) {}
+    pub fn report(&self) -> String {
+        let ch = &self.scene.chapters[self.run.chapter];
+        format!(
+            "{} frame {:.1} t {:.2}s, {} draws, {} triangles",
+            ch.name,
+            self.run.states[self.run.camera].frame,
+            self.time,
+            self.stats.0,
+            self.stats.1
+        )
+    }
+
+    pub fn draw(&mut self, gpu: &Gpu, dev: &mut Device) {
+        let _ = gpu;
+        let (ww, wh) = dev.size();
+        let (vw, vh) = fit(ww, wh);
+        let (x0, y0) = ((ww - vw) as f32 / 2.0, (wh - vh) as f32 / 2.0);
+        let ch = &self.scene.chapters[self.run.chapter];
+        let c = ch.clear;
+        dev.clear(7, pack([c[0], c[1], c[2], 1.0]), 1.0, 0);
+        dev.set_viewport([x0, y0, vw as f32, vh as f32, 0.0, 1.0]);
+        let view = self.run.view(&self.scene);
+        let lights = self.run.lights(&self.scene);
+        let (v, p) = view.matrices();
+        dev.set_world(glam::Mat4::IDENTITY);
+        dev.set_view(v);
+        dev.set_projection(p);
+        dev.set_render_state(d3d::LIGHTING, 0);
+        dev.set_render_state(d3d::ZENABLE, 1);
+        dev.set_render_state(d3d::SPECULARENABLE, 0);
+        // The animated pictures stand in for their first frame.
+        let mut tex = self.tex.clone();
+        for at in &ch.anim_textures {
+            if !at.frames.is_empty() {
+                let k = (self.run.time * at.fps) as usize % at.frames.len();
+                tex[at.target] = self.tex[at.frames[k]];
+            }
+        }
+        let frame = prism::Frame {
+            chapter: ch,
+            states: &self.run.states,
+            lights: &lights,
+            view: &view,
+            tex: &tex,
+            white: self.white,
+            time: self.run.time,
+        };
+        prism::draw(&frame, dev);
+        self.overlays(dev, (x0, y0, vw as f32, vh as f32));
+    }
+
+    /// The flash, the transition and the logo over the picture.
+    fn overlays(&self, dev: &mut Device, (x0, y0, w, h): (f32, f32, f32, f32)) {
+        let ch = &self.scene.chapters[self.run.chapter];
+        let frame = self.run.states[self.run.camera].frame;
+        let quad = |dev: &mut Device, rect: [f32; 4], color: [f32; 4], tex: Option<TextureId>, add: bool| {
+            let (l, t, r, b) = (rect[0], rect[1], rect[2], rect[3]);
+            let c = pack(color);
+            let v = |x: f32, y: f32, u: f32, vv: f32| {
+                let mut p = Vertex::screen(x0 + x * w / SCREEN.0, y0 + y * h / SCREEN.1, 0.0, 1.0);
+                p.diffuse = c;
+                p.uv[0] = [u, vv];
+                p
+            };
+            let verts = [v(l, t, 0.0, 0.0), v(r, t, 1.0, 0.0), v(l, b, 0.0, 1.0), v(r, b, 1.0, 1.0)];
+            dev.set_texture(0, tex);
+            dev.set_texture(1, None);
+            dev.set_texture_stage_state(0, d3d::COLOROP, if tex.is_some() { d3d::MODULATE } else { d3d::SELECTARG2 });
+            dev.set_texture_stage_state(0, d3d::COLORARG1, d3d::TA_TEXTURE);
+            dev.set_texture_stage_state(0, d3d::COLORARG2, d3d::TA_DIFFUSE);
+            dev.set_texture_stage_state(0, d3d::ALPHAOP, if tex.is_some() { d3d::MODULATE } else { d3d::SELECTARG2 });
+            dev.set_texture_stage_state(0, d3d::ALPHAARG1, d3d::TA_TEXTURE);
+            dev.set_texture_stage_state(0, d3d::ALPHAARG2, d3d::TA_DIFFUSE);
+            dev.set_texture_stage_state(0, d3d::MAGFILTER, 2);
+            dev.set_texture_stage_state(0, d3d::MINFILTER, 2);
+            dev.set_texture_stage_state(0, d3d::MIPFILTER, 0);
+            dev.set_texture_stage_state(1, d3d::COLOROP, d3d::DISABLE);
+            dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+            dev.set_render_state(d3d::SRCBLEND, if add { 2 } else { 5 });
+            dev.set_render_state(d3d::DESTBLEND, if add { 2 } else { 6 });
+            dev.set_render_state(d3d::ZENABLE, 0);
+            dev.set_render_state(d3d::ZWRITEENABLE, 0);
+            dev.set_render_state(d3d::FOGENABLE, 0);
+            dev.set_render_state(d3d::CULLMODE, 1);
+            let fvf = d3d::FVF_XYZRHW | d3d::FVF_DIFFUSE | 0x100;
+            dev.draw(d3d::TRIANGLESTRIP, fvf, Source::Data(&verts), None);
+        };
+        for e in &ch.events {
+            if let Event::Flash { start, middle, end, color } = *e
+                && frame >= start
+                && frame < end
+            {
+                let k = if frame < middle {
+                    (frame - start) / (middle - start).max(1e-3)
+                } else {
+                    1.0 - (frame - middle) / (end - middle).max(1e-3)
+                };
+                let c = color.map(|v| v * k);
+                quad(dev, [0.0, 0.0, SCREEN.0, SCREEN.1], [c[0], c[1], c[2], 1.0], None, true);
+            }
+        }
+        if self.run.logo && self.logo_on
+            && let Some(t) = self.logo_tex
+        {
+            // onscreenlogo.tga at its own size in the lower right corner.
+            let (lw, lh) = (128.0, 64.0);
+            quad(dev, [SCREEN.0 - lw - 8.0, SCREEN.1 - lh - 8.0, SCREEN.0 - 8.0, SCREEN.1 - 8.0], [1.0; 4], Some(t), false);
+        }
+        // transitions.txt: 1 black to normal, 2 white to normal, 3 and 4 with the music,
+        // 5 normal to black, 6 to white, 7 and 8 with the music.
+        let mut fade = None;
+        if let Some(t) = ch.transition_in
+            && self.run.time < t.duration
+        {
+            let k = 1.0 - self.run.time / t.duration.max(1e-3);
+            let white = t.effect == 2 || t.effect == 4;
+            fade = Some((if white { 1.0 } else { 0.0 }, k));
+        }
+        if let (Some(t), Some(e)) = (ch.transition_out, self.run.ending) {
+            let k = (e / t.duration.max(1e-3)).min(1.0);
+            let white = t.effect == 6 || t.effect == 8;
+            fade = Some((if white { 1.0 } else { 0.0 }, k));
+        }
+        if let Some((c, k)) = fade {
+            quad(dev, [0.0, 0.0, SCREEN.0, SCREEN.1], [c, c, c, k], None, false);
+        }
+    }
+}
+
+impl Run {
+    fn start(scene: &Scene, chapter: usize) -> Self {
+        let ch = &scene.chapters[chapter];
+        let states: Vec<State> = ch.objects.iter().map(State::new).collect();
+        let camera = ch
+            .objects
+            .iter()
+            .position(|o| o.name == ch.start_camera)
+            .or_else(|| ch.objects.iter().position(|o| o.anims.iter().flatten().any(|a| !a.vft.camera.is_empty())))
+            .unwrap_or(0);
+        let mut r = Self {
+            chapter,
+            states,
+            camera,
+            done: vec![false; ch.events.len()],
+            time: 0.0,
+            ending: None,
+            logo: true,
+        };
+        r.states[camera].anim = ch.start_camera_index;
+        r.states[camera].frame = ch.start_frame;
+        r.events(ch);
+        r
+    }
+
+    fn object(ch: &Chapter, name: &str) -> Option<usize> {
+        ch.objects.iter().position(|o| o.name == name)
+    }
+
+    fn step(&mut self, scene: &Scene, dt: f32) {
+        let ch = &scene.chapters[self.chapter];
+        self.time += dt;
+        for (o, st) in ch.objects.iter().zip(&mut self.states) {
+            let fps = st.anim(o).map_or(0.0, |a| a.fps);
+            st.frame += fps * dt;
+        }
+        for e in &ch.events {
+            if let Event::UvAnim { target, mesh, speed } = e
+                && let Some(i) = Self::object(ch, target)
+            {
+                for (pi, p) in ch.objects[i].parts.iter().enumerate() {
+                    if mesh == "*" || p.name.eq_ignore_ascii_case(mesh) {
+                        let o = &mut self.states[i].uv_offset[pi];
+                        o[0] = (o[0] + speed[0] * dt) % 1.0;
+                        o[1] = (o[1] + speed[1] * dt) % 1.0;
+                    }
+                }
+            }
+        }
+        self.events(ch);
+        let frame = self.states[self.camera].frame;
+        if frame >= ch.end_frame {
+            self.states[self.camera].frame = ch.end_frame;
+            *self.ending.get_or_insert(0.0) += dt;
+        }
+    }
+
+    /// The script's events against the camera's frame, in their order.
+    fn events(&mut self, ch: &Chapter) {
+        let frame = self.states[self.camera].frame;
+        for (ei, e) in ch.events.iter().enumerate() {
+            match e {
+                Event::Hide { frame: at, target, mesh, visible, tag } => {
+                    if self.done[ei] || frame < *at {
+                        continue;
+                    }
+                    self.done[ei] = true;
+                    if *tag == 1 {
+                        self.logo = *visible;
+                        continue;
+                    }
+                    let Some(i) = target.as_deref().and_then(|t| Self::object(ch, t)) else { continue };
+                    match mesh {
+                        None => self.states[i].visible = *visible,
+                        Some(m) => {
+                            for (pi, p) in ch.objects[i].parts.iter().enumerate() {
+                                if m == "*" || p.name.eq_ignore_ascii_case(m) {
+                                    self.states[i].part_visible[pi] = *visible;
+                                }
+                            }
+                        }
+                    }
+                }
+                Event::Fade { target, start, end, from, to } => {
+                    let Some(i) = Self::object(ch, target) else { continue };
+                    if self.done[ei] || frame < (*start as u32) as f32 {
+                        continue;
+                    }
+                    let k = ((frame - *start as u32 as f32) / (*end as u32 as f32 - *start as u32 as f32)).clamp(0.0, 1.0);
+                    let a = ((to - from) * k + from).clamp(0.0, 1.0);
+                    let st = &mut self.states[i];
+                    st.visible = true;
+                    st.alpha = a;
+                    if frame >= (*end as u32) as f32 {
+                        self.done[ei] = true;
+                        if a == 0.0 {
+                            st.visible = false;
+                        }
+                    }
+                }
+                Event::Sync { frame: at, target, index, anim_frame, .. } => {
+                    if self.done[ei] || frame < *at {
+                        continue;
+                    }
+                    self.done[ei] = true;
+                    if let Some(i) = Self::object(ch, target) {
+                        self.states[i].anim = *index;
+                        self.states[i].frame = *anim_frame + (frame - at).max(0.0) * 0.0;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn view(&self, scene: &Scene) -> View {
+        let ch = &scene.chapters[self.chapter];
+        let o = &ch.objects[self.camera];
+        let st = &self.states[self.camera];
+        let (rows, eye) = match st.anim(o) {
+            Some(a) if !a.vft.camera.is_empty() => prism::camera(a, st.frame),
+            _ => ([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [0.0; 3]),
+        };
+        View {
+            rows,
+            eye,
+            front: ch.front,
+            back: ch.back,
+            tan_x: (ch.fov * 0.5 * 0.017_453_292).tan(),
+            aspect: SCREEN.0 / SCREEN.1,
+        }
+    }
+
+    /// The script's lights where their objects' VUE tracks put them.
+    fn lights(&self, scene: &Scene) -> Vec<Light> {
+        let ch = &scene.chapters[self.chapter];
+        let mut out = Vec::new();
+        for def in &ch.lights {
+            for (o, st) in ch.objects.iter().zip(&self.states) {
+                let Some(a) = st.anim(o) else { continue };
+                let Some(li) = a.vft.lights.iter().position(|n| n.eq_ignore_ascii_case(&def.target)) else {
+                    continue;
+                };
+                let (i, j, f) = prism::frame_pos(a, st.frame);
+                let k = &a.vft.light_keys[li];
+                let lerp = |x: [f32; 3], y: [f32; 3]| [0, 1, 2].map(|c| x[c] * (1.0 - f) + y[c] * f);
+                let pos = lerp(a.vft.positions[k[i].0 as usize], a.vft.positions[k[j].0 as usize]);
+                let col = lerp(a.vft.colors[k[i].1 as usize], a.vft.colors[k[j].1 as usize]);
+                let sign = if def.brightness < 0.0 { -1.0 } else { 1.0 };
+                let falloff = def.falloff.max(1e-3);
+                let hotspot = def.hotspot.clamp(0.0, falloff);
+                out.push(Light {
+                    pos: prism::swap(pos).map(|v| v * a.scale),
+                    color: col.map(|c| c * sign),
+                    brightness: def.brightness.abs(),
+                    hotspot2: hotspot * hotspot,
+                    falloff2: falloff * falloff,
+                    flare: def.flare,
+                    flare_scale: def.flare_scale,
+                    on: st.visible,
+                });
+                break;
+            }
+        }
+        out
+    }
+}
+
+fn pack(c: [f32; 4]) -> u32 {
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    b(c[3]) << 24 | b(c[0]) << 16 | b(c[1]) << 8 | b(c[2])
+}
+
+/// The largest 4:3 picture in the window.
+pub fn fit(ww: u32, wh: u32) -> (u32, u32) {
+    if ww * 3 > wh * 4 { (wh * 4 / 3, wh) } else { (ww, ww * 3 / 4) }
+}
