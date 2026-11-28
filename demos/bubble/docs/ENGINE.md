@@ -3,9 +3,10 @@
 Addresses are in `bubble.exe`, decompiled with REA and Ghidra and never run. [I] marks
 inferences.
 
-- Six pictures of 256 by 256 are PNG resources: right, left, top, bottom, front, back, that
-  is +X, -X, +Y, -Y, +Z, -Z. The program stands them upright in OpenGL's order and turns the
-  four at the sides half around for the cube map (0x40d250).
+- Six pictures of 256 by 256 are PNG resources: right, left, top, bottom, back, front
+  (0x43d318), that is +X, -X, +Y, -Y, +Z, -Z, so the eye starts out looking at the front,
+  down -Z. The program stands them upright in OpenGL's order and turns the four at the
+  sides half around for the cube map (0x40d250).
 - The bubble is an icosahedron divided two to four times, with new corners on the sphere
   (0x406570, 0x410fe0, 0x401350): 5120 triangles.
 - Each step (0x4051d0, 0x411e20, 0x412170, 0x412240, 0x4120c0): speed gains 0.005 of the way

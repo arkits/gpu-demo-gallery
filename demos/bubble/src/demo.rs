@@ -10,14 +10,15 @@ use crate::gl::{
 };
 use crate::image::Image;
 
-/// +X, -X, +Y, -Y, +Z, -Z.
+/// +X, -X, +Y, -Y, +Z, -Z, as the table at 0x43d318 names them: the eye starts looking down
+/// -Z, at the front, so the back is behind it.
 pub const FILES: &[&str] = &[
     "right.png",
     "left.png",
     "top.png",
     "bottom.png",
-    "front.png",
     "back.png",
+    "front.png",
 ];
 /// Files that are parts of a program: name, address, length.
 pub const PARTS: &[(&str, usize, usize)] = &[];
