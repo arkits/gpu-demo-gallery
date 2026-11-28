@@ -11,6 +11,9 @@ use crate::render::{Cmd, Fog, State, TlVert};
 
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+/// The renderer's screen (the original's 640x480 mode).
+pub const SCREEN: (f32, f32) = (640.0, 480.0);
+
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -347,7 +350,8 @@ impl Device {
                 }
                 Cmd::Upload(_) => {}
                 Cmd::Tris { state, fog, verts: v } => {
-                    let u = uni(state, fog, (vw, vh));
+                    // Vertices are in the 640x480 screen the renderer scaled them to.
+                    let u = uni(state, fog, (SCREEN.0, SCREEN.1));
                     unis.push(u);
                     let first = verts.len() as u32;
                     verts.extend_from_slice(v);
