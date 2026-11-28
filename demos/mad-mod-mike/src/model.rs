@@ -190,12 +190,18 @@ pub struct Shape {
     pub center: Vec3,
 }
 
+/// Cubemap layers in API order, matching the fields of the authored node.
+pub(crate) const CUBE_FACE_FIELDS: [&str; 6] = ["xpos", "xneg", "ypos", "yneg", "zpos", "zneg"];
+
 pub enum Texture {
     Plane {
         file: String,
         /// Texels are -1 to 1.
         signed: bool,
         repeat: [bool; 2],
+    },
+    Cube {
+        faces: [String; 6],
     },
     Cross {
         file: String,
@@ -433,6 +439,9 @@ impl Model {
                     signed: false,
                     // `0` clamps and `1` repeats.
                     repeat: ["wrapU", "wrapV"].map(|f| n.int(f) == 1),
+                },
+                "CubicTexture" => Texture::Cube {
+                    faces: CUBE_FACE_FIELDS.map(|face| n.text(face).to_owned()),
                 },
                 "CubicCrossTexture" => Texture::Cross { file },
                 "3DTexture" => Texture::Volume { file },

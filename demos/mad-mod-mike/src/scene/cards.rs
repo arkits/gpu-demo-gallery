@@ -129,6 +129,7 @@ impl StoryCards {
                     &loader.layout,
                     &[image, blank.clone(), blank.clone(), blank.clone()],
                     sampler,
+                    &loader.blank_cube,
                 ),
                 placement,
                 half_height,
