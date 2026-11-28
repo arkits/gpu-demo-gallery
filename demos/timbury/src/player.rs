@@ -125,5 +125,8 @@ impl Player {
         let frame = self.show.frame();
         self.scene.draw(&self.gpu, &mut enc, &frame, view, size);
         self.gpu.queue.submit([enc.finish()]);
+        if self.show.saw(self.scene.shown()) {
+            self.scene.reset_exposure();
+        }
     }
 }

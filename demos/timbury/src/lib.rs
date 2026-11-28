@@ -12,6 +12,7 @@ mod player;
 pub mod scene;
 pub mod show;
 pub mod subdiv;
+pub mod swarm;
 pub mod tga;
 pub mod tree;
 #[cfg(target_arch = "wasm32")]

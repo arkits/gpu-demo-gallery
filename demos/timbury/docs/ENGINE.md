@@ -127,12 +127,29 @@ pins the table:
   (`grassTerrainGeom`); the life-map gates density, white meaning alive [I].
   The blade geometry is the port's [I]; `grass.fp30` is exact (blade color ×
   picture, both shadows, g_grassBrightScale).
-- The swarm draws all 40 bugs from the body's `default_group`, each placed by
-  moving `BugPlacement` along its own flight loop and facing along it [I]
-  (the original flocks them, `FUN_004194f0`, not ported). Body
-  (`BugCombined`) and wings both hang under `BugPlacement`; moving the body
-  as well put it twice as far out, a dark column in the sky
-  (`swarm_bodies_carry_their_wings`).
+- The swarm (`swarm.rs`) is the program's flock of 40 beetles. `FUN_004194f0`
+  sets it up, `FUN_00421610` steps it, `FUN_00421840` gathers neighbors
+  within 100 units, `FUN_004219d0` steers and `FUN_0040f9a0` places each bug.
+  It joins the scene 36 s into the show (`FUN_0041a600` → `FUN_00418be0`),
+  bursting from (88.959, −124.144, −174.591) under the nest plant. Steering
+  sums:
+  - separation Σ(self − other)/d²;
+  - alignment, the normalized Σheading/d²;
+  - 100 · (self − mean)/|self − mean|²;
+  - a pull of 0.5 + 1/L + 2/L² toward each of the eleven animated targets
+    `swarm_b`…`swarm_s6`, and a push of −2/L² from `BL_Head_J`.
+
+  The heading turns toward that at 0.55·dt (or snaps). Speed gains 40·dt·cos
+  or loses 40·dt, kept within 40–400. Each step adds 5·sin(t + phase) to the
+  height, and the roll is 6·sin(t + phase′). A bug's turn is
+  (−asin y, atan2(x, z), roll) with yaw outermost, so its +z follows the
+  heading. The program steps once per frame; the port steps at a fixed 60 Hz
+  and replays from 36 s when time goes back, so every build and frozen
+  moment shows the same flock [I]. The random stream is the port's own [I].
+  A restart (`FUN_0041a3a0`) sends the bugs back. Body (`BugCombined`) and
+  wings both hang under `BugPlacement`, which alone is moved.
+  The targets and head are posed per step through their own ancestors only
+  (`Model::tracker`).
 - Cube maps are crosses cut as `FUN_00460a60` cuts them: +X, -X, +Y, -Y, +Z,
   -Z.
 
@@ -236,16 +253,25 @@ watched camera.
 
 ## Running
 
-- Movie cameras: `Camera__1_Shape1` (movie 0, lens 0.873) and
-  `Camera__1_CUShape` (movie 1, lens 1.222), chosen by keys `1`/`2` and the
-  menu's `Camera1CB`/`Camera2CB` (whose button reads "free camera"). `f` frees
-  the camera around `BL_Head_J`; dragging takes hold the same way. `Home`
-  resets. The program's camera table (0x640450) lists `Camera__1_Shape1`,
-  `Camera__1_CUShape` and `DumbCameraShape`. Both movie cameras draw exactly
-  as keyed. Camera 2 (`Camera__1_CU`) holds three fixed placements (0–26.5 s,
-  26.5–28.8 s, then to the end), a close-up on the beetle's leaf; Timbury's
-  head passes through it as he leans in around 14 s and 36 s, and the head
-  is filed double-sided, so those moments fill with skin as keyed.
+- Movie cameras: `Camera__1_Shape1` (lens 0.873) and the close-up
+  `Camera__1_CUShape` (lens 1.222), drawn exactly as keyed. The movie cuts
+  by the program's table (0x6406c8, names from the camera table 0x640450):
+  Camera1 from 0 s, the close-up from 24 s, Camera1 again from 34.5 s
+  (`FUN_00415650`; a cut is taken once, so choosing Camera1 mid close-up
+  holds Camera1 until the next cut). The close-up's three keyed placements
+  never show the moments Timbury's head passes through it (~14 s, ~36 s).
+- `Camera1CB` (key `1`) returns to the movie. `Camera2CB` (keys `2`, `f`;
+  its button reads "free camera") selects the `DumbCamera` (0x415960), a
+  free camera that takes over where the movie camera looks (`FUN_00413b10`):
+  it turns around a point ahead of the movie camera, from 4 units behind it.
+  The point's distance comes from a time table (55.6 before 15.1 s, then
+  142.6, 142.6, 192.6, 292.6, 472.6, 1032.6, 242.6, 997.6, 240.6, 192.6,
+  47.6, 3432.6; in the close-up 92.6 to 28.77 s, then 32.6). Dragging takes
+  hold the same way. Without a movie view it turns around `BL_Head_J`.
+  `Home` resets.
+- At load the program sets both movie camera transforms' scale to 1. The
+  filed 6.6 would scale the view and push the near plane out 6.6 times;
+  the port drops the scale from the movie placements likewise.
 - The menu overlay (logo, action buttons, five blur/exposure sliders, about
   box) renders in-scene from `menu.nma` and takes clicks and drags; `SlidersCB`
   toggles the slider panel, `PauseCB`/`RestartCB`/`ResetCB`/`QuitCB`/`AboutCB`

@@ -164,6 +164,9 @@ pub struct Scene {
     timbury: Actor,
     bugs: Actor,
     bug_anim: crate::anim::Animation,
+    /// The flock, and the head and targets it steers by.
+    swarm: crate::swarm::Swarm,
+    swarm_rig: crate::model::Tracker,
     set: Actor,
     sky: Actor,
     menu_def: crate::menu::MenuDef,
@@ -189,6 +192,8 @@ pub struct Scene {
     fixed: Offscreen,
     /// Frames drawn, for the exposure ping-pong and its first-frame mix.
     frames: u64,
+    /// Where the last frame was seen from.
+    shown: Mat4,
 }
 
 struct Post {
@@ -1104,6 +1109,11 @@ impl Scene {
         if timbury.animations.is_empty() {
             return Err("the dance is missing".into());
         }
+        let followed: Vec<&str> = [crate::swarm::SHY_OF]
+            .into_iter()
+            .chain(crate::swarm::TARGETS)
+            .collect();
+        let swarm_rig = timbury.tracker(&timbury.animations[0], &followed);
 
         let buffer = |dynamic, size| wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
@@ -1584,6 +1594,8 @@ impl Scene {
             timbury,
             bugs,
             bug_anim,
+            swarm: crate::swarm::Swarm::new(demo::BUGS),
+            swarm_rig,
             set,
             sky,
             menu_def,
@@ -1605,6 +1617,7 @@ impl Scene {
             targets: None,
             fixed,
             frames: 0,
+            shown: Mat4::IDENTITY,
         })
     }
 
@@ -1621,9 +1634,13 @@ impl Scene {
         self.frames = 0;
     }
 
+    /// The camera placement of the last frame drawn.
+    pub fn shown(&self) -> Mat4 {
+        self.shown
+    }
+
     pub fn show(&self) -> Show {
-        let world = self.timbury.model.pose(None, &[]);
-        Show::new(self.root(&world), self.menu_def.clone())
+        Show::new(self.menu_def.clone())
     }
 
     /// The joint that the free camera turns around.
@@ -1648,7 +1665,10 @@ impl Scene {
                         .model
                         .find(&c.transform)
                         .map_or(Mat4::IDENTITY, |i| world[i]);
-                    (m, c.fov)
+                    // The program resets both camera transforms' scale to 1
+                    // as it loads (FUN_0041db20); the keyed 6.6 goes.
+                    let (_, turn, at) = m.to_scale_rotation_translation();
+                    (Mat4::from_rotation_translation(turn, at), c.fov)
                 })
                 .unwrap_or((Mat4::IDENTITY, 0.7))
         };
@@ -1690,7 +1710,18 @@ impl Scene {
         let world = self.timbury.model.pose(Some((dance, seconds)), &[]);
         let root = self.root(&world);
         let movies = self.movies(&world);
+        // The flock flies from 36 s, steering by the head and its targets.
+        let (model, rig) = (&self.timbury.model, &self.swarm_rig);
+        let boids = self
+            .swarm
+            .follow(seconds, |t| {
+                let at = model.track(rig, &model.animations[0], t);
+                let at: Vec<Vec3> = at.iter().map(|m| m.w_axis.truncate()).collect();
+                (at[0], at[1..].to_vec())
+            })
+            .to_vec();
         let shot = frame.camera.shot(&movies, root);
+        self.shown = shot.place;
         let eye = shot.place.w_axis.truncate();
         let view = shot.place.inverse();
         let projection =
@@ -1842,7 +1873,7 @@ impl Scene {
         // The swarm: every bug draws the body's group.
         let bug_base = prefix[4];
         let body = self.bugs.model.shapes_in(Some("default_group"));
-        for (i, _) in frame.bugs.iter().enumerate() {
+        for i in 0..boids.len() {
             for (part, &k) in body.iter().enumerate() {
                 draws.push(Draw {
                     actor: 3,
@@ -1891,16 +1922,17 @@ impl Scene {
             }
         }
         // Bones for each bug: wings flap, the body rides along.
-        for bug in &frame.bugs {
+        for (i, bug) in boids.iter().enumerate() {
             let at = bug.position;
-            let yaw = Vec3::new(0.0, bug.yaw, 0.0);
+            // The bug's turn as this port's x-y-z angles (FUN_0040f9a0).
+            let (z, y, x) = bug.turn().to_euler(glam::EulerRot::ZYX);
+            let yaw = Vec3::new(x, y, z);
+            // The wings beat once a second, each bug at its own phase [I].
+            let phase = (seconds * 15.0 + i as f64 * 1.3).rem_euclid(1.0);
             // The body (BugCombined) and the wings hang under BugPlacement;
             // moving the child as well placed the body twice as far out.
             let moved = [("BugPlacement", at, yaw)];
-            let w = self
-                .bugs
-                .model
-                .pose(Some((&self.bug_anim, bug.phase as f64)), &moved);
+            let w = self.bugs.model.pose(Some((&self.bug_anim, phase)), &moved);
             for &k in &body {
                 let shape = &self.bugs.model.shapes[k];
                 let bones = self.bugs.model.bones(shape, &w);

@@ -402,3 +402,51 @@ fn cages_are_refined() {
         assert!((f.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3);
     }
 }
+
+/// The flock leaves the nest at 36 s and follows its animated targets.
+#[test]
+fn the_swarm_bursts_from_the_nest_and_follows_its_targets() {
+    use timbury::swarm::{SHY_OF, SPAWN, START, Swarm, TARGETS};
+    let Some(files) = files() else { return };
+    let model = staged(&files);
+    let dance = &model.animations[0];
+    let names: Vec<&str> = [SHY_OF].into_iter().chain(TARGETS).collect();
+    let rig = model.tracker(dance, &names);
+    // The tracker agrees with the full pose.
+    let full = model.pose(Some((dance, 44.0)), &[]);
+    let tracked = model.track(&rig, dance, 44.0);
+    for (name, m) in names.iter().zip(&tracked) {
+        assert!(
+            m.abs_diff_eq(full[model.find(name).unwrap()], 1e-2),
+            "{name}"
+        );
+    }
+    let places = |t: f64| {
+        let at: Vec<glam::Vec3> = model
+            .track(&rig, dance, t)
+            .iter()
+            .map(|m| m.w_axis.truncate())
+            .collect();
+        (at[0], at[1..].to_vec())
+    };
+    let mut swarm = Swarm::new(demo::BUGS);
+    assert!(swarm.follow(30.0, places).is_empty());
+    assert!(
+        swarm
+            .follow(START, places)
+            .iter()
+            .all(|b| b.position.distance(SPAWN) < 20.0)
+    );
+    let flock = swarm.follow(44.0, places).to_vec();
+    let centre = flock.iter().map(|b| b.position).sum::<glam::Vec3>() / flock.len() as f32;
+    let (_, targets) = places(44.0);
+    let goal = targets.iter().sum::<glam::Vec3>() / targets.len() as f32;
+    assert!(
+        centre.distance(SPAWN) > 300.0,
+        "the flock stays at {centre}"
+    );
+    assert!(
+        centre.distance(goal) < centre.distance(SPAWN),
+        "{centre} vs {goal}"
+    );
+}

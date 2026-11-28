@@ -238,6 +238,11 @@ pub struct Pass {
     pub clears_color: bool,
 }
 
+/// Ancestor chains of a few transforms with their animation channels.
+pub struct Tracker {
+    chains: Vec<Vec<(usize, Vec<usize>)>>,
+}
+
 pub struct Model {
     transforms: Vec<Transform>,
     rest: Vec<Mat4>,
@@ -951,6 +956,61 @@ impl Model {
             }
         }
         self.compose(&fields)
+    }
+
+    /// Follows a few transforms through their ancestors only, for poses
+    /// needed often (the swarm's targets, every step).
+    pub fn tracker(&self, animation: &Animation, names: &[&str]) -> Tracker {
+        let chains = names
+            .iter()
+            .map(|name| {
+                let mut chain = Vec::new();
+                let mut at = self.find(name);
+                while let Some(t) = at {
+                    let channels = animation
+                        .channels
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.node == self.transforms[t].name)
+                        .map(|(i, _)| i)
+                        .collect();
+                    chain.push((t, channels));
+                    at = self.transforms[t].parent;
+                }
+                chain.reverse();
+                chain
+            })
+            .collect();
+        Tracker { chains }
+    }
+
+    /// The followed transforms' world matrices at `seconds`, as `pose` has them.
+    pub fn track(&self, tracker: &Tracker, animation: &Animation, seconds: f64) -> Vec<Mat4> {
+        tracker
+            .chains
+            .iter()
+            .map(|chain| {
+                let mut world = Mat4::IDENTITY;
+                for (t, channels) in chain {
+                    let mut f = self.transforms[*t].rest;
+                    for &i in channels {
+                        let c = &animation.channels[i];
+                        let v = match c.field.as_str() {
+                            "rotation" => &mut f.rotation,
+                            "scale" => &mut f.scale,
+                            _ => &mut f.translation,
+                        };
+                        for (k, curve) in c.curves.iter().enumerate() {
+                            if let Some(curve) = curve {
+                                v[k] = curve.at(seconds);
+                            }
+                        }
+                    }
+                    world *= self.transforms[*t].matrix(f);
+                }
+                world
+            })
+            .collect()
     }
 
     /// The matrices of a shape's bones.

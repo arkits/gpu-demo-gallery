@@ -1,6 +1,6 @@
 // Drives the web build in headless Chrome: webtest.mjs <url> <out dir> <command> [gpu]
 //   show   start, sound, action, drag, resize
-//   still  four moments, for comparison with native frames
+//   still  five moments, for comparison with native frames
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM + "/")("playwright-core");
@@ -64,10 +64,10 @@ const commands = {
     check((await page.locator("#sliders input").first().boundingBox()).width > 80, "sliders show");
     check(await page.evaluate(() => Math.abs(window.demo.player.sliders()[0] - 0.9) < 0.01), "slider moves the picture");
     await page.click("#open");
-    await page.click('#modes [data-key="2"]');
+    await page.click('#modes [data-key="f"]');
     await page.waitForTimeout(900);
     const cam = await page.evaluate(() => [window.demo.player.mode(), window.demo.player.camera()]);
-    check(cam[0] === "Movie" && cam[1] === 1, `camera 2: ${cam}`);
+    check(cam[0] === "Free", `free camera takes over: ${cam}`);
     await page.keyboard.press("1");
     check(await page.evaluate(() => window.demo.player.mode() === "Movie" && window.demo.player.camera() === 0), "camera 1 returns");
     await shot("action");
@@ -82,7 +82,7 @@ const commands = {
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits a phone");
   },
   async still() {
-    for (const [name, query] of [["a", "time=15"], ["b", "time=8&yaw=0.4&pitch=-0.1&key=2"], ["c", "time=20&yaw=-0.6&key=f"], ["d", "time=28"]]) {
+    for (const [name, query] of [["a", "time=15"], ["b", "time=8&yaw=0.4&pitch=-0.1&key=2"], ["c", "time=20&yaw=-0.6&key=f"], ["d", "time=28"], ["e", "time=40"]]) {
       await page.goto(`${url}?${query}`);
       await page.waitForFunction(() => document.documentElement.dataset.done, null, { timeout: 90000 });
       await page.waitForTimeout(150);

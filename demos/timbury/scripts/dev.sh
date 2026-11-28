@@ -86,8 +86,9 @@ compare)
   shot 8 0.4 -0.1 2 "$OUT/native-b.png" >/dev/null
   shot 20 -0.6 0 f "$OUT/native-c.png" >/dev/null
   shot 28 0 0 - "$OUT/native-d.png" >/dev/null
+  shot 40 0 0 - "$OUT/native-e.png" >/dev/null
   browser "still webgpu" "still webgl"
-  for m in a b c d; do
+  for m in a b c d e; do
     python3 tools/compare_png.py --max-mean 1.5 "$OUT/native-$m.png" "$OUT/webgpu-$m.png" "$OUT/webgl-$m.png"
   done
   ;;

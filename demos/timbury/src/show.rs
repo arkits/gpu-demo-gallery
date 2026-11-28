@@ -28,6 +28,8 @@ pub enum Camera {
         pitch: f32,
         distance: f32,
         pan: Vec3,
+        /// What it turns around; the head joint when none.
+        anchor: Option<Vec3>,
     },
 }
 
@@ -46,6 +48,7 @@ impl Camera {
             pitch,
             distance,
             pan,
+            anchor,
         } = *self
         else {
             let &Camera::Movie(i) = self else {
@@ -55,7 +58,7 @@ impl Camera {
             return Shot { place, fov };
         };
         let turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
-        let target = root + pan;
+        let target = anchor.unwrap_or(root) + pan;
         let eye = target + turn * Vec3::new(0.0, 0.0, distance);
         Shot {
             place: Mat4::from_rotation_translation(turn, eye),
@@ -64,20 +67,10 @@ impl Camera {
     }
 }
 
-/// One bug of the swarm: where it is, where it looks, and its wing phase.
-#[derive(Clone, Copy)]
-pub struct Bug {
-    pub position: Vec3,
-    pub yaw: f32,
-    pub phase: f32,
-}
-
 pub struct Frame {
     /// Seconds since the show started.
     pub time: f64,
     pub camera: Camera,
-    /// The swarm.
-    pub bugs: Vec<Bug>,
     /// The blur and exposure sliders, 0 to 1.
     pub sliders: [f32; 5],
     /// How white the picture is.
@@ -93,7 +86,15 @@ pub struct Show {
     started: f64,
     last_wall: Option<f64>,
     touched: f64,
-    movie: usize,
+    /// The movie camera shown, and the last cut taken (`FUN_00415650`).
+    shown: usize,
+    cut: usize,
+    /// The movie camera's last placement, for handing over to the free one.
+    seen: Option<Mat4>,
+    anchor: Option<Vec3>,
+    /// A frozen hand-over waiting for the movie view of its moment, with
+    /// the turn to add afterwards.
+    pending: Option<(f32, f32)>,
     mode: Mode,
     yaw: f32,
     pitch: f32,
@@ -105,7 +106,6 @@ pub struct Show {
     pub logo: bool,
     sliders: [f32; 5],
     about: f64,
-    center: Vec3,
     menu_def: MenuDef,
     menu: Menu,
     dragging: Option<usize>,
@@ -116,23 +116,56 @@ pub struct Show {
 /// light angle, softening amount, softening radius.
 pub const SLIDERS: [f32; 5] = [0.465, 0.35, 0.565, 0.5, 0.5];
 const HOME: (f32, f32, f32) = (0.0, 0.0, 420.0);
-const FARTHEST: f32 = 1500.0;
+const FARTHEST: f32 = 4000.0;
+
+/// The movie's cuts (0x6406c8, filled from the camera table at 0x5873d0):
+/// from these seconds on, Camera1 (0) or the close-up Camera2 (1).
+const CUTS: [(f64, usize); 3] = [(0.0, 0), (24.0, 1), (34.5, 0)];
+
+/// How far ahead of the movie camera the free one starts turning, by the
+/// first entry at or after the moment (`FUN_00413b10`); 150 past the end.
+const HANDOVER: [(f32, f32); 13] = [
+    (15.1, 55.6),
+    (21.866_667, 142.6),
+    (24.533_333, 142.6),
+    (33.466_667, 192.6),
+    (34.033_333, 292.6),
+    (36.633_335, 472.6),
+    (38.633_335, 1032.6),
+    (39.466_667, 242.6),
+    (45.2, 997.6),
+    (49.4, 240.6),
+    (51.4, 192.6),
+    (56.3, 47.6),
+    (333.3, 3432.6),
+];
+/// The same while the close-up is shown.
+const HANDOVER_CLOSE: [(f32, f32); 2] = [(28.766_666, 92.6), (333.3, 32.6)];
+
+/// The movie camera shown at `seconds` into the show.
+pub fn cut(seconds: f64) -> usize {
+    CUTS.iter().rposition(|c| c.0 <= seconds).unwrap_or(0)
+}
 const NEAREST: f32 = 2.0;
 
 impl Default for Show {
     fn default() -> Self {
-        Self::new(Vec3::ZERO, MenuDef::default())
+        Self::new(MenuDef::default())
     }
 }
 
 impl Show {
-    pub fn new(center: Vec3, menu_def: MenuDef) -> Self {
+    pub fn new(menu_def: MenuDef) -> Self {
         let mut show = Self {
             time: 0.0,
             started: 0.0,
             last_wall: None,
             touched: 0.0,
-            movie: 0,
+            shown: 0,
+            cut: 0,
+            seen: None,
+            anchor: None,
+            pending: None,
             mode: Mode::Movie,
             yaw: 0.0,
             pitch: 0.0,
@@ -144,7 +177,6 @@ impl Show {
             logo: true,
             sliders: SLIDERS,
             about: -1.0,
-            center,
             menu_def,
             menu: Menu::default(),
             dragging: None,
@@ -158,10 +190,13 @@ impl Show {
     fn home(&mut self) {
         (self.yaw, self.pitch, self.distance) = HOME;
         self.pan = Vec3::ZERO;
+        self.anchor = None;
     }
 
     fn begin(&mut self) {
         self.started = self.time;
+        self.cut = 0;
+        self.shown = CUTS[0].1;
         self.cues.push(Cue {
             name: "soundtrack",
             repeat: true,
@@ -177,7 +212,61 @@ impl Show {
     }
 
     pub fn camera(&self) -> usize {
-        self.movie
+        self.shown
+    }
+
+    /// Takes the movie's next cut once its moment comes; a cut already
+    /// taken is not taken again, so choosing Camera1 mid close-up holds it.
+    fn follow_cuts(&mut self) {
+        let at = cut(self.time - self.started);
+        if at > self.cut {
+            self.cut = at;
+            self.shown = CUTS[at].1;
+        }
+    }
+
+    /// Where the movie camera was last drawn from. True when that view
+    /// completed a frozen hand-over, whose still then measures its exposure
+    /// afresh like any still's first frame.
+    pub fn saw(&mut self, place: Mat4) -> bool {
+        if self.mode != Mode::Movie {
+            return false;
+        }
+        self.seen = Some(place);
+        let Some((yaw, pitch)) = self.pending.take() else {
+            return false;
+        };
+        self.hand_over();
+        self.turn(yaw, pitch);
+        true
+    }
+
+    /// The free camera takes over where the movie camera looks: it turns
+    /// around a point a moment-dependent distance ahead, from 4 behind the
+    /// movie camera (`FUN_00413b10`).
+    fn hand_over(&mut self) {
+        if self.mode != Mode::Movie {
+            return;
+        }
+        self.mode = Mode::Free;
+        let Some(place) = self.seen else {
+            return;
+        };
+        let t = (self.time - self.started) as f32;
+        let table: &[(f32, f32)] = if self.shown == 1 {
+            &HANDOVER_CLOSE
+        } else {
+            &HANDOVER
+        };
+        let ahead = table.iter().find(|e| t <= e.0).map_or(150.0, |e| e.1);
+        let eye = place.w_axis.truncate();
+        let forward = (-place.z_axis.truncate()).normalize_or(Vec3::NEG_Z);
+        self.anchor = Some(eye + forward * ahead);
+        self.pan = Vec3::ZERO;
+        self.distance = (ahead + 4.0).clamp(NEAREST, FARTHEST);
+        self.yaw = (-forward.x).atan2(-forward.z);
+        self.pitch = forward.y.clamp(-1.0, 1.0).asin();
+        self.turn(0.0, 0.0);
     }
 
     pub fn sliders(&self) -> [f32; 5] {
@@ -189,35 +278,6 @@ impl Show {
         if i < self.sliders.len() {
             self.sliders[i] = value.clamp(0.0, 1.0);
         }
-    }
-
-    /// The swarm crosses the set: each bug loops around the character [I].
-    pub fn bugs(&self, time: f64) -> Vec<Bug> {
-        let t = time as f32;
-        (0..demo::BUGS)
-            .map(|i| {
-                let f = i as f32;
-                let speed = 0.25 + 0.05 * (f * 0.37).sin();
-                let a = t * speed + f * 2.39996;
-                let r = 110.0 + 40.0 * (f * 0.73).sin();
-                let position = self.center
-                    + Vec3::new(
-                        r * a.cos() + 18.0 * (t * 0.9 + f).sin(),
-                        26.0 + 15.0 * (t * 0.7 + f * 1.7).sin(),
-                        r * a.sin() * 0.6 + 18.0 * (t * 1.1 + f * 0.9).cos(),
-                    );
-                // Face along the flight direction [I].
-                let b = a + 0.05;
-                let ahead = Vec3::new(r * (b.cos() - a.cos()), 0.0, r * (b.sin() - a.sin()) * 0.6);
-                // A turn about y takes the bug's +z (its length) onto `ahead`.
-                let yaw = ahead.x.atan2(ahead.z);
-                Bug {
-                    position,
-                    yaw,
-                    phase: (t * 15.0 + f * 1.3) % 1.0,
-                }
-            })
-            .collect()
     }
 
     pub fn advance(&mut self, wall: f64) {
@@ -233,6 +293,7 @@ impl Show {
         if self.time - self.started > crate::scene::SHOW_LENGTH {
             self.begin();
         }
+        self.follow_cuts();
         if self.mode != Mode::Movie && self.time - self.touched > demo::IDLE {
             self.mode = Mode::Movie;
         }
@@ -246,15 +307,15 @@ impl Show {
         Frame {
             time: self.time - self.started,
             camera: match self.mode {
-                Mode::Movie => Camera::Movie(self.movie),
+                Mode::Movie => Camera::Movie(self.shown),
                 Mode::Free => Camera::Free {
                     yaw: self.yaw,
                     pitch: self.pitch,
                     distance: self.distance,
                     pan: self.pan,
+                    anchor: self.anchor,
                 },
             },
-            bugs: self.bugs(self.time - self.started),
             sliders: self.sliders,
             white: 0.0,
             logo: self.logo,
@@ -273,17 +334,8 @@ impl Show {
         match key {
             " " | "p" | "P" => self.paused = !self.paused,
             "l" | "L" => self.logo = !self.logo,
-            "1" => {
-                self.mode = Mode::Movie;
-                self.movie = 0;
-                self.paused = false;
-            }
-            "2" => {
-                self.mode = Mode::Movie;
-                self.movie = 1;
-                self.paused = false;
-            }
-            "f" | "F" => self.mode = Mode::Free,
+            "1" => self.action(demo::CAMERA_1),
+            "2" | "f" | "F" => self.action(demo::CAMERA_2),
             "Home" => self.home(),
             _ => return false,
         }
@@ -293,21 +345,20 @@ impl Show {
     fn action(&mut self, callback: &str) {
         self.touched = self.time;
         match callback {
+            // Camera1CB shows Camera1 now; later cuts still come
+            // (0x415940). Camera2CB frees the camera (0x415960, the
+            // DumbCamera; its button reads "free camera").
             "Camera1CB" => {
                 self.mode = Mode::Movie;
-                self.movie = 0;
+                self.shown = 0;
                 self.paused = false;
             }
-            "Camera2CB" => {
-                self.mode = Mode::Movie;
-                self.movie = 1;
-                self.paused = false;
-            }
+            "Camera2CB" => self.hand_over(),
             "SlidersCB" => self.menu.sliders = !self.menu.sliders,
             "ResetCB" => {
                 self.home();
                 self.mode = Mode::Movie;
-                self.movie = 0;
+                self.shown = CUTS[self.cut].1;
             }
             "PauseCB" => self.paused = !self.paused,
             "RestartCB" => self.begin(),
@@ -317,14 +368,34 @@ impl Show {
         }
     }
 
-    /// Stops at a moment. A key sets the rest up; an empty one leaves the movie.
+    /// Stops at a moment. Keys: `1` or none, the movie as cut then; `2`,
+    /// the free camera taken over from that movie view once it is drawn;
+    /// `f`, the free camera around the head; others as pressed.
     pub fn freeze(&mut self, seconds: f64, yaw: f64, pitch: f64, key: &str) {
-        if !key.is_empty() {
-            self.key(key);
-        }
         self.started = self.time - seconds;
-        self.turn(yaw as f32, pitch as f32);
+        self.cut = 0;
+        self.shown = CUTS[0].1;
+        self.follow_cuts();
         self.paused = true;
+        self.pending = None;
+        let (yaw, pitch) = (yaw as f32, pitch as f32);
+        match key {
+            "" | "1" => self.mode = Mode::Movie,
+            "2" => {
+                self.mode = Mode::Movie;
+                self.pending = Some((yaw, pitch));
+                return;
+            }
+            "f" | "F" => {
+                self.home();
+                self.mode = Mode::Free;
+            }
+            other => {
+                self.key(other);
+            }
+        }
+        self.paused = true;
+        self.turn(yaw, pitch);
     }
 
     fn turn(&mut self, yaw: f32, pitch: f32) {
@@ -336,9 +407,7 @@ impl Show {
     /// The camera is free from here, as after choosing that in the menu.
     fn take_hold(&mut self) {
         self.touched = self.time;
-        if self.mode == Mode::Movie {
-            self.mode = Mode::Free;
-        }
+        self.hand_over();
     }
 
     pub fn press(&mut self, x: f64, y: f64) {
@@ -410,36 +479,78 @@ mod tests {
     use glam::Vec2;
 
     #[test]
-    fn the_swarm_loops_and_faces_forward() {
-        let s = Show::new(glam::Vec3::ZERO, crate::menu::MenuDef::default());
-        let (a, b) = (s.bugs(0.0), s.bugs(0.37));
-        assert_eq!((a.len(), b.len()), (demo::BUGS, demo::BUGS));
-        let mut moved = 0;
-        for (x, y) in a.iter().zip(&b) {
-            assert!(x.position.is_finite() && y.position.is_finite());
-            assert!((x.yaw - y.yaw).abs() > 1e-3 || (x.phase - y.phase).abs() > 1e-3);
-            moved += usize::from((x.position - y.position).length() > 1e-3);
+    fn the_movie_cuts_as_the_program_does() {
+        let mut s = Show::new(crate::menu::MenuDef::default());
+        for (t, camera) in [
+            (5.0, 0),
+            (23.9, 0),
+            (24.1, 1),
+            (30.0, 1),
+            (34.6, 0),
+            (50.0, 0),
+        ] {
+            s.freeze(t, 0.0, 0.0, "1");
+            assert_eq!((s.mode(), s.camera()), (Mode::Movie, camera), "t={t}");
         }
-        assert!(moved > demo::BUGS / 2);
-        // Facing along the flight direction.
-        for bug in &a {
-            assert!(bug.yaw.is_finite() && (0.0..1.0).contains(&bug.phase));
+        // Camera1 chosen during the close-up holds until the next cut.
+        s.freeze(25.0, 0.0, 0.0, "1");
+        s.paused = false;
+        s.key("1");
+        assert_eq!(s.camera(), 0);
+        s.advance(0.0);
+        for i in 1..=120 {
+            s.advance(f64::from(i) * 0.1);
         }
+        assert_eq!(s.camera(), 0);
     }
 
     #[test]
-    fn cameras_switch_and_free_takes_hold() {
-        let mut s = Show::new(glam::Vec3::ZERO, crate::menu::MenuDef::default());
+    fn the_free_camera_takes_over_where_the_movie_looks() {
+        let mut s = Show::new(crate::menu::MenuDef::default());
+        s.freeze(10.0, 0.0, 0.0, "1");
+        // A movie camera at (100, 50, 0) looking along -x and a little down.
+        let forward = Vec3::new(-1.0, -0.2, 0.0).normalize();
+        let eye = Vec3::new(100.0, 50.0, 0.0);
+        let back = -forward;
+        let right = Vec3::Y.cross(back).normalize();
+        let place = Mat4::from_cols(
+            right.extend(0.0),
+            back.cross(right).extend(0.0),
+            back.extend(0.0),
+            eye.extend(1.0),
+        );
+        s.saw(place);
         s.key("2");
-        assert_eq!((s.mode(), s.camera()), (Mode::Movie, 1));
-        s.key("f");
         assert_eq!(s.mode(), Mode::Free);
+        let Camera::Free {
+            anchor, distance, ..
+        } = s.frame().camera
+        else {
+            panic!("free camera")
+        };
+        // 55.6 ahead at 10 s, from 4 behind the movie camera.
+        assert!(anchor.unwrap().abs_diff_eq(eye + forward * 55.6, 1e-3));
+        assert!((distance - 59.6).abs() < 1e-3);
+        let shot = s.frame().camera.shot(&[], Vec3::ZERO);
+        let from = shot.place.w_axis.truncate();
+        assert!(from.abs_diff_eq(eye - forward * 4.0, 1e-2), "{from}");
+        let look = -shot.place.z_axis.truncate();
+        assert!(look.abs_diff_eq(forward, 1e-3), "{look}");
+        s.key("1");
+        assert_eq!((s.mode(), s.camera()), (Mode::Movie, 0));
+        // Dragging frees it too.
         s.press(0.5, 0.5);
         s.motion(0.75, 0.5);
-        match s.frame().camera {
-            Camera::Free { yaw, .. } => assert!((yaw + std::f32::consts::PI / 2.0).abs() < 0.01),
-            _ => panic!("free camera"),
-        }
+        assert_eq!(s.mode(), Mode::Free);
+        // A frozen hand-over waits for the movie view of its moment.
+        s.freeze(10.0, 0.0, 0.0, "2");
+        assert_eq!(s.mode(), Mode::Movie);
+        s.saw(place);
+        assert_eq!(s.mode(), Mode::Free);
+        let Camera::Free { anchor, .. } = s.frame().camera else {
+            panic!("free camera")
+        };
+        assert!(anchor.unwrap().abs_diff_eq(eye + forward * 55.6, 1e-3));
     }
 
     #[test]
@@ -457,9 +568,9 @@ mod tests {
             position: Vec2::new(0.0, 0.0),
             size: Vec2::new(0.4, 0.02),
         });
-        let mut show = Show::new(Vec3::ZERO, def);
+        let mut show = Show::new(def);
         show.press(0.1, 0.17);
-        assert_eq!((show.mode(), show.camera()), (Mode::Movie, 1));
+        assert_eq!(show.mode(), Mode::Free);
         show.menu.sliders = true;
         show.press(0.1, 0.99);
         show.motion(0.3, 0.99);

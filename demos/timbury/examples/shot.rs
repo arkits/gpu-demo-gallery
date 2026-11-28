@@ -1,4 +1,6 @@
-//! Renders one frame: `shot DATA SECONDS YAW PITCH KEY OUT.png`. A key of `-` is none.
+//! Renders one frame: `shot DATA SECONDS YAW PITCH KEY OUT.png`. Keys: `1` or
+//! `-` the movie as cut, `2` the free camera taken over from it, `f` the free
+//! camera around the head.
 use timbury::{data::Files, gpu, scene::Scene};
 
 const SIZE: (u32, u32) = (1024, 768);
@@ -16,12 +18,8 @@ fn main() -> Result<(), timbury::Error> {
     let g = gpu::Gpu::headless()?;
     let mut scene = Scene::new(&g, &files, gpu::COLOR)?;
     let mut show = scene.show();
-    show.freeze(
-        seconds.parse()?,
-        yaw.parse()?,
-        pitch.parse()?,
-        key.trim_matches('-'),
-    );
+    let (seconds, key) = (seconds.parse()?, key.trim_matches('-'));
+    show.freeze(seconds, yaw.parse()?, pitch.parse()?, key);
     // TIMBURY_ZOOM=n zooms the free camera in by e^n (debug close-ups).
     if let Some(z) = std::env::var("TIMBURY_ZOOM")
         .ok()
@@ -41,6 +39,9 @@ fn main() -> Result<(), timbury::Error> {
         let mut enc = g.device.create_command_encoder(&Default::default());
         scene.draw(&g, &mut enc, &show.frame(), &view, SIZE);
         g.queue.submit([enc.finish()]);
+        if show.saw(scene.shown()) {
+            scene.reset_exposure();
+        }
     }
     // TIMBURY_LENS=path also saves the lens picture (half floats, clamped).
     if let Ok(path) = std::env::var("TIMBURY_LENS") {

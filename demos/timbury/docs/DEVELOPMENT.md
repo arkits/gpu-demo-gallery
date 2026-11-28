@@ -2,11 +2,12 @@
 
 `scripts/dev.sh` lists the commands. Run `all` with the original data to lint native and
 WASM builds, verify asset parsing, render in a hidden native window and run Chrome
-tests for WebGPU and WebGL2. The comparison checks four frozen frames from each browser
+tests for WebGPU and WebGL2. The comparison checks five frozen frames from each browser
 backend against native frames.
 
 `?time=15&yaw=0.4&pitch=-0.1&key=2` shows a frozen moment. Use the same values with
-`scripts/dev.sh shot` to save a native frame. The shot draws the moment 60 times so the
+`scripts/dev.sh shot` to save a native frame (key `1` or `-` is the movie as cut, `2` the
+free camera taken over from it, `f` the free camera around the head). The shot draws the moment 60 times so the
 measured exposure settles (`TIMBURY_FRAMES=1` shows the first frame only);
 `TIMBURY_LENS=lens.png` also saves the lens picture (`glassLenses_f_sceneTex`), and
 `TIMBURY_ZOOM=n` moves the free camera in by e^n for close-ups, e.g.
