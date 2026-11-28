@@ -2,8 +2,9 @@
 
 A native and web port of NVIDIA's “Mad Mod Mike” demo for the GeForce 7 series (2005,
 OpenGL with Cg) using Rust and wgpu. A character with morphed expressions and
-grown hair acts out ten takes in a bedroom and a workshop, with rocket flames,
-sparks, mermaid projections and menu cards.
+grown hair acts out the original storyboard in a bedroom and a workshop, with
+rocket flames, sparks, mermaid projections and animated interludes. Ten takes are
+available for manual playback.
 
 Play it: https://mad-mod-mike-port.pages.dev
 
@@ -21,6 +22,7 @@ scripts/dev.sh package  # macOS app and Windows executable
 | Input | Does |
 |---|---|
 | 1–9, 0 | Takes 1–10 |
+| r | Restart the full storyboard |
 | c | Scripted, free and helmet cameras |
 | Up, down | Facial expression combos |
 | Left, right | Previous and next take |

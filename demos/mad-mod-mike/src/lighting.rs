@@ -105,7 +105,7 @@ impl Rig {
             (
                 self.display,
                 if set == Set::NewBedroom {
-                    0.64 * direct
+                    1.06 * direct
                 } else {
                     0.0
                 },
@@ -119,10 +119,15 @@ impl Rig {
             out[i * 2] = point.color.extend(gain).into();
             out[i * 2 + 1] = point.position(pose).extend(radius).into();
         }
-        if set == Set::Workshop {
-            out[10] = [0.30, 0.26, 0.19, bounce];
-        } else {
-            out[10] = [0.075, 0.10, 0.16, bounce];
+        out[10] = match set {
+            Set::Workshop => [0.30, 0.26, 0.19, bounce],
+            Set::NewBedroom => [0.15, 0.22, 0.22, bounce],
+            _ => [0.075, 0.10, 0.16, bounce],
+        };
+        if ((take == 7 && seconds >= 16.3667) || take == 9) && fire == 0.0 {
+            // A broad fill across the front of the rebuilt case during the reveal.
+            out[4] = [0.65, 0.88, 0.98, 0.82];
+            out[5] = [137.0, 169.0, 122.0, 145.0];
         }
         out[11] = [fire, spark, 0.0, 0.0];
         // Hallway practical behind the hinged bedroom door.

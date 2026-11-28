@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 MADMODMIKE_DATA=${MADMODMIKE_DATA:-$PWD/data}
 export MADMODMIKE_DATA
 OUT=target/devtest
-PORT=8112
+PORT=${MADMODMIKE_TEST_PORT:-8112}
 mkdir -p "$OUT"
 # Take, seconds and keys of the moments that `compare` looks at.
 STILLS="0:1: 1:3: 2:1.5: 3:5: 4:2: 5:1.3: 6:1.5: 7:21: 8:6: 9:2:"
@@ -90,6 +90,11 @@ compare)
     shot "$secs" "$take" 0 0 "$keys" "$OUT/native-$take.png" >/dev/null
     browser "still webgpu $secs $take $keys" "still webgl $secs $take $keys"
     python3 tools/compare_png.py --max-mean 2.5 "$OUT/native-$take.png" "$OUT/webgpu-still-$take.png" "$OUT/webgl-still-$take.png"
+  done
+  for secs in 21 30.5 65 121; do
+    shot "$secs" 0 0 0 r "$OUT/native-story-$secs.png" >/dev/null
+    browser "still webgpu $secs 0 r" "still webgl $secs 0 r"
+    python3 tools/compare_png.py --max-mean 2.5 "$OUT/native-story-$secs.png" "$OUT/webgpu-still-story-$secs.png" "$OUT/webgl-still-story-$secs.png"
   done
   ;;
 package) sh scripts/package-macos.sh; sh scripts/package-windows.sh ;;

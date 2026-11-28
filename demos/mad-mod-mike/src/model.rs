@@ -162,6 +162,8 @@ pub struct Shape {
     pub geometry: Geometry,
     pub transform: Option<usize>,
     pub(crate) primary: bool,
+    pub(crate) radiance: bool,
+    pub(crate) far: bool,
     /// Transforms, and whether they bend the mesh from its rest (or just carry it).
     pub bones: Vec<(usize, bool)>,
     /// The vertex and fragment programs, by the viewer's names.
@@ -464,10 +466,15 @@ impl Model {
                     continue;
                 }
                 let primary = g.kind != "ShapeGroup" || g.name.starts_with("nvNearPass_");
-                let shape = model.read_shape(s, root, files, primary);
-                model
-                    .shapes
-                    .push(shape.map_err(|e| format!("{}: {e}", s.name))?);
+                let mut shape = model
+                    .read_shape(s, root, files, primary)
+                    .map_err(|e| format!("{}: {e}", s.name))?;
+                shape.radiance = matches!(
+                    g.name.as_str(),
+                    "nvRadianceCubePass_group" | "nvRadianceCubePass_illumGroup"
+                );
+                shape.far = g.kind != "ShapeGroup" || g.name == "nvFarPass_group";
+                model.shapes.push(shape);
             }
         }
         for a in root.nodes("animations") {
@@ -701,6 +708,8 @@ impl Model {
             geometry: geo,
             transform: carry,
             primary,
+            radiance: false,
+            far: false,
             bones: bones.into_iter().map(|(_, t, bend)| (t, bend)).collect(),
             vertex: vertex.trim_end_matches("_v").to_owned(),
             fragment: fragment.trim_end_matches("_f").to_owned(),

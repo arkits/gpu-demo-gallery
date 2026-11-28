@@ -161,7 +161,7 @@ fn video_color(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(mermaid_tile, atlas_sampler, tile_uv, 0.0).rag;
 }
 
-fn lit_material(in: MeshOut, room: bool, skin_wrap: bool, emissive: bool) -> vec4<f32> {
+fn lit_material(in: MeshOut, room: bool, skin_wrap: bool, emissive: bool, metal: bool) -> vec4<f32> {
     let diffuse = textureSample(tex0, samp, in.uv);
     let n = material_normal(in, room);
     let eye_ray = uniforms.eye.xyz - in.world;
@@ -175,6 +175,14 @@ fn lit_material(in: MeshOut, room: bool, skin_wrap: bool, emissive: bool) -> vec
     let bounce = uniforms.lights[10];
     let sky = bounce.rgb * (0.7 + 0.3 * n.y) * (0.55 + 0.45 * bounce.w);
     var light = sky + select(vec3<f32>(0.17, 0.18, 0.23) * (0.5 + 0.5 * bounce.w), vec3<f32>(0.0), room);
+    if (uniforms.lights[15].w > 0.5) {
+        let from_probe = in.world - uniforms.lights[15].xyz;
+        let ray = unit_or(n + from_probe * 0.043175, n);
+        let indirect = textureSampleLevel(diffuse_cube, atlas_sampler, ray, 0.0).rgb;
+        let edge = 1.0 - clamp(dot(n, eye), 0.0, 1.0);
+        let rim = select(1.0 + 1.28 * pow(edge, 5.0), 1.0 + 2.39 * pow(edge, 4.0), skin_wrap);
+        light = light * 0.82 + indirect * (0.42 + 0.46 * bounce.w) * rim;
+    }
     var spec = vec3<f32>(0.0);
     for (var i = 0u; i < 5u; i++) {
         let source = uniforms.lights[i * 2u];
@@ -203,7 +211,7 @@ fn lit_material(in: MeshOut, room: bool, skin_wrap: bool, emissive: bool) -> vec
             tint = mix(vec3<f32>(0.10, 0.34, 0.38), video_color(st), inside);
             falloff *= max(forward / d, 0.0);
         }
-        if (i == u32(uniforms.effects.z)) {
+        if (f32(i) == uniforms.effects.z) {
             falloff *= mix(0.36, 1.0, shadow_at(in.world));
         }
         let value = tint * (source.w * falloff);
@@ -220,7 +228,25 @@ fn lit_material(in: MeshOut, room: bool, skin_wrap: bool, emissive: bool) -> vec
         // The original Mike shader includes the +Z hallway fill independently of the key.
         light += vec3<f32>(0.21, 0.17, 0.16) * max(n.z, 0.0);
     }
-    let luminance = 0.84 * diffuse.rgb * light * ao + spec * diffuse.a * 0.58;
+    var luminance = 0.84 * diffuse.rgb * light * ao + spec * diffuse.a * 0.58;
+    if (metal && uniforms.lights[15].w > 0.5) {
+        let ray = reflect(-eye, n);
+        let from_probe = in.world - uniforms.lights[15].xyz;
+        let corrected = unit_or(ray + from_probe * 0.0045, ray);
+        let offsets = array<vec3<f32>, 7>(
+            vec3<f32>(0.0), vec3<f32>(-0.065, 0.0, 0.0), vec3<f32>(0.065, 0.0, 0.0),
+            vec3<f32>(0.0, -0.04, 0.0), vec3<f32>(0.0, 0.04, 0.0),
+            vec3<f32>(0.0, 0.0, -0.065), vec3<f32>(0.0, 0.0, 0.065)
+        );
+        var reflection = vec3<f32>(0.0);
+        for (var tap = 0u; tap < 7u; tap++) {
+            reflection += textureSampleLevel(reflection_cube, atlas_sampler, corrected + offsets[tap], 0.0).rgb;
+        }
+        let environment = reflection / 7.0;
+        let mask = select(0.72, textureSampleLevel(tex3, samp, in.uv, 0.0).r, any(textureDimensions(tex3) > vec2<u32>(1u)));
+        let fresnel = 0.28 + 0.58 * pow(1.0 - max(dot(eye, n), 0.0), 3.0);
+        luminance += environment * mix(vec3<f32>(0.55), diffuse.rgb, 0.45) * mask * fresnel * clamp(ao, 0.0, 1.0);
+    }
     let glow = select(vec3<f32>(0.0), diffuse.rgb * 0.52, emissive);
     return vec4<f32>((luminance + glow) * 1.26, diffuse.a);
 }
@@ -232,32 +258,42 @@ fn with_depth(color: vec4<f32>, world: vec3<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_main(in: MeshOut) -> @location(0) vec4<f32> {
-    return with_depth(lit_material(in, false, false, false), in.world);
+    return with_depth(lit_material(in, false, false, false, false), in.world);
+}
+
+@fragment
+fn fs_metal(in: MeshOut) -> @location(0) vec4<f32> {
+    return with_depth(lit_material(in, false, false, false, true), in.world);
+}
+
+@fragment
+fn fs_room_metal(in: MeshOut) -> @location(0) vec4<f32> {
+    return with_depth(lit_material(in, true, false, false, true), in.world);
 }
 
 @fragment
 fn fs_main_alpha(in: MeshOut) -> @location(0) vec4<f32> {
-    return lit_material(in, false, false, false);
+    return lit_material(in, false, false, false, false);
 }
 
 @fragment
 fn fs_skin(in: MeshOut) -> @location(0) vec4<f32> {
-    return with_depth(lit_material(in, false, true, false), in.world);
+    return with_depth(lit_material(in, false, true, false, false), in.world);
 }
 
 @fragment
 fn fs_room(in: MeshOut) -> @location(0) vec4<f32> {
-    return with_depth(lit_material(in, true, false, false), in.world);
+    return with_depth(lit_material(in, true, false, false, false), in.world);
 }
 
 @fragment
 fn fs_room_alpha(in: MeshOut) -> @location(0) vec4<f32> {
-    return lit_material(in, true, false, false);
+    return lit_material(in, true, false, false, false);
 }
 
 @fragment
 fn fs_emissive(in: MeshOut) -> @location(0) vec4<f32> {
-    return with_depth(lit_material(in, true, false, true), in.world);
+    return with_depth(lit_material(in, true, false, true, false), in.world);
 }
 
 @fragment
@@ -493,6 +529,39 @@ fn highlights(uv: vec2<f32>) -> vec3<f32> {
     return max(textureSample(tex0, samp, uv).rgb - vec3<f32>(0.6), vec3<f32>(0.0));
 }
 
+fn far_blur(uv: vec2<f32>, axis: vec2<f32>, horizontal: bool) -> vec4<f32> {
+    let inv_size = 1.0 / vec2<f32>(textureDimensions(tex0));
+    let focus = uniforms.lights[14].x;
+    let radius = (0.036 * uniforms.time.z) / 3.0 * (0.4 + 0.6 * uniforms.lights[14].y);
+    var sum = vec4<f32>(0.0);
+    for (var i = -6; i <= 6; i++) {
+        let offset = f32(i) / 6.0;
+        let tap = textureSampleLevel(tex0, samp, uv + axis * inv_size * offset * radius, 0.0);
+        let common_weight = exp(-2.4 * offset * offset);
+        if (horizontal) {
+            let depth = tap.a * 800.0;
+            let circle = clamp((depth - focus - 20.0) / max(depth, 64.0) * 2.25, 0.12, 1.0);
+            let valid = smoothstep(0.015, 0.11, tap.a);
+            let weight = valid * exp(-2.4 * offset * offset / (circle * circle));
+            sum += vec4<f32>(tap.rgb, 1.0) * weight * (1.0 / 6.0);
+        } else {
+            sum += tap * common_weight * (1.0 / 6.0);
+        }
+    }
+    // Alpha is coverage of the separately rendered layer, never final opacity.
+    return sum;
+}
+
+@fragment
+fn fs_far_horizontal(in: CardOut) -> @location(0) vec4<f32> {
+    return far_blur(in.uv, vec2<f32>(1.0, 0.0), true);
+}
+
+@fragment
+fn fs_far_vertical(in: CardOut) -> @location(0) vec4<f32> {
+    return far_blur(in.uv, vec2<f32>(0.0, 1.0), false);
+}
+
 @fragment
 fn fs_composite(in: CardOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
@@ -514,19 +583,23 @@ fn fs_composite(in: CardOut) -> @location(0) vec4<f32> {
     if (uniforms.effects.w > 0.5) {
         let focus = uniforms.lights[14].x;
         let depth = crisp.a * 800.0;
-        let circle = clamp(abs(depth - focus) / max(depth, 48.0) * 3.0 - 0.55, 0.0, 5.0);
-        if (circle > 0.05) {
+        let coc = (depth - focus) / max(depth, 48.0) * uniforms.lights[14].y;
+        let near_circle = clamp(abs(coc) * 9.0 - 0.65, 0.0, 10.0) * uniforms.time.z / 720.0;
+        if (near_circle > 0.05) {
             var sum = main;
             var amount = 1.0;
             for (var i = 0u; i < 8u; i++) {
-                let tap = textureSampleLevel(tex0, samp, uv + pixel * circle * taps[i], 0.0);
-                // Keep sharp foreground silhouettes from bleeding into the far layer.
-                let weight = 1.0 - smoothstep(0.045, 0.11, abs(tap.a - crisp.a));
+                let tap = textureSampleLevel(tex0, samp, uv + pixel * near_circle * taps[i], 0.0);
+                let weight = 1.0 - smoothstep(0.025, 0.09, abs(tap.a - crisp.a));
                 sum += tap.rgb * weight;
                 amount += weight;
             }
             main = sum / amount;
         }
+        let far = textureSampleLevel(tex3, samp, uv, 0.0);
+        let background = far.rgb / max(far.a, 0.001);
+        let far_mix = smoothstep(0.13, 0.55, coc) * smoothstep(0.005, 0.11, far.a);
+        main = mix(main, background, far_mix);
     }
     if (uniforms.lights[11].x > 0.0) {
         heat = textureSample(tex1, samp, uv).r;
@@ -611,4 +684,95 @@ fn fs_streak(in: EffectOut) -> @location(0) vec4<f32> {
     let taper = (1.0 - abs(in.uv.x * 2.0 - 1.0)) * in.uv.y * in.style.x;
     let color = mix(vec3<f32>(1.0, 0.39, 0.12), vec3<f32>(1.0, 0.90, 0.69), in.uv.y);
     return vec4<f32>(color * taper, 0.0);
+}
+
+struct StoryOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) style: vec2<f32>,
+};
+
+@vertex
+fn vs_story(in: MenuIn, @location(2) style: vec2<f32>) -> StoryOut {
+    return StoryOut(vec4<f32>(in.position, 1.0, 1.0), in.uv, style);
+}
+
+@fragment
+fn fs_story(in: StoryOut) -> @location(0) vec4<f32> {
+    let card = textureSample(tex0, samp, in.uv);
+    return vec4<f32>(card.rgb, mix(card.a, 1.0, in.style.y) * in.style.x);
+}
+
+// The room proxies are shaded without recursive reflection. The source light
+// gains and moving emitters are shared with the main pass.
+@fragment
+fn fs_radiance(in: MeshOut) -> @location(0) vec4<f32> {
+    let color = textureSample(tex0, samp, in.uv).rgb;
+    let n = normalize(in.normal);
+    var light = uniforms.lights[10].rgb * 0.6 + 0.025;
+    for (var i = 0u; i < 5u; i++) {
+        let source = uniforms.lights[i * 2u];
+        let point = uniforms.lights[i * 2u + 1u];
+        let ray = point.xyz - in.world;
+        let distance = max(length(ray), 0.01);
+        let ndl = abs(dot(n, ray / distance));
+        let range = distance / max(point.w, 1.0);
+        let attenuation = select(1.0, 1.0 / (1.0 + 2.0 * range * range), point.w > 0.0);
+        light += source.rgb * source.w * ndl * attenuation;
+    }
+    let hall = uniforms.lights[12];
+    let hall_ray = uniforms.lights[13].xyz - in.world;
+    light += hall.rgb * hall.w * exp(-dot(hall_ray, hall_ray) / 7100.0) * smoothstep(177.0, 217.0, in.world.z);
+    return vec4<f32>(color * light, 1.0);
+}
+
+@fragment
+fn fs_radiance_emitter(in: MeshOut) -> @location(0) vec4<f32> {
+    let lamp = uniforms.lights[2];
+    let distance = length(uniforms.lights[3].xyz - in.world);
+    let glow = lamp.rgb * lamp.w * exp(-distance * 0.025);
+    return vec4<f32>(vec3<f32>(0.055) + glow, 1.0);
+}
+
+@group(1) @binding(5) var filter_input: texture_cube<f32>;
+@group(2) @binding(4) var reflection_cube: texture_cube<f32>;
+@group(2) @binding(5) var diffuse_cube: texture_cube<f32>;
+
+fn radiance_blur(uv: vec2<f32>, axis: vec3<f32>) -> vec4<f32> {
+    let xy = uv * 2.0 - 1.0;
+    let face = u32(uniforms.time.w);
+    let rays = array<vec3<f32>, 6>(
+        vec3<f32>(1.0, -xy.y, -xy.x), vec3<f32>(-1.0, -xy.y, xy.x),
+        vec3<f32>(xy.x, 1.0, xy.y), vec3<f32>(xy.x, -1.0, -xy.y),
+        vec3<f32>(xy.x, -xy.y, 1.0), vec3<f32>(-xy.x, -xy.y, -1.0)
+    );
+    let ray = normalize(rays[face]);
+    var sum = vec3<f32>(0.0);
+    var weight_sum = 0.0;
+    // The original color blur steps 11.5 degrees about each world axis,
+    // with additional half-step samples to fill the gaps.
+    for (var i = -6; i <= 6; i++) {
+        let theta = f32(i) * 0.10035643;
+        let c = cos(theta);
+        let rotated = ray * c + cross(axis, ray) * sin(theta) + axis * dot(axis, ray) * (1.0 - c);
+        let weight = max(dot(ray, rotated), 0.0);
+        sum += textureSampleLevel(filter_input, samp, rotated, 0.0).rgb * weight;
+        weight_sum += weight;
+    }
+    return vec4<f32>(sum / weight_sum, 1.0);
+}
+
+@fragment
+fn fs_radiance_x(in: CardOut) -> @location(0) vec4<f32> {
+    return radiance_blur(in.uv, vec3<f32>(1.0, 0.0, 0.0));
+}
+
+@fragment
+fn fs_radiance_y(in: CardOut) -> @location(0) vec4<f32> {
+    return radiance_blur(in.uv, vec3<f32>(0.0, 1.0, 0.0));
+}
+
+@fragment
+fn fs_radiance_z(in: CardOut) -> @location(0) vec4<f32> {
+    return radiance_blur(in.uv, vec3<f32>(0.0, 0.0, 1.0));
 }
