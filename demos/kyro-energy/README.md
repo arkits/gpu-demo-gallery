@@ -20,7 +20,7 @@ as `energy.exe`.
 
 | Input | Action |
 |---|---|
-| t, g | Luminance of the dry glass up, down, 2 a step, repeating while held (T and G in the original): wetter, drier |
+| t, g | Glass shine (the Glass shine slider): luminance of the glass between the drops up, down, 2 a step, repeating while held (T and G in the original). The drops always shine, as in the original |
 | c | The credits |
 | Space, r | Pause, from the start |
 | Enter, Esc | Full screen, quit (native) |

@@ -43,7 +43,7 @@
   <label id="choose">Choose the demo's folder <input id="folder" type="file" webkitdirectory></label>
   <p id="need">Needs <code>energy.exe</code>, the original unpacked with <code>upx -d</code>. It stays on this computer.</p>
   <p>A cold bottle on a marble table. Condensation runs down it: drops and their trails are drawn every step into a bump map with luminance and a light map, which the label takes through an environment-bump stage. The table is half transparent over a mirrored copy, masked by the stencil.</p>
-  <p><kbd>t</kbd><kbd>g</kbd> wetter, drier glass (hold) &nbsp; <kbd>c</kbd> credits &nbsp; <kbd>Space</kbd> pause &nbsp; <kbd>r</kbd> restart &nbsp; <kbd>Enter</kbd> full screen</p>
+  <p><kbd>t</kbd><kbd>g</kbd> glass shine up, down (hold) &nbsp; <kbd>c</kbd> credits &nbsp; <kbd>Space</kbd> pause &nbsp; <kbd>r</kbd> restart &nbsp; <kbd>Enter</kbd> full screen</p>
   <p>Kyro Energy 1.0.1, STMicroelectronics, 2002, for the Kyro II.</p>
   <progress id="progress" hidden></progress>
   <p id="status" role="status"></p>
@@ -166,20 +166,7 @@
       const b = document.createElement("button");
       b.dataset.key = list[i];
       b.textContent = list[i + 1];
-      const press = () => { player.key(b.dataset.key, true); player.key(b.dataset.key, false); };
-      if (held.includes(list[i])) {
-        // Held, it repeats like the original's key: after 400 ms, 30 a second.
-        let wait, every;
-        const stop = () => { clearTimeout(wait); clearInterval(every); };
-        b.addEventListener("pointerdown", (e) => {
-          if (e.button) return;
-          stop(); press(); b.setPointerCapture(e.pointerId);
-          wait = setTimeout(() => { every = setInterval(press, 33); }, 400);
-        });
-        for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(t, () => { stop(); canvas.focus(); });
-        b.addEventListener("click", (e) => { if (!e.detail) press(); });
-        b.title = "Hold to keep going";
-      } else b.addEventListener("click", () => { press(); canvas.focus(); });
+      b.addEventListener("click", () => { player.key(b.dataset.key, true); player.key(b.dataset.key, false); canvas.focus(); });
       $("mute").before(b);
     }
     $("mute").addEventListener("click", () => { sound.mute(); canvas.focus(); });
@@ -191,7 +178,7 @@
       name.textContent = s[i];
       name.htmlFor = `slider${k}`;
       Object.assign(name.style, { border: "none", padding: 0, cursor: "default" });
-      const input = Object.assign(document.createElement("input"), { type: "range", id: `slider${k}`, min: lo, max: hi, step: (hi - lo) / 100 });
+      const input = Object.assign(document.createElement("input"), { type: "range", id: `slider${k}`, min: lo, max: hi, step: hi - lo >= 100 && Number.isInteger(lo) && Number.isInteger(hi) ? 1 : (hi - lo) / 100 });
       const out = document.createElement("output");
       input.addEventListener("input", () => player.set_slider(k, Number(input.value)));
       input.addEventListener("change", () => canvas.focus());

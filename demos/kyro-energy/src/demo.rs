@@ -14,14 +14,9 @@ use crate::kyro::{self, Camera, CameraAnim, CameraSrc, Exe, LightAnim, Mesh, Mes
 pub const FILES: &[&str] = &["energy.exe"];
 pub const PARTS: &[(&str, usize, usize)] = &[];
 pub const SOUNDS: &[&str] = &[];
-pub const BUTTONS: &[(&str, &str)] = &[
-    (" ", "Pause"),
-    ("r", "Restart"),
-    ("t", "Wetter"),
-    ("g", "Drier"),
-    ("c", "Credits"),
-];
-pub const SLIDERS: &[(&str, f32, f32)] = &[];
+pub const BUTTONS: &[(&str, &str)] = &[(" ", "Pause"), ("r", "Restart"), ("c", "Credits")];
+/// The shine of the glass between the drops, which T and G step (the drops always shine).
+pub const SLIDERS: &[(&str, f32, f32)] = &[("Glass shine", 0.0, 255.0)];
 /// Keys that act again while held: the original reads T and G from WM_KEYDOWN, which
 /// Windows repeats.
 pub const REPEATS: &str = "tg";
@@ -266,9 +261,15 @@ impl Demo {
         Vec::new()
     }
     pub fn slider(&self, _i: usize) -> f32 {
-        0.0
+        self.drops.dry as f32
     }
-    pub fn set_slider(&mut self, _i: usize, _v: f32) {}
+    pub fn set_slider(&mut self, _i: usize, v: f32) {
+        let v = (v.round() as i32).clamp(0, 0xff);
+        if v != self.drops.dry {
+            self.drops.dry = v;
+            self.dirty = true;
+        }
+    }
 
     pub fn report(&self) -> String {
         let (cur, ..) = self.frame();
