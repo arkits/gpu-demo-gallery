@@ -15,7 +15,11 @@ pub struct Block {
 impl Block {
     /// The last value given for a key, without regard to case.
     pub fn get(&self, key: &str) -> Option<&str> {
-        let v = self.vars.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(key));
+        let v = self
+            .vars
+            .iter()
+            .rev()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key));
         v.map(|(_, v)| v.as_str())
     }
 
@@ -24,7 +28,7 @@ impl Block {
     }
 
     pub fn float(&self, key: &str, default: f32) -> f32 {
-        self.get(key).and_then(|v| number(v)).unwrap_or(default)
+        self.get(key).and_then(number).unwrap_or(default)
     }
 
     /// TRUE/FALSE, YES/NO, or a number.
@@ -37,22 +41,32 @@ impl Block {
 
     /// `(a, b, c)`.
     pub fn triple(&self, key: &str, default: [f32; 3]) -> [f32; 3] {
-        let Some(v) = self.get(key) else { return default };
+        let Some(v) = self.get(key) else {
+            return default;
+        };
         let v: Vec<f32> = v
             .trim_matches(|c| c == '(' || c == ')')
             .split(',')
             .filter_map(number)
             .collect();
-        if v.len() == 3 { [v[0], v[1], v[2]] } else { default }
+        if v.len() == 3 {
+            [v[0], v[1], v[2]]
+        } else {
+            default
+        }
     }
 
     /// Children whose names start with `kind` (`[Light - Sun01]` is of kind "light").
     pub fn of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Block> + 'a {
-        self.children.iter().filter(move |b| b.kind().eq_ignore_ascii_case(kind))
+        self.children
+            .iter()
+            .filter(move |b| b.kind().eq_ignore_ascii_case(kind))
     }
 
     pub fn child(&self, kind: &str) -> Option<&Block> {
-        self.children.iter().find(|b| b.kind().eq_ignore_ascii_case(kind))
+        self.children
+            .iter()
+            .find(|b| b.kind().eq_ignore_ascii_case(kind))
     }
 
     /// The part of the name before " - ".
@@ -62,7 +76,10 @@ impl Block {
 
     /// The part after " - ".
     pub fn title(&self) -> &str {
-        self.name.split_once('-').map(|(_, t)| t.trim()).unwrap_or(&self.name)
+        self.name
+            .split_once('-')
+            .map(|(_, t)| t.trim())
+            .unwrap_or(&self.name)
     }
 }
 
@@ -127,7 +144,9 @@ fn preprocess(
             continue;
         }
         if let Some(rest) = t.strip_prefix("#include") {
-            let name = rest.trim().trim_matches(|c| c == '<' || c == '>' || c == '"');
+            let name = rest
+                .trim()
+                .trim_matches(|c| c == '<' || c == '>' || c == '"');
             if depth > 8 {
                 return Err("includes nest too deeply".into());
             }
@@ -187,8 +206,13 @@ fn items(text: &str, defines: &HashMap<String, String>) -> Vec<Item> {
         match b[i] {
             c if c.is_whitespace() || c == ';' => i += 1,
             '[' => {
-                let end = b[i..].iter().position(|&c| c == ']').map_or(b.len(), |e| i + e);
-                out.push(Item::Open(b[i + 1..end].iter().collect::<String>().trim().to_string()));
+                let end = b[i..]
+                    .iter()
+                    .position(|&c| c == ']')
+                    .map_or(b.len(), |e| i + e);
+                out.push(Item::Open(
+                    b[i + 1..end].iter().collect::<String>().trim().to_string(),
+                ));
                 i = end + 1;
             }
             '{' => {
@@ -217,7 +241,11 @@ fn items(text: &str, defines: &HashMap<String, String>) -> Vec<Item> {
                 if let Some((k, v)) = s.split_once('=') {
                     out.push(Item::Var(k.trim().to_ascii_lowercase(), subst(v)));
                 }
-                i = if j < b.len() && b[j] == ';' { j + 1 } else { j.max(i + 1) };
+                i = if j < b.len() && b[j] == ';' {
+                    j + 1
+                } else {
+                    j.max(i + 1)
+                };
             }
         }
     }
@@ -234,7 +262,10 @@ pub fn parse(text: &str, open: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Bl
     let mut names: Vec<String> = Vec::new();
     for it in list {
         match it {
-            Item::Open(name) => stack.last_mut().unwrap().push(Block { name, ..Default::default() }),
+            Item::Open(name) => stack.last_mut().unwrap().push(Block {
+                name,
+                ..Default::default()
+            }),
             Item::Begin => {
                 // The block just opened takes the braces' content as children.
                 let name = stack.last().and_then(|s| s.last()).map(|b| b.name.clone());

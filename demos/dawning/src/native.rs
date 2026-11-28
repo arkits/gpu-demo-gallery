@@ -149,7 +149,11 @@ fn wav(d: &[u8]) -> Option<SamplesBuffer> {
                         .map(|b| (f32::from(*b) - 128.0) / 128.0)
                         .collect(),
                     // Dawning.ras keeps its music as Microsoft ADPCM.
-                    (2, 4) => ati_dawning::audio::ms_adpcm(&d[body..end], (kind >> 16) as usize, (int(fmt + 12)? & 0xffff) as usize)?,
+                    (2, 4) => ati_dawning::audio::ms_adpcm(
+                        &d[body..end],
+                        (kind >> 16) as usize,
+                        (int(fmt + 12)? & 0xffff) as usize,
+                    )?,
                     _ => return None,
                 };
                 let channels = NonZero::new((kind >> 16) as u16)?;

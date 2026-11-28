@@ -2,7 +2,7 @@
 
 [Open the gallery](https://gpu-demo-gallery.pages.dev)
 
-Playable ports of 60 graphics card demos from 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA, originally released between 1997 and 2006. The old Glide, S3D, OpenGL and Direct3D programs now run in the browser with WebGPU or WebGL2. Each demo also has a native player.
+Playable ports of 61 graphics card demos from 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA, originally released between 1997 and 2006. The old Glide, S3D, OpenGL and Direct3D programs now run in the browser with WebGPU or WebGL2. Each demo also has a native player.
 
 These are ports, not recordings or emulators. They read the original models, textures, shaders and audio, then reproduce the rendering, animation and controls in Rust with [wgpu](https://wgpu.rs/). The individual demo folders document the reverse engineering and any remaining differences from the originals.
 
@@ -36,6 +36,7 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 | Surf | 1998 | 3dfx Voodoo / ATB | [Play](https://surf-port.pages.dev) | [Code](demos/surf) |
 | 60Hz / 30Hz / 15Hz | 1998 | 3dfx Voodoo / ATB | [Play](https://sixty-hertz-port.pages.dev) | [Code](demos/sixty-hertz) |
 | MGA-G200 Tech Demo | 1998 | Matrox Millennium G200 | [Play](https://mga-g200-port.pages.dev) | [Code](demos/mga-g200) |
+| Rage Dawning | 1998 | ATI Rage 128 | [Play](https://dawning-port.pages.dev) | [Code](demos/dawning) |
 | Bubble | 1999 | NVIDIA GeForce 256 | [Play](https://bubble-port.pages.dev) | [Code](demos/bubble) |
 | G400 Tech Demo | 1999 | Matrox Millennium G400 | [Play](https://matrox-g400-port.pages.dev) | [Code](demos/matrox-g400) |
 | Lightning | 2000 | NVIDIA GeForce 256 | [Play](https://lightning-port.pages.dev) | [Code](demos/lightning) |

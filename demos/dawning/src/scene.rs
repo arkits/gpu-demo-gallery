@@ -255,12 +255,47 @@ pub struct LightDef {
 
 #[derive(Debug, Clone)]
 pub enum Event {
-    Hide { frame: f32, target: Option<String>, mesh: Option<String>, visible: bool, tag: i32 },
-    Fade { target: String, start: f32, end: f32, from: f32, to: f32 },
-    Flash { start: f32, middle: f32, end: f32, color: [f32; 3] },
-    Sync { frame: f32, target: String, index: usize, anim_frame: f32, camera: bool },
-    UvAnim { target: String, mesh: String, speed: [f32; 2] },
-    Particle { name: String, file: String, target: Option<String>, position: [f32; 3], reset: f32, delay: f32, repeat: i32 },
+    Hide {
+        frame: f32,
+        target: Option<String>,
+        mesh: Option<String>,
+        visible: bool,
+        tag: i32,
+    },
+    Fade {
+        target: String,
+        start: f32,
+        end: f32,
+        from: f32,
+        to: f32,
+    },
+    Flash {
+        start: f32,
+        middle: f32,
+        end: f32,
+        color: [f32; 3],
+    },
+    Sync {
+        frame: f32,
+        target: String,
+        index: usize,
+        anim_frame: f32,
+        camera: bool,
+    },
+    UvAnim {
+        target: String,
+        mesh: String,
+        speed: [f32; 2],
+    },
+    Particle {
+        name: String,
+        file: String,
+        target: Option<String>,
+        position: [f32; 3],
+        reset: f32,
+        delay: f32,
+        repeat: i32,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -310,7 +345,13 @@ pub struct Textures {
 impl Textures {
     /// A picture by path, with "ALPHA_" + its name beside it as its alpha, as
     /// FUN_00440d30 builds maps. None when there is no such file.
-    pub fn load(&mut self, files: &Files, path: &str, alpha: Option<&str>, mips: u32) -> Option<usize> {
+    pub fn load(
+        &mut self,
+        files: &Files,
+        path: &str,
+        alpha: Option<&str>,
+        mips: u32,
+    ) -> Option<usize> {
         let key = format!("{path}|{}", alpha.unwrap_or(""));
         if let Some(&i) = self.by_path.get(&key) {
             self.mips[i] = self.mips[i].max(mips);
@@ -354,7 +395,10 @@ impl Scene {
         let blocks = script::parse(&text, &open)?;
         let mut textures = Textures::default();
         let mut chapters = Vec::new();
-        for b in blocks.iter().filter(|b| b.kind().eq_ignore_ascii_case("animation")) {
+        for b in blocks
+            .iter()
+            .filter(|b| b.kind().eq_ignore_ascii_case("animation"))
+        {
             chapters.push(chapter(files, b, &mut textures)?);
         }
         Ok(Self { chapters, textures })
@@ -367,7 +411,9 @@ fn color(b: &Block, key: &str, default: [f32; 3]) -> [f32; 3] {
 }
 
 fn chapter(files: &Files, b: &Block, textures: &mut Textures) -> Result<Chapter, Error> {
-    let props = b.child("properties").ok_or("chapter without [Properties]")?;
+    let props = b
+        .child("properties")
+        .ok_or("chapter without [Properties]")?;
     let dir = props.text("objectdirectory", "").to_ascii_lowercase();
     let trans = |kind: &str| {
         b.child(kind).map(|t| Transition {
@@ -438,7 +484,9 @@ fn chapter(files: &Files, b: &Block, textures: &mut Textures) -> Result<Chapter,
     let mut anim_textures = Vec::new();
     let prefix = format!("{dir}/");
     for name in files.names() {
-        let Some(rest) = name.strip_prefix(&prefix) else { continue };
+        let Some(rest) = name.strip_prefix(&prefix) else {
+            continue;
+        };
         if rest.contains('/') || !rest.ends_with(".kf") {
             continue;
         }
@@ -478,15 +526,28 @@ fn chapter(files: &Files, b: &Block, textures: &mut Textures) -> Result<Chapter,
 pub fn normals(verts: &[[f32; 3]], faces: &[[usize; 3]], groups: &[u32]) -> Vec<[[f32; 3]; 3]> {
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let cross = |a: [f32; 3], b: [f32; 3]| {
-        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
     };
     let norm = |v: [f32; 3]| {
         let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        if l > 0.0 { v.map(|c| c / l) } else { [0.0, 1.0, 0.0] }
+        if l > 0.0 {
+            v.map(|c| c / l)
+        } else {
+            [0.0, 1.0, 0.0]
+        }
     };
     let fnorm: Vec<[f32; 3]> = faces
         .iter()
-        .map(|f| norm(cross(sub(verts[f[1]], verts[f[0]]), sub(verts[f[2]], verts[f[0]]))))
+        .map(|f| {
+            norm(cross(
+                sub(verts[f[1]], verts[f[0]]),
+                sub(verts[f[2]], verts[f[0]]),
+            ))
+        })
         .collect();
     let mut at: Vec<Vec<usize>> = vec![Vec::new(); verts.len()];
     for (i, f) in faces.iter().enumerate() {
@@ -554,7 +615,9 @@ fn object(
     anim_textures: &mut Vec<AnimTexture>,
 ) -> Result<Object, Error> {
     let name = b.name.to_ascii_lowercase();
-    let geo = b.child("geometry").ok_or_else(|| format!("{name}: no [geometry]"))?;
+    let geo = b
+        .child("geometry")
+        .ok_or_else(|| format!("{name}: no [geometry]"))?;
     let path = join(dir, &geo.text("3ds", ""));
     let meshes = formats::read_3ds(files.get(&path)?)?;
     let scale = geo.float("scale", 1.0);
@@ -565,7 +628,10 @@ fn object(
     for a in b.of("animation") {
         let index = a.float("index", 0.0) as usize;
         let vue = join(dir, &a.text("vue", ""));
-        let vft_path = vue.strip_suffix(".vue").map(|s| format!("{s}.vft")).unwrap_or(vue);
+        let vft_path = vue
+            .strip_suffix(".vue")
+            .map(|s| format!("{s}.vft"))
+            .unwrap_or(vue);
         let vft = Rc::new(formats::read_vft(files.get(&vft_path)?)?);
         let nodes = Vec::new();
         if anims.len() <= index {
@@ -575,18 +641,27 @@ fn object(
             vft,
             fps: a.float("fps", 35.0),
             looping: a.flag("looping", true),
-            linear: !a.text("interpolation", "linear").eq_ignore_ascii_case("none"),
+            linear: !a
+                .text("interpolation", "linear")
+                .eq_ignore_ascii_case("none"),
             nodes,
             scale,
         });
     }
     // The parts: the meshes the first animation names, as FUN_00438a70 builds them.
-    let first = anims.iter().flatten().next().ok_or_else(|| format!("{name}: no animation"))?;
+    let first = anims
+        .iter()
+        .flatten()
+        .next()
+        .ok_or_else(|| format!("{name}: no animation"))?;
     let mut names: Vec<String> = first.vft.nodes.clone();
     names.extend(first.vft.morphs.iter().cloned());
     let mut parts = Vec::new();
     for node in &names {
-        let Some(mi) = meshes.iter().position(|m| m.name.eq_ignore_ascii_case(node)) else {
+        let Some(mi) = meshes
+            .iter()
+            .position(|m| m.name.eq_ignore_ascii_case(node))
+        else {
             continue;
         };
         let m = &meshes[mi];
@@ -600,20 +675,37 @@ fn object(
             .verts
             .iter()
             .map(|v| {
-                let d = [(v[0] - t[0]) * scale, (v[1] - t[1]) * scale, (v[2] - t[2]) * scale];
+                let d = [
+                    (v[0] - t[0]) * scale,
+                    (v[1] - t[1]) * scale,
+                    (v[2] - t[2]) * scale,
+                ];
                 swap(mul3(d, &r))
             })
             .collect();
         // Winding reversed by the change of hand.
-        let faces: Vec<[usize; 3]> =
-            m.faces.iter().map(|f| [f[0] as usize, f[2] as usize, f[1] as usize]).collect();
+        let faces: Vec<[usize; 3]> = m
+            .faces
+            .iter()
+            .map(|f| [f[0] as usize, f[2] as usize, f[1] as usize])
+            .collect();
         let n = normals(&local, &faces, &m.smoothing);
-        let mut p = Part { name: m.name.clone(), mesh: mi, local: local.clone(), ..Default::default() };
+        let mut p = Part {
+            name: m.name.clone(),
+            mesh: mi,
+            local: local.clone(),
+            ..Default::default()
+        };
         for (fi, f) in faces.iter().enumerate() {
             for k in 0..3 {
                 p.pos.push(local[f[k]]);
                 p.normal.push(n[fi][k]);
-                p.uv.push(m.uv.get(f[k]).copied().map(|u| [u[0], 1.0 - u[1]]).unwrap_or([0.0; 2]));
+                p.uv.push(
+                    m.uv.get(f[k])
+                        .copied()
+                        .map(|u| [u[0], 1.0 - u[1]])
+                        .unwrap_or([0.0; 2]),
+                );
                 p.source.push(f[k] as u16);
             }
             p.face_material.push(u16::MAX);
@@ -625,32 +717,50 @@ fn object(
         a.nodes = parts
             .iter()
             .map(|p| {
-                let n = a.vft.nodes.iter().position(|n| n.eq_ignore_ascii_case(&p.name));
+                let n = a
+                    .vft
+                    .nodes
+                    .iter()
+                    .position(|n| n.eq_ignore_ascii_case(&p.name));
                 n.or_else(|| {
-                    a.vft.morphs.iter().position(|n| n.eq_ignore_ascii_case(&p.name)).map(|i| 0x1000 + i)
+                    a.vft
+                        .morphs
+                        .iter()
+                        .position(|n| n.eq_ignore_ascii_case(&p.name))
+                        .map(|i| 0x1000 + i)
                 })
             })
             .collect();
     }
-    let morph_local: Vec<Vec<[f32; 3]>> = if anims.iter().flatten().any(|a| !a.vft.morphs.is_empty()) {
-        meshes
-            .iter()
-            .map(|m| {
-                let t = if translate { m.matrix[3] } else { [0.0; 3] };
-                let r = if transform {
-                    invert3([m.matrix[0], m.matrix[1], m.matrix[2]])
-                } else {
-                    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
-                };
-                m.verts
-                    .iter()
-                    .map(|v| swap(mul3([(v[0] - t[0]) * scale, (v[1] - t[1]) * scale, (v[2] - t[2]) * scale], &r)))
-                    .collect()
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let morph_local: Vec<Vec<[f32; 3]>> =
+        if anims.iter().flatten().any(|a| !a.vft.morphs.is_empty()) {
+            meshes
+                .iter()
+                .map(|m| {
+                    let t = if translate { m.matrix[3] } else { [0.0; 3] };
+                    let r = if transform {
+                        invert3([m.matrix[0], m.matrix[1], m.matrix[2]])
+                    } else {
+                        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+                    };
+                    m.verts
+                        .iter()
+                        .map(|v| {
+                            swap(mul3(
+                                [
+                                    (v[0] - t[0]) * scale,
+                                    (v[1] - t[1]) * scale,
+                                    (v[2] - t[2]) * scale,
+                                ],
+                                &r,
+                            ))
+                        })
+                        .collect()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     let mut o = Object {
         name: name.clone(),
         world: name.starts_with("world_"),
@@ -660,7 +770,9 @@ fn object(
         anims,
         hidden: false,
         meshes,
-        orthonormal: geo.text("crossmode", "normalized").eq_ignore_ascii_case("orthonormalized"),
+        orthonormal: geo
+            .text("crossmode", "normalized")
+            .eq_ignore_ascii_case("orthonormalized"),
         morph_local,
         skin: None,
         skd: match geo.get("skindata") {
@@ -704,16 +816,25 @@ fn materials(
     let mipmaps = src.float("mipmaps", 1.0).max(1.0) as u32;
     let find = |name: &str| -> String {
         let a = join(&tex_dir, name);
-        if files.get(&a).is_ok() { a } else { join(&shared_dir, name) }
+        if files.get(&a).is_ok() {
+            a
+        } else {
+            join(&shared_dir, name)
+        }
     };
     // Per part, per face: the RBS material id and the corners' mapping.
     let mut face_rbs: Vec<Vec<i32>> = Vec::new();
     for p in &mut o.parts {
         let mut ids = vec![-1; p.face_material.len()];
-        let Some(ro) = rbs.objects.iter().find(|r| r.name.eq_ignore_ascii_case(&p.name)).or_else(|| {
-            // Morph targets share the base mesh's mapping.
-            rbs.objects.first().filter(|_| rbs.objects.len() <= 2)
-        }) else {
+        let Some(ro) = rbs
+            .objects
+            .iter()
+            .find(|r| r.name.eq_ignore_ascii_case(&p.name))
+            .or_else(|| {
+                // Morph targets share the base mesh's mapping.
+                rbs.objects.first().filter(|_| rbs.objects.len() <= 2)
+            })
+        else {
             face_rbs.push(ids);
             continue;
         };
@@ -745,8 +866,11 @@ fn materials(
         base.apply(d)?;
     }
     // Per part, per face: the settings it ends with.
-    let mut chosen: Vec<Vec<Option<Params>>> =
-        o.parts.iter().map(|p| vec![None; p.face_material.len()]).collect();
+    let mut chosen: Vec<Vec<Option<Params>>> = o
+        .parts
+        .iter()
+        .map(|p| vec![None; p.face_material.len()])
+        .collect();
     let mut claimed = vec![false; o.parts.len()];
     for ap in mb.of("apply") {
         let mut p = base.clone();
@@ -780,7 +904,9 @@ fn materials(
     for (pi, part) in o.parts.iter_mut().enumerate() {
         for fi in 0..part.face_material.len() {
             let id = face_rbs[pi][fi];
-            let Some(p) = chosen[pi][fi].clone() else { continue };
+            let Some(p) = chosen[pi][fi].clone() else {
+                continue;
+            };
             let sig = format!("{p:?}");
             let mi = match table.iter().position(|(i, s)| *i == id && *s == sig) {
                 Some(i) => i,
@@ -813,7 +939,9 @@ fn materials(
             part.face_hidden[fi] = o.materials[mi].p.hide_polygons;
         }
     }
-    if o.parts.iter().any(|p| p.face_material.iter().any(|&m| m != u16::MAX))
+    if o.parts
+        .iter()
+        .any(|p| p.face_material.iter().any(|&m| m != u16::MAX))
         && o.materials.iter().all(|m| m.p.hide_object)
     {
         o.hidden = true;
@@ -826,7 +954,16 @@ fn materials(
         let start = at.float("start", 0.0) as usize;
         let count = at.float("frames", 0.0) as usize;
         let fps = at.float("fps", 10.0);
-        let Some(t) = textures.by_path.iter().find(|(k, _)| k.split('|').next().is_some_and(|p| p.ends_with(&format!("/{target}")))).map(|(_, &i)| i) else {
+        let Some(t) = textures
+            .by_path
+            .iter()
+            .find(|(k, _)| {
+                k.split('|')
+                    .next()
+                    .is_some_and(|p| p.ends_with(&format!("/{target}")))
+            })
+            .map(|(_, &i)| i)
+        else {
             continue;
         };
         let mut frames = Vec::new();
@@ -837,14 +974,20 @@ fn materials(
                 frames.push(f);
             }
         }
-        anim_textures.push(AnimTexture { target: t, frames, fps });
+        anim_textures.push(AnimTexture {
+            target: t,
+            frames,
+            fps,
+        });
     }
     Ok(())
 }
 
 /// "%03d" and "%02d" in a name.
 fn printf(pat: &str, n: usize) -> String {
-    let Some(i) = pat.find('%') else { return pat.to_string() };
+    let Some(i) = pat.find('%') else {
+        return pat.to_string();
+    };
     let rest = &pat[i + 1..];
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
     let width: usize = digits.trim_start_matches('0').parse().unwrap_or(0);
@@ -856,16 +999,40 @@ fn printf(pat: &str, n: usize) -> String {
 /// animation frame.
 fn link_skins(objects: &mut [Object]) {
     for si in 0..objects.len() {
-        let Some(rest) = objects[si].name.strip_prefix("skeleton_").map(str::to_string) else { continue };
-        let Some(ki) = objects.iter().position(|o| o.name == format!("skin_{rest}")) else { continue };
-        let Some(skd) = objects[ki].skd.clone() else { continue };
-        let skin = &objects[ki];
-        let sk = &objects[si];
-        let Some(part) = skin.parts.iter().position(|p| skd.skins.iter().any(|n| n.eq_ignore_ascii_case(&p.name))) else {
+        let Some(rest) = objects[si]
+            .name
+            .strip_prefix("skeleton_")
+            .map(str::to_string)
+        else {
             continue;
         };
-        let (Some(sa), Some(ka)) = (skin.anims.iter().flatten().next(), sk.anims.iter().flatten().next()) else { continue };
-        let Some(Some(snode)) = sa.nodes.get(part).copied() else { continue };
+        let Some(ki) = objects
+            .iter()
+            .position(|o| o.name == format!("skin_{rest}"))
+        else {
+            continue;
+        };
+        let Some(skd) = objects[ki].skd.clone() else {
+            continue;
+        };
+        let skin = &objects[ki];
+        let sk = &objects[si];
+        let Some(part) = skin
+            .parts
+            .iter()
+            .position(|p| skd.skins.iter().any(|n| n.eq_ignore_ascii_case(&p.name)))
+        else {
+            continue;
+        };
+        let (Some(sa), Some(ka)) = (
+            skin.anims.iter().flatten().next(),
+            sk.anims.iter().flatten().next(),
+        ) else {
+            continue;
+        };
+        let Some(Some(snode)) = sa.nodes.get(part).copied() else {
+            continue;
+        };
         let (rs, ts) = crate::prism::node_transform(sa, snode, 0.0);
         let sp = &skin.parts[part];
         let world: Vec<[f32; 3]> = sp
@@ -873,9 +1040,16 @@ fn link_skins(objects: &mut [Object]) {
             .iter()
             .enumerate()
             .map(|(v, l)| {
-                let o = skd.offsets.get(v).map_or([0.0; 3], |o| crate::prism::swap(*o).map(|c| c * skin.scale));
+                let o = skd
+                    .offsets
+                    .get(v)
+                    .map_or([0.0; 3], |o| crate::prism::swap(*o).map(|c| c * skin.scale));
                 let w = crate::prism::mul(*l, &rs);
-                [w[0] + ts[0] + o[0], w[1] + ts[1] + o[1], w[2] + ts[2] + o[2]]
+                [
+                    w[0] + ts[0] + o[0],
+                    w[1] + ts[1] + o[1],
+                    w[2] + ts[2] + o[2],
+                ]
             })
             .collect();
         let bone_part: Vec<Option<usize>> = skd
@@ -886,13 +1060,21 @@ fn link_skins(objects: &mut [Object]) {
         let bind = |bp: usize| -> Option<(crate::prism::M3, [f32; 3])> {
             let node = ka.nodes.get(bp).copied().flatten()?;
             let (r, t) = crate::prism::node_transform(ka, node, 0.0);
-            let r = if sk.orthonormal { crate::prism::orthonormal(r) } else { r };
+            let r = if sk.orthonormal {
+                crate::prism::orthonormal(r)
+            } else {
+                r
+            };
             Some((r, t))
         };
         let mut weights = Vec::new();
-        let mut per_vertex: Vec<Vec<(usize, f32, crate::prism::M3)>> = vec![Vec::new(); world.len()];
+        let mut per_vertex: Vec<Vec<(usize, f32, crate::prism::M3)>> =
+            vec![Vec::new(); world.len()];
         for &(v, b, w) in &skd.records {
-            let (Some(Some(bp)), Some(pos)) = (bone_part.get(b as usize), world.get(v as usize)) else { continue };
+            let (Some(Some(bp)), Some(pos)) = (bone_part.get(b as usize), world.get(v as usize))
+            else {
+                continue;
+            };
             let Some((r, t)) = bind(*bp) else { continue };
             let inv = invert3(r);
             let d = [pos[0] - t[0], pos[1] - t[1], pos[2] - t[2]];
@@ -905,9 +1087,17 @@ fn link_skins(objects: &mut [Object]) {
             .enumerate()
             .map(|(k, n)| {
                 let n = crate::prism::mul(*n, &rs);
-                per_vertex[sp.source[k] as usize].iter().map(|(bp, w, inv)| (*bp, *w, crate::prism::mul(n, inv))).collect()
+                per_vertex[sp.source[k] as usize]
+                    .iter()
+                    .map(|(bp, w, inv)| (*bp, *w, crate::prism::mul(n, inv)))
+                    .collect()
             })
             .collect();
-        objects[si].skin = Some(Skin { object: ki, part, weights, normals });
+        objects[si].skin = Some(Skin {
+            object: ki,
+            part,
+            weights,
+            normals,
+        });
     }
 }

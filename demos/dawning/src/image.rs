@@ -10,7 +10,11 @@ pub struct Image {
 
 impl Image {
     pub fn solid(c: [u8; 4]) -> Self {
-        Self { width: 1, height: 1, rgba: c.to_vec() }
+        Self {
+            width: 1,
+            height: 1,
+            rgba: c.to_vec(),
+        }
     }
 
     pub fn flipped(mut self) -> Self {
@@ -51,7 +55,11 @@ impl Image {
                 }
             }
         }
-        Self { width: w, height: h, rgba }
+        Self {
+            width: w,
+            height: h,
+            rgba,
+        }
     }
 }
 
@@ -75,13 +83,18 @@ fn jpeg(d: &[u8]) -> Result<Image, Error> {
     let px = dec.decode()?;
     let info = dec.info().ok_or("no picture")?;
     let rgba = match info.pixel_format {
-        jpeg_decoder::PixelFormat::RGB24 => {
-            px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
-        }
+        jpeg_decoder::PixelFormat::RGB24 => px
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
         jpeg_decoder::PixelFormat::L8 => px.iter().flat_map(|&l| [l, l, l, 255]).collect(),
         f => return Err(format!("JPEG pixel format {f:?}").into()),
     };
-    Ok(Image { width: info.width as u32, height: info.height as u32, rgba })
+    Ok(Image {
+        width: info.width as u32,
+        height: info.height as u32,
+        rgba,
+    })
 }
 
 /// Version 5, run-length, 8 bits in one plane, the palette after the picture.
@@ -106,7 +119,11 @@ fn pcx(d: &[u8]) -> Result<Image, Error> {
             idx.push(b);
         }
     }
-    let pal = if d.len() >= 769 && d[d.len() - 769] == 12 { Some(&d[d.len() - 768..]) } else { None };
+    let pal = if d.len() >= 769 && d[d.len() - 769] == 12 {
+        Some(&d[d.len() - 768..])
+    } else {
+        None
+    };
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height as usize {
         for x in 0..width as usize {
@@ -118,7 +135,11 @@ fn pcx(d: &[u8]) -> Result<Image, Error> {
             rgba.extend([c[0], c[1], c[2], 255]);
         }
     }
-    Ok(Image { width, height, rgba })
+    Ok(Image {
+        width,
+        height,
+        rgba,
+    })
 }
 
 fn tga(d: &[u8]) -> Result<Image, Error> {
@@ -137,6 +158,14 @@ fn tga(d: &[u8]) -> Result<Image, Error> {
         .chunks_exact(step)
         .flat_map(|p| [p[2], p[1], p[0], if step == 4 { p[3] } else { 255 }])
         .collect();
-    let image = Image { width, height, rgba };
-    Ok(if h[17] & 0x20 == 0 { image.flipped() } else { image })
+    let image = Image {
+        width,
+        height,
+        rgba,
+    };
+    Ok(if h[17] & 0x20 == 0 {
+        image.flipped()
+    } else {
+        image
+    })
 }

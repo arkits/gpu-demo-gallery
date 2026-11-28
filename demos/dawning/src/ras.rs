@@ -72,7 +72,11 @@ fn crc32(d: &[u8]) -> u32 {
     for &b in d {
         c ^= b as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 };
+            c = if c & 1 != 0 {
+                c >> 1 ^ 0xedb8_8320
+            } else {
+                c >> 1
+            };
         }
     }
     !c
@@ -83,7 +87,10 @@ fn records(t: &[u8], count: usize, fields: usize) -> Result<Vec<(String, Vec<u32
     let mut out = Vec::with_capacity(count);
     let mut p = 0;
     for _ in 0..count {
-        let end = p + t[p..].iter().position(|&c| c == 0).ok_or("bad name table")?;
+        let end = p + t[p..]
+            .iter()
+            .position(|&c| c == 0)
+            .ok_or("bad name table")?;
         let name: String = t[p..end].iter().map(|&c| c as char).collect();
         let values = (0..fields)
             .map(|k| int(t, end + 1 + 4 * k))
@@ -101,14 +108,22 @@ pub fn read(d: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Error> {
     }
     let seed = int(d, 4)? as i32 as i64;
     let h = decode(d.get(8..40).ok_or("cut short")?, seed);
-    let (nf, nd, fs, ds) = (int(&h, 0)?, int(&h, 4)?, int(&h, 8)? as usize, int(&h, 12)? as usize);
+    let (nf, nd, fs, ds) = (
+        int(&h, 0)?,
+        int(&h, 4)?,
+        int(&h, 8)? as usize,
+        int(&h, 12)? as usize,
+    );
     let (fc, dc) = (int(&h, 24)?, int(&h, 28)?);
     let files = decode(d.get(40..40 + fs).ok_or("cut short")?, seed);
     let dirs = decode(d.get(40 + fs..40 + fs + ds).ok_or("cut short")?, seed);
     if f32::from_bits(int(&h, 16)?) != 1.0 || crc32(&files) != fc || crc32(&dirs) != dc {
         return Err("RAS directory is damaged".into());
     }
-    let dirs: Vec<String> = records(&dirs, nd as usize, 4)?.into_iter().map(|r| r.0).collect();
+    let dirs: Vec<String> = records(&dirs, nd as usize, 4)?
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
     let mut p = 40 + fs + ds;
     let mut out = Vec::new();
     for (name, v) in records(&files, nf as usize, 10)? {

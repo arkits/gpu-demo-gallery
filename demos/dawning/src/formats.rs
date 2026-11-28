@@ -32,8 +32,14 @@ impl<'a> Rd<'a> {
         Ok([self.f32()?, self.f32()?, self.f32()?])
     }
     fn cstr(&mut self) -> Result<String, Error> {
-        let n = self.d[self.p..].iter().position(|&c| c == 0).ok_or("unterminated name")?;
-        let s = self.d[self.p..self.p + n].iter().map(|&c| c as char).collect();
+        let n = self.d[self.p..]
+            .iter()
+            .position(|&c| c == 0)
+            .ok_or("unterminated name")?;
+        let s = self.d[self.p..self.p + n]
+            .iter()
+            .map(|&c| c as char)
+            .collect();
         self.p += n + 1;
         Ok(s)
     }
@@ -97,7 +103,10 @@ pub fn read_3ds(d: &[u8]) -> Result<Vec<Mesh3ds>, Error> {
 }
 
 fn mesh(d: &[u8], name: String, s: usize, e: usize) -> Result<Mesh3ds, Error> {
-    let mut m = Mesh3ds { name, ..Default::default() };
+    let mut m = Mesh3ds {
+        name,
+        ..Default::default()
+    };
     m.matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]];
     for (id, s, e) in chunks(d, s, e) {
         let mut r = Rd::new(d);
@@ -109,7 +118,9 @@ fn mesh(d: &[u8], name: String, s: usize, e: usize) -> Result<Mesh3ds, Error> {
             }
             0x4140 => {
                 let n = r.u16()?;
-                m.uv = (0..n).map(|_| Ok([r.f32()?, r.f32()?])).collect::<Result<_, Error>>()?;
+                m.uv = (0..n)
+                    .map(|_| Ok([r.f32()?, r.f32()?]))
+                    .collect::<Result<_, Error>>()?;
             }
             0x4160 => {
                 for row in &mut m.matrix {
@@ -171,18 +182,30 @@ pub struct Rbs {
 
 impl Rbs {
     pub fn image(&self, id: i32) -> Option<&str> {
-        self.images.iter().find(|(i, _)| *i == id).map(|(_, n)| n.as_str())
+        self.images
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, n)| n.as_str())
     }
     pub fn material(&self, id: i32) -> Option<&RbsMaterial> {
-        self.materials.iter().find(|(i, _)| *i == id).map(|(_, m)| m)
+        self.materials
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, m)| m)
     }
 }
 
 impl Rd<'_> {
     /// FUN_00444ed0: a "quoted" word.
     fn quoted(&mut self) -> Result<String, Error> {
-        let n = self.d[self.p + 1..].iter().position(|&c| c == b'"').ok_or("bad tag")?;
-        let s = self.d[self.p + 1..self.p + 1 + n].iter().map(|&c| c as char).collect();
+        let n = self.d[self.p + 1..]
+            .iter()
+            .position(|&c| c == b'"')
+            .ok_or("bad tag")?;
+        let s = self.d[self.p + 1..self.p + 1 + n]
+            .iter()
+            .map(|&c| c as char)
+            .collect();
         self.p += n + 2;
         Ok(s)
     }
@@ -239,13 +262,24 @@ pub fn read_rbs(d: &[u8]) -> Result<Rbs, Error> {
                 }
                 let (image, image2) = (r.i32()?, r.i32()?);
                 let name = r.lstr()?;
-                out.materials.push((id, RbsMaterial { name, values, image, image2 }));
+                out.materials.push((
+                    id,
+                    RbsMaterial {
+                        name,
+                        values,
+                        image,
+                        image2,
+                    },
+                ));
             }
             "OBJECT" => {
                 r.i32()?;
                 let name = r.lstr()?;
                 r.i32()?;
-                let mut o = RbsObject { name, ..Default::default() };
+                let mut o = RbsObject {
+                    name,
+                    ..Default::default()
+                };
                 for _ in 0..r.i32()? {
                     r.i32()?;
                     let base = o.verts.len() as u32;
@@ -422,7 +456,10 @@ pub fn read_skd(d: &[u8]) -> Result<Skd, Error> {
     };
     let name = |r: &mut Rd| -> Result<String, Error> {
         let b = r.take(24)?;
-        Ok(b[..b.iter().position(|&c| c == 0).unwrap_or(24)].iter().map(|&c| c as char).collect())
+        Ok(b[..b.iter().position(|&c| c == 0).unwrap_or(24)]
+            .iter()
+            .map(|&c| c as char)
+            .collect())
     };
     tag(&mut r, b"Skin Object Names:\0")?;
     let skins = (0..ns).map(|_| name(&mut r)).collect::<Result<_, _>>()?;
@@ -451,5 +488,10 @@ pub fn read_skd(d: &[u8]) -> Result<Skd, Error> {
             offsets.push(r.vec3()?);
         }
     }
-    Ok(Skd { skins, bones, records, offsets })
+    Ok(Skd {
+        skins,
+        bones,
+        records,
+        offsets,
+    })
 }

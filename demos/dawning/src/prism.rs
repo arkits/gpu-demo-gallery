@@ -15,8 +15,7 @@ pub fn swap(v: [f32; 3]) -> [f32; 3] {
 
 /// S m S with S the y/z swap: the matrix in the program's y-up space.
 fn swap_m(m: &M3) -> M3 {
-    let r = [swap(m[0]), swap(m[2]), swap(m[1])];
-    r
+    [swap(m[0]), swap(m[2]), swap(m[1])]
 }
 
 fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -32,7 +31,11 @@ fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
     [a[0] * s, a[1] * s, a[2] * s]
 }
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn norm(a: [f32; 3]) -> [f32; 3] {
     let l = dot(a, a).sqrt();
@@ -47,7 +50,11 @@ pub fn mul(v: [f32; 3], m: &M3) -> [f32; 3] {
 pub fn frame_pos(a: &Anim, frame: f32) -> (usize, usize, f32) {
     let n = a.vft.frames.max(1);
     let nf = n as f32;
-    let mut t = if frame >= 0.0 { frame % nf } else { (nf - (-frame % nf)) % nf };
+    let mut t = if frame >= 0.0 {
+        frame % nf
+    } else {
+        (nf - (-frame % nf)) % nf
+    };
     if !a.looping && a.linear {
         t *= (nf - 1.0) / nf;
     }
@@ -171,7 +178,10 @@ impl State {
         }
     }
     pub fn anim<'a>(&self, o: &'a Object) -> Option<&'a Anim> {
-        o.anims.get(self.anim).and_then(Option::as_ref).or_else(|| o.anims.iter().flatten().next())
+        o.anims
+            .get(self.anim)
+            .and_then(Option::as_ref)
+            .or_else(|| o.anims.iter().flatten().next())
     }
 }
 
@@ -188,11 +198,19 @@ pub struct View {
 impl View {
     pub fn to_view(&self, p: [f32; 3]) -> [f32; 3] {
         let d = sub(p, self.eye);
-        [dot(d, self.rows[0]), dot(d, self.rows[1]), dot(d, self.rows[2])]
+        [
+            dot(d, self.rows[0]),
+            dot(d, self.rows[1]),
+            dot(d, self.rows[2]),
+        ]
     }
     pub fn matrices(&self) -> (glam::Mat4, glam::Mat4) {
         let r = self.rows;
-        let t = [-dot(self.eye, r[0]), -dot(self.eye, r[1]), -dot(self.eye, r[2])];
+        let t = [
+            -dot(self.eye, r[0]),
+            -dot(self.eye, r[1]),
+            -dot(self.eye, r[2]),
+        ];
         let view = d3d::d3d_matrix([
             r[0][0], r[1][0], r[2][0], 0.0, r[0][1], r[1][1], r[2][1], 0.0, r[0][2], r[1][2],
             r[2][2], 0.0, t[0], t[1], t[2], 1.0,
@@ -202,7 +220,22 @@ impl View {
         let (n, f) = (self.front, self.back);
         let q = f / (f - n);
         let proj = d3d::d3d_matrix([
-            sx, 0.0, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 0.0, q, 1.0, 0.0, 0.0, -q * n, 0.0,
+            sx,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            sy,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            q,
+            1.0,
+            0.0,
+            0.0,
+            -q * n,
+            0.0,
         ]);
         (view, proj)
     }
@@ -241,7 +274,11 @@ struct Lists {
 /// Every visible part's polygons, lit and mapped, into the device.
 pub fn draw(f: &Frame, dev: &mut Device) {
     let ch = f.chapter;
-    let mut lists = Lists { opaque: Vec::new(), opaque_keys: Vec::new(), sorted: Vec::new() };
+    let mut lists = Lists {
+        opaque: Vec::new(),
+        opaque_keys: Vec::new(),
+        sorted: Vec::new(),
+    };
     for (oi, (o, st)) in ch.objects.iter().zip(f.states).enumerate() {
         if !st.visible {
             continue;
@@ -277,7 +314,9 @@ pub fn draw(f: &Frame, dev: &mut Device) {
                     norm(n)
                 })
                 .collect();
-            emit(f, &mut lists, sk.object, sp, &world, &normal, st, [0.0; 2], true);
+            emit(
+                f, &mut lists, sk.object, sp, &world, &normal, st, [0.0; 2], true,
+            );
             continue;
         }
         if o.hidden {
@@ -300,24 +339,57 @@ pub fn draw(f: &Frame, dev: &mut Device) {
                         }
                     }
                 }
-                let faces: Vec<[usize; 3]> =
-                    part.source.chunks_exact(3).map(|c| [c[0] as usize, c[1] as usize, c[2] as usize]).collect();
+                let faces: Vec<[usize; 3]> = part
+                    .source
+                    .chunks_exact(3)
+                    .map(|c| [c[0] as usize, c[1] as usize, c[2] as usize])
+                    .collect();
                 let n = crate::scene::normals(&local, &faces, &o.meshes[part.mesh].smoothing);
-                let world: Vec<[f32; 3]> = part.source.iter().map(|&v| add(mul(local[v as usize], &r), t)).collect();
+                let world: Vec<[f32; 3]> = part
+                    .source
+                    .iter()
+                    .map(|&v| add(mul(local[v as usize], &r), t))
+                    .collect();
                 let normal: Vec<[f32; 3]> = n.iter().flatten().map(|n| norm(mul(*n, &r))).collect();
-                emit(f, &mut lists, oi, part, &world, &normal, st, st.uv_offset[pi], false);
+                emit(
+                    f,
+                    &mut lists,
+                    oi,
+                    part,
+                    &world,
+                    &normal,
+                    st,
+                    st.uv_offset[pi],
+                    false,
+                );
                 continue;
             }
-            let Some((r, mut t)) = place(pi) else { continue };
+            let Some((r, mut t)) = place(pi) else {
+                continue;
+            };
             if o.world {
                 t = add(t, f.view.eye);
             }
             let world: Vec<[f32; 3]> = part.pos.iter().map(|p| add(mul(*p, &r), t)).collect();
             let normal: Vec<[f32; 3]> = part.normal.iter().map(|n| norm(mul(*n, &r))).collect();
-            emit(f, &mut lists, oi, part, &world, &normal, st, st.uv_offset[pi], false);
+            emit(
+                f,
+                &mut lists,
+                oi,
+                part,
+                &world,
+                &normal,
+                st,
+                st.uv_offset[pi],
+                false,
+            );
         }
     }
-    let Lists { opaque, opaque_keys, mut sorted } = lists;
+    let Lists {
+        opaque,
+        opaque_keys,
+        mut sorted,
+    } = lists;
     for (key, verts) in opaque_keys.iter().zip(&opaque) {
         set_material(f, dev, *key);
         dev.draw(d3d::TRIANGLELIST, FVF, Source::Data(verts), None);
@@ -341,7 +413,11 @@ pub fn orthonormal(m: M3) -> M3 {
     let x = norm(m[0]);
     let y = norm(sub(m[1], scale(x, dot(x, m[1]))));
     let z = cross(x, y);
-    let z = if dot(z, m[2]) < 0.0 { scale(z, -1.0) } else { z };
+    let z = if dot(z, m[2]) < 0.0 {
+        scale(z, -1.0)
+    } else {
+        z
+    };
     [x, y, z]
 }
 
@@ -439,8 +515,15 @@ fn emit(
             };
             lists.opaque[at].extend(tri);
         } else {
-            let c = scale(add(add(world[fi * 3], world[fi * 3 + 1]), world[fi * 3 + 2]), 1.0 / 3.0);
-            lists.sorted.push(Tri { depth: f.view.to_view(c)[2], material: key, v: tri });
+            let c = scale(
+                add(add(world[fi * 3], world[fi * 3 + 1]), world[fi * 3 + 2]),
+                1.0 / 3.0,
+            );
+            lists.sorted.push(Tri {
+                depth: f.view.to_view(c)[2],
+                material: key,
+                v: tri,
+            });
         }
     }
 }
@@ -457,7 +540,11 @@ fn set_material(f: &Frame, dev: &mut Device, (oi, mi): (usize, usize)) {
         Primary::Texture | Primary::TexturePs => Some(m.texture.map_or(f.white, |t| f.tex[t])),
         _ => None,
     };
-    let filter = if p.primary == Primary::TexturePs { 1 } else { 2 };
+    let filter = if p.primary == Primary::TexturePs {
+        1
+    } else {
+        2
+    };
     dev.set_texture(0, Some(tex0.unwrap_or(f.white)));
     dev.set_texture_stage_state(0, d3d::MAGFILTER, filter);
     dev.set_texture_stage_state(0, d3d::MINFILTER, filter);
@@ -481,7 +568,15 @@ fn set_material(f: &Frame, dev: &mut Device, (oi, mi): (usize, usize)) {
             dev.set_texture_stage_state(1, d3d::MAGFILTER, filter);
             dev.set_texture_stage_state(1, d3d::MINFILTER, filter);
             dev.set_texture_stage_state(1, d3d::MIPFILTER, 0);
-            dev.set_texture_stage_state(1, d3d::COLOROP, if p.combine_mul { d3d::MODULATE } else { d3d::ADD });
+            dev.set_texture_stage_state(
+                1,
+                d3d::COLOROP,
+                if p.combine_mul {
+                    d3d::MODULATE
+                } else {
+                    d3d::ADD
+                },
+            );
             dev.set_texture_stage_state(1, d3d::COLORARG1, d3d::TA_TEXTURE);
             dev.set_texture_stage_state(1, d3d::COLORARG2, d3d::TA_CURRENT);
             dev.set_texture_stage_state(1, d3d::ALPHAOP, d3d::SELECTARG2);

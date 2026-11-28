@@ -64,9 +64,15 @@ impl Demo {
             .get("gfx/onscreenlogo.tga")
             .ok()
             .and_then(|d| crate::image::read("onscreenlogo.tga", d).ok())
-            .map(|img| match files.get("gfx/alpha_onscreenlogo.tga").ok().and_then(|d| crate::image::read("alpha.tga", d).ok()) {
-                Some(a) => img.with_alpha(&a),
-                None => img,
+            .map(|img| {
+                match files
+                    .get("gfx/alpha_onscreenlogo.tga")
+                    .ok()
+                    .and_then(|d| crate::image::read("alpha.tga", d).ok())
+                {
+                    Some(a) => img.with_alpha(&a),
+                    None => img,
+                }
             })
             .map(|img| dev.texture(gpu, &img, false));
         let mut glow_tex = Vec::new();
@@ -162,11 +168,7 @@ impl Demo {
         let ch = &self.scene.chapters[self.run.chapter];
         format!(
             "{} frame {:.1} t {:.2}s, {} draws, {} triangles",
-            ch.name,
-            self.run.states[self.run.camera].frame,
-            self.time,
-            self.stats.0,
-            self.stats.1
+            ch.name, self.run.states[self.run.camera].frame, self.time, self.stats.0, self.stats.1
         )
     }
 
@@ -226,7 +228,12 @@ impl Demo {
                 v.uv[0] = uv;
                 v
             };
-            let verts = [corner(-1.0, 1.0, [0.0, 0.0]), corner(1.0, 1.0, [1.0, 0.0]), corner(-1.0, -1.0, [0.0, 1.0]), corner(1.0, -1.0, [1.0, 1.0])];
+            let verts = [
+                corner(-1.0, 1.0, [0.0, 0.0]),
+                corner(1.0, 1.0, [1.0, 0.0]),
+                corner(-1.0, -1.0, [0.0, 1.0]),
+                corner(1.0, -1.0, [1.0, 1.0]),
+            ];
             dev.set_texture(0, Some(self.glow_tex[frame]));
             dev.set_texture(1, None);
             dev.set_texture_stage_state(0, d3d::COLOROP, d3d::SELECTARG1);
@@ -253,7 +260,11 @@ impl Demo {
     fn overlays(&self, dev: &mut Device, (x0, y0, w, h): (f32, f32, f32, f32)) {
         let ch = &self.scene.chapters[self.run.chapter];
         let frame = self.run.states[self.run.camera].frame;
-        let quad = |dev: &mut Device, rect: [f32; 4], color: [f32; 4], tex: Option<TextureId>, add: bool| {
+        let quad = |dev: &mut Device,
+                    rect: [f32; 4],
+                    color: [f32; 4],
+                    tex: Option<TextureId>,
+                    add: bool| {
             let (l, t, r, b) = (rect[0], rect[1], rect[2], rect[3]);
             let c = pack(color);
             let v = |x: f32, y: f32, u: f32, vv: f32| {
@@ -262,13 +273,34 @@ impl Demo {
                 p.uv[0] = [u, vv];
                 p
             };
-            let verts = [v(l, t, 0.0, 0.0), v(r, t, 1.0, 0.0), v(l, b, 0.0, 1.0), v(r, b, 1.0, 1.0)];
+            let verts = [
+                v(l, t, 0.0, 0.0),
+                v(r, t, 1.0, 0.0),
+                v(l, b, 0.0, 1.0),
+                v(r, b, 1.0, 1.0),
+            ];
             dev.set_texture(0, tex);
             dev.set_texture(1, None);
-            dev.set_texture_stage_state(0, d3d::COLOROP, if tex.is_some() { d3d::MODULATE } else { d3d::SELECTARG2 });
+            dev.set_texture_stage_state(
+                0,
+                d3d::COLOROP,
+                if tex.is_some() {
+                    d3d::MODULATE
+                } else {
+                    d3d::SELECTARG2
+                },
+            );
             dev.set_texture_stage_state(0, d3d::COLORARG1, d3d::TA_TEXTURE);
             dev.set_texture_stage_state(0, d3d::COLORARG2, d3d::TA_DIFFUSE);
-            dev.set_texture_stage_state(0, d3d::ALPHAOP, if tex.is_some() { d3d::MODULATE } else { d3d::SELECTARG2 });
+            dev.set_texture_stage_state(
+                0,
+                d3d::ALPHAOP,
+                if tex.is_some() {
+                    d3d::MODULATE
+                } else {
+                    d3d::SELECTARG2
+                },
+            );
             dev.set_texture_stage_state(0, d3d::ALPHAARG1, d3d::TA_TEXTURE);
             dev.set_texture_stage_state(0, d3d::ALPHAARG2, d3d::TA_DIFFUSE);
             dev.set_texture_stage_state(0, d3d::MAGFILTER, 2);
@@ -286,7 +318,12 @@ impl Demo {
             dev.draw(d3d::TRIANGLESTRIP, fvf, Source::Data(&verts), None);
         };
         for e in &ch.events {
-            if let Event::Flash { start, middle, end, color } = *e
+            if let Event::Flash {
+                start,
+                middle,
+                end,
+                color,
+            } = *e
                 && frame >= start
                 && frame < end
             {
@@ -296,16 +333,29 @@ impl Demo {
                     1.0 - (frame - middle) / (end - middle).max(1e-3)
                 };
                 let c = color.map(|v| v * k);
-                quad(dev, [0.0, 0.0, SCREEN.0, SCREEN.1], [c[0], c[1], c[2], 1.0], None, true);
+                quad(
+                    dev,
+                    [0.0, 0.0, SCREEN.0, SCREEN.1],
+                    [c[0], c[1], c[2], 1.0],
+                    None,
+                    true,
+                );
             }
         }
-        if self.run.logo && self.logo_on
+        if self.run.logo
+            && self.logo_on
             && let Some(t) = self.logo_tex
         {
             // onscreenlogo.tga at its own size, flush in the lower right corner of the
             // 640x480 logo view (0x411600).
             let (lw, lh) = (128.0, 128.0);
-            quad(dev, [SCREEN.0 - lw, SCREEN.1 - lh, SCREEN.0, SCREEN.1], [1.0; 4], Some(t), false);
+            quad(
+                dev,
+                [SCREEN.0 - lw, SCREEN.1 - lh, SCREEN.0, SCREEN.1],
+                [1.0; 4],
+                Some(t),
+                false,
+            );
         }
         // transitions.txt: 1 black to normal, 2 white to normal, 3 and 4 with the music,
         // 5 normal to black, 6 to white, 7 and 8 with the music.
@@ -323,7 +373,13 @@ impl Demo {
             fade = Some((if white { 1.0 } else { 0.0 }, k));
         }
         if let Some((c, k)) = fade {
-            quad(dev, [0.0, 0.0, SCREEN.0, SCREEN.1], [c, c, c, k], None, false);
+            quad(
+                dev,
+                [0.0, 0.0, SCREEN.0, SCREEN.1],
+                [c, c, c, k],
+                None,
+                false,
+            );
         }
     }
 }
@@ -336,7 +392,11 @@ impl Run {
             .objects
             .iter()
             .position(|o| o.name == ch.start_camera)
-            .or_else(|| ch.objects.iter().position(|o| o.anims.iter().flatten().any(|a| !a.vft.camera.is_empty())))
+            .or_else(|| {
+                ch.objects
+                    .iter()
+                    .position(|o| o.anims.iter().flatten().any(|a| !a.vft.camera.is_empty()))
+            })
             .unwrap_or(0);
         let mut r = Self {
             chapter,
@@ -365,7 +425,11 @@ impl Run {
             st.frame += fps * dt;
         }
         for e in &ch.events {
-            if let Event::UvAnim { target, mesh, speed } = e
+            if let Event::UvAnim {
+                target,
+                mesh,
+                speed,
+            } = e
                 && let Some(i) = Self::object(ch, target)
             {
                 for (pi, p) in ch.objects[i].parts.iter().enumerate() {
@@ -390,7 +454,13 @@ impl Run {
         let frame = self.states[self.camera].frame;
         for (ei, e) in ch.events.iter().enumerate() {
             match e {
-                Event::Hide { frame: at, target, mesh, visible, tag } => {
+                Event::Hide {
+                    frame: at,
+                    target,
+                    mesh,
+                    visible,
+                    tag,
+                } => {
                     if self.done[ei] || frame < *at {
                         continue;
                     }
@@ -399,7 +469,9 @@ impl Run {
                         self.logo = *visible;
                         continue;
                     }
-                    let Some(i) = target.as_deref().and_then(|t| Self::object(ch, t)) else { continue };
+                    let Some(i) = target.as_deref().and_then(|t| Self::object(ch, t)) else {
+                        continue;
+                    };
                     match mesh {
                         None => self.states[i].visible = *visible,
                         Some(m) => {
@@ -411,12 +483,22 @@ impl Run {
                         }
                     }
                 }
-                Event::Fade { target, start, end, from, to } => {
-                    let Some(i) = Self::object(ch, target) else { continue };
+                Event::Fade {
+                    target,
+                    start,
+                    end,
+                    from,
+                    to,
+                } => {
+                    let Some(i) = Self::object(ch, target) else {
+                        continue;
+                    };
                     if self.done[ei] || frame < (*start as u32) as f32 {
                         continue;
                     }
-                    let k = ((frame - *start as u32 as f32) / (*end as u32 as f32 - *start as u32 as f32)).clamp(0.0, 1.0);
+                    let k = ((frame - *start as u32 as f32)
+                        / (*end as u32 as f32 - *start as u32 as f32))
+                        .clamp(0.0, 1.0);
                     let a = ((to - from) * k + from).clamp(0.0, 1.0);
                     let st = &mut self.states[i];
                     st.visible = true;
@@ -428,7 +510,13 @@ impl Run {
                         }
                     }
                 }
-                Event::Sync { frame: at, target, index, anim_frame, .. } => {
+                Event::Sync {
+                    frame: at,
+                    target,
+                    index,
+                    anim_frame,
+                    ..
+                } => {
                     if self.done[ei] || frame < *at {
                         continue;
                     }
@@ -449,7 +537,10 @@ impl Run {
         let st = &self.states[self.camera];
         let (rows, eye) = match st.anim(o) {
             Some(a) if !a.vft.camera.is_empty() => prism::camera(a, st.frame),
-            _ => ([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [0.0; 3]),
+            _ => (
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                [0.0; 3],
+            ),
         };
         View {
             rows,
@@ -468,13 +559,22 @@ impl Run {
         for def in &ch.lights {
             for (o, st) in ch.objects.iter().zip(&self.states) {
                 let Some(a) = st.anim(o) else { continue };
-                let Some(li) = a.vft.lights.iter().position(|n| n.eq_ignore_ascii_case(&def.target)) else {
+                let Some(li) = a
+                    .vft
+                    .lights
+                    .iter()
+                    .position(|n| n.eq_ignore_ascii_case(&def.target))
+                else {
                     continue;
                 };
                 let (i, j, f) = prism::frame_pos(a, st.frame);
                 let k = &a.vft.light_keys[li];
-                let lerp = |x: [f32; 3], y: [f32; 3]| [0, 1, 2].map(|c| x[c] * (1.0 - f) + y[c] * f);
-                let pos = lerp(a.vft.positions[k[i].0 as usize], a.vft.positions[k[j].0 as usize]);
+                let lerp =
+                    |x: [f32; 3], y: [f32; 3]| [0, 1, 2].map(|c| x[c] * (1.0 - f) + y[c] * f);
+                let pos = lerp(
+                    a.vft.positions[k[i].0 as usize],
+                    a.vft.positions[k[j].0 as usize],
+                );
                 let col = lerp(a.vft.colors[k[i].1 as usize], a.vft.colors[k[j].1 as usize]);
                 let sign = if def.brightness < 0.0 { -1.0 } else { 1.0 };
                 let falloff = def.falloff.max(1e-3);
@@ -503,5 +603,9 @@ fn pack(c: [f32; 4]) -> u32 {
 
 /// The largest 4:3 picture in the window.
 pub fn fit(ww: u32, wh: u32) -> (u32, u32) {
-    if ww * 3 > wh * 4 { (wh * 4 / 3, wh) } else { (ww, ww * 3 / 4) }
+    if ww * 3 > wh * 4 {
+        (wh * 4 / 3, wh)
+    } else {
+        (ww, ww * 3 / 4)
+    }
 }
