@@ -229,7 +229,8 @@ fn lit_material(in: MeshOut, room: bool, skin_wrap: bool, emissive: bool, metal:
         light += vec3<f32>(0.21, 0.17, 0.16) * max(n.z, 0.0);
     }
     var luminance = 0.84 * diffuse.rgb * light * ao + spec * diffuse.a * 0.58;
-    if (metal && uniforms.lights[15].w > 0.5) {
+    let local_cube = room && textureDimensions(material_cube).x > 1u;
+    if (metal && (local_cube || uniforms.lights[15].w > 0.5)) {
         let ray = reflect(-eye, n);
         let from_probe = in.world - uniforms.lights[15].xyz;
         let corrected = unit_or(ray + from_probe * 0.0045, ray);
@@ -240,12 +241,25 @@ fn lit_material(in: MeshOut, room: bool, skin_wrap: bool, emissive: bool, metal:
         );
         var reflection = vec3<f32>(0.0);
         for (var tap = 0u; tap < 7u; tap++) {
-            reflection += textureSampleLevel(reflection_cube, atlas_sampler, corrected + offsets[tap], 0.0).rgb;
+            if (local_cube) {
+                reflection += textureSampleLevel(material_cube, samp, ray + offsets[tap], 0.0).rgb;
+            } else {
+                reflection += textureSampleLevel(reflection_cube, atlas_sampler, corrected + offsets[tap], 0.0).rgb;
+            }
         }
         let environment = reflection / 7.0;
-        let mask = select(0.72, textureSampleLevel(tex3, samp, in.uv, 0.0).r, any(textureDimensions(tex3) > vec2<u32>(1u)));
-        let fresnel = 0.28 + 0.58 * pow(1.0 - max(dot(eye, n), 0.0), 3.0);
-        luminance += environment * mix(vec3<f32>(0.55), diffuse.rgb, 0.45) * mask * fresnel * clamp(ao, 0.0, 1.0);
+        let has_mask = any(textureDimensions(tex3) > vec2<u32>(1u));
+        let material = textureSampleLevel(tex3, samp, in.uv, 0.0).rgb;
+        if (room) {
+            // The original computer and workshop metals use green-channel
+            // reflectivity with no Fresnel attenuation on their flat panels.
+            let mask = select(0.65, material.g, has_mask);
+            luminance += environment * 1.2 * mask * max(diffuse.a, 0.38) * clamp(ao, 0.0, 1.0);
+        } else {
+            let mask = select(0.72, material.r, has_mask);
+            let fresnel = 0.28 + 0.58 * pow(1.0 - max(dot(eye, n), 0.0), 3.0);
+            luminance += environment * mix(vec3<f32>(0.55), diffuse.rgb, 0.45) * mask * fresnel * clamp(ao, 0.0, 1.0);
+        }
     }
     let glow = select(vec3<f32>(0.0), diffuse.rgb * 0.52, emissive);
     return vec4<f32>((luminance + glow) * 1.26, diffuse.a);
@@ -734,7 +748,7 @@ fn fs_radiance_emitter(in: MeshOut) -> @location(0) vec4<f32> {
     return vec4<f32>(vec3<f32>(0.055) + glow, 1.0);
 }
 
-@group(1) @binding(5) var filter_input: texture_cube<f32>;
+@group(1) @binding(5) var material_cube: texture_cube<f32>;
 @group(2) @binding(4) var reflection_cube: texture_cube<f32>;
 @group(2) @binding(5) var diffuse_cube: texture_cube<f32>;
 
@@ -756,7 +770,7 @@ fn radiance_blur(uv: vec2<f32>, axis: vec3<f32>) -> vec4<f32> {
         let c = cos(theta);
         let rotated = ray * c + cross(axis, ray) * sin(theta) + axis * dot(axis, ray) * (1.0 - c);
         let weight = max(dot(ray, rotated), 0.0);
-        sum += textureSampleLevel(filter_input, samp, rotated, 0.0).rgb * weight;
+        sum += textureSampleLevel(material_cube, samp, rotated, 0.0).rgb * weight;
         weight_sum += weight;
     }
     return vec4<f32>(sum / weight_sum, 1.0);

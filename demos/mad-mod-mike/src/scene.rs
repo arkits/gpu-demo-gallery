@@ -118,6 +118,7 @@ pub struct Scene {
     far_blur: [wgpu::RenderPipeline; 2],
     texture_layout: wgpu::BindGroupLayout,
     post_sampler: wgpu::Sampler,
+    blank_cube: wgpu::TextureView,
     noise: wgpu::TextureView,
     effects: Effects,
     note_focus: Vec3,
@@ -242,6 +243,8 @@ struct Loader<'a> {
     gpu: &'a Gpu,
     files: &'a Files,
     views: HashMap<String, wgpu::TextureView>,
+    cubes: HashMap<String, wgpu::TextureView>,
+    blank_cube: wgpu::TextureView,
     samplers: HashMap<[bool; 2], wgpu::Sampler>,
     layout: wgpu::BindGroupLayout,
 }
@@ -273,7 +276,51 @@ impl Loader<'_> {
         Ok(view)
     }
 
+    fn cube(&mut self, model: &Model, name: Option<&String>) -> Result<wgpu::TextureView, Error> {
+        let Some(name) = name else {
+            return Ok(self.blank_cube.clone());
+        };
+        if let Some(view) = self.cubes.get(name) {
+            return Ok(view.clone());
+        }
+        let Some(crate::model::Texture::Cube { faces }) = model.textures.get(name) else {
+            return Ok(self.blank_cube.clone());
+        };
+        let mut layers = Vec::new();
+        let mut size = (0, 0);
+        for face in faces {
+            // Older web packs omitted the cube faces. The live room probe still
+            // provides a reflection when a packed material cube is unavailable.
+            let Ok(data) = self.files.get(face) else {
+                return Ok(self.blank_cube.clone());
+            };
+            let (w, h, pixels) = tga::read(data)?;
+            if w != h || (!layers.is_empty() && size != (w, h)) {
+                return Err(format!("invalid cubemap face size: {face}").into());
+            }
+            size = (w, h);
+            layers.push(pixels);
+        }
+        let view = self
+            .gpu
+            .upload_rgba((size.0 as u32, size.1 as u32), &layers, false)
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::Cube),
+                ..Default::default()
+            });
+        self.cubes.insert(name.clone(), view.clone());
+        Ok(view)
+    }
+
     fn group(&mut self, planes: Vec<wgpu::TextureView>) -> wgpu::BindGroup {
+        self.material_group(&planes, &self.blank_cube.clone())
+    }
+
+    fn material_group(
+        &mut self,
+        planes: &[wgpu::TextureView],
+        cube: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         let sampler = self.samplers.entry([true; 2]).or_insert_with(|| {
             self.gpu.device.create_sampler(&wgpu::SamplerDescriptor {
                 address_mode_u: wgpu::AddressMode::Repeat,
@@ -284,7 +331,7 @@ impl Loader<'_> {
                 ..Default::default()
             })
         });
-        texture_group(&self.gpu.device, &self.layout, &planes, sampler)
+        texture_group(&self.gpu.device, &self.layout, planes, sampler, cube)
     }
 
     fn material(&mut self, model: &Model, shape: &Shape) -> Result<wgpu::BindGroup, Error> {
@@ -307,7 +354,8 @@ impl Loader<'_> {
             self.view(t2)?,
             self.view(file(pick(&["miscTex"])))?,
         );
-        Ok(self.group(vec![v0, v1, v2, v3]))
+        let cube = self.cube(model, pick(&["crispEnvCube_aux"]))?;
+        Ok(self.material_group(&[v0, v1, v2, v3], &cube))
     }
 }
 
@@ -316,6 +364,7 @@ fn texture_group(
     layout: &wgpu::BindGroupLayout,
     views: &[wgpu::TextureView],
     sampler: &wgpu::Sampler,
+    cube: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     let mut entries: Vec<_> = views
         .iter()
@@ -328,6 +377,10 @@ fn texture_group(
     entries.push(wgpu::BindGroupEntry {
         binding: 4,
         resource: wgpu::BindingResource::Sampler(sampler),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 5,
+        resource: wgpu::BindingResource::TextureView(cube),
     });
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
@@ -805,6 +858,17 @@ impl Scene {
         for t in &mut textures {
             t.visibility = wgpu::ShaderStages::FRAGMENT;
         }
+        let cube_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::Cube,
+                multisampled: false,
+            },
+            count: None,
+        };
+        textures.push(cube_entry(5));
         let second = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &textures,
@@ -817,16 +881,6 @@ impl Scene {
                 multisampled: false,
             },
         );
-        let cube_entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::Cube,
-                multisampled: false,
-            },
-            count: None,
-        };
         let scene_resources = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mermaid animation and key light shadow"),
             entries: &[
@@ -937,10 +991,18 @@ impl Scene {
             depth: Some(false),
             samples: SAMPLES,
         });
+        let blank_cube = gpu
+            .upload_rgba((1, 1), &vec![vec![0; 4]; 6], false)
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::Cube),
+                ..Default::default()
+            });
         let mut loader = Loader {
             gpu,
             files,
             views: HashMap::new(),
+            cubes: HashMap::new(),
+            blank_cube: blank_cube.clone(),
             samplers: HashMap::new(),
             layout: second,
         };
@@ -1191,6 +1253,7 @@ impl Scene {
             far_constants,
             texture_layout: loader.layout,
             post_sampler,
+            blank_cube,
             noise,
             effects,
             note_focus,
@@ -1252,6 +1315,7 @@ impl Scene {
                         self.noise.clone(),
                     ],
                     &self.post_sampler,
+                    &self.blank_cube,
                 )
             };
             let far_scene_group = blur_input(&far_scene);
@@ -1266,6 +1330,7 @@ impl Scene {
                     far_blurred.clone(),
                 ],
                 &self.post_sampler,
+                &self.blank_cube,
             );
             self.targets = Some(Targets {
                 size,

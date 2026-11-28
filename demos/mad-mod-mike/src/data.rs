@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
-use crate::{Error, demo, tree, tree::read_binary};
+use crate::{Error, demo, model::CUBE_FACE_FIELDS, tree, tree::read_binary};
 
 const MAGIC: &[u8; 8] = b"NVVIEWR1";
 
@@ -82,6 +82,13 @@ impl Files {
             for t in root.nodes("textures") {
                 if !t.text("filename").is_empty() {
                     names.insert(asset_name(t.text("filename")));
+                }
+                if t.kind == "CubicTexture" {
+                    let faces = CUBE_FACE_FIELDS.map(|field| asset_name(t.text(field)));
+                    // Older loose and packed asset sets can use the live probe.
+                    if faces.iter().all(|face| self.0.contains_key(face)) {
+                        names.extend(faces);
+                    }
                 }
             }
             for s in root.nodes("shaders") {

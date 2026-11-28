@@ -89,7 +89,7 @@ scripts/dev.sh all
 | `flames*`, `composite_heat.fp30` | `vs_flame`, `fs_flame_mask`, `fs_composite` | Depth-tested heat mask, refraction and glow |
 | `blit_far.fp30`, `composite.fp30` | `fs_far_horizontal`, `fs_far_vertical`, `fs_composite` | Separate far geometry and depth, wide blur, near-field gather and blend |
 | `RadianceSoftShadowCube*`, `cube_blur_*` | `fs_radiance`, `fs_radiance_x/y/z` | Moving six-face probe from the room proxies, three angular blur passes for bounce |
-| `mike_metal*`, `room_metal*` | `fs_metal`, `fs_room_metal` | Seven samples from the crisp room cube for reflected highlights |
+| `mike_metal*`, `room_metal*` | `fs_metal`, `fs_room_metal` | Seven taps from the live room cube or an authored material cubemap |
 | `cast_hard_omnishadow*` | `vs_shadow` | Single projected key shadow |
 | `card1*` | `vs_story`, `fs_story` | Shipped card placement and textures, timed montage and credits, live spinning case |
 
