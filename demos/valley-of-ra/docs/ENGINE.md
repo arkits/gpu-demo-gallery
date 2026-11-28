@@ -5,8 +5,11 @@ From Ghidra decompilation of the original program and the staged files; no origi
 ## How Valley of Ra draws
 
 `fight.exe` loads nine parts of `fight.bof` (`0x4018a0`): the two fighters
-(`an_moves`, `nef_moves`, `Anim`s of 309 frames), their shadows, the
-reflection, top, backdrop and scene. Each fighter has a table of twelve
+(`an_moves`, `nef_moves`, `Anim`s of 309 frames), their mirror images
+(`an_moves_shadow`, `nef_moves_shadow`), the floor (`refl`), top, backdrop
+and scene. Despite the name, the `_shadow` models are reflections:
+`0x401410` draws each under the matrix `0x4017e0` makes, the identity with
+-1 for y, so it hangs upside down below the see-through floor. Each fighter has a table of twelve
 moves in the program's data (`0x45c1c8`, `0x45c268`): first, contact and
 last frame. The port reads them from the user's `fight.exe`.
 
@@ -35,7 +38,7 @@ middle of the two upper bodies. The eye stands back by seven times Anubis's
 offset from the middle and sideways by seven times Nefertiti's height above
 it; it reads her body through Anubis's child index. It starts at rest 4000
 above the floor (`0x4019c0`), so the view drops in at the start and on each
-restart. Shadows, reflection, fighters and scene are lit by one white light
+restart. Reflections, floor, fighters and scene are lit by one white light
 along +x; the backdrop by a full ambient light. The view is 40 degrees wide,
 far 5000.
 

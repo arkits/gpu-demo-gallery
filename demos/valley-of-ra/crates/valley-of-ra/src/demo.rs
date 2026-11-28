@@ -1,8 +1,8 @@
 //! Valley of Ra: Anubis and Nefertiti fight before a pyramid. `fight.exe`
 //! loads the nine scene parts of `fight.bof` (`0x4018a0`), plays each
 //! fighter's moves as frame ranges of one long animation (`0x401ff0`),
-//! keeps the camera on the two (`0x401a70`, `0x401bb0`) and draws shadows,
-//! reflection, fighters, backdrop and scene (`0x401410`). See
+//! keeps the camera on the two (`0x401a70`, `0x401bb0`) and draws their
+//! reflections, the floor, fighters, backdrop and scene (`0x401410`). See
 //! `docs/ENGINE.md`.
 use atb::bof::Object;
 use atb::{Bof, Item, View};
@@ -46,6 +46,7 @@ struct Pad([bool; 12]);
 
 struct Fighter {
     anim: u32,
+    /// The `_shadow` model: the fighter's reflection, drawn mirrored in y.
     shadow: u32,
     /// Children of the animation, and the one whose x is the fighter's step.
     count: usize,
@@ -554,7 +555,7 @@ impl Demo {
             .flat_map(|f| [(f.anim, f.frame as usize), (f.shadow, f.frame as usize)])
             .collect();
         let pick = move |id: u32| frames.iter().find(|&&(a, _)| a == id).map(|&(_, f)| f);
-        let walk = |root: u32, shift: f32, out: &mut Vec<Item>| {
+        let walk = |root: u32, place: Mat4, out: &mut Vec<Item>| {
             let mut part = Vec::new();
             atb::walk(
                 &self.bof,
@@ -567,25 +568,29 @@ impl Demo {
                 &mut part,
             );
             for mut i in part {
-                i.matrix = Mat4::from_translation(Vec3::new(shift, 0.0, 0.0)) * i.matrix;
+                i.matrix = place * i.matrix;
                 out.push(i);
             }
         };
-        // Shadows, reflection, top and fighters, under a white light along
+        // The fighters' reflections (the `_shadow` models, turned upside
+        // down under the floor by the matrix `0x4017e0` makes: identity with
+        // -1 for y), the floor, top and fighters, under a white light along
         // +x (a frame turned a quarter about y).
+        let at = |x: f32| Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+        let mirror = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
         let mut lit = Vec::new();
         for f in &self.fighters {
-            walk(f.shadow, f.x, &mut lit);
+            walk(f.shadow, at(f.x) * mirror, &mut lit);
         }
-        walk(self.parts[0], 0.0, &mut lit);
-        walk(self.parts[1], 0.0, &mut lit);
+        walk(self.parts[0], Mat4::IDENTITY, &mut lit);
+        walk(self.parts[1], Mat4::IDENTITY, &mut lit);
         for f in &self.fighters {
-            walk(f.anim, f.x, &mut lit);
+            walk(f.anim, at(f.x), &mut lit);
         }
-        walk(self.parts[3], 0.0, &mut lit);
+        walk(self.parts[3], Mat4::IDENTITY, &mut lit);
         // The backdrop under a white ambient light alone.
         let mut back = Vec::new();
-        walk(self.parts[2], 0.0, &mut back);
+        walk(self.parts[2], Mat4::IDENTITY, &mut back);
         let fog = self.fog.then_some(Fog {
             near: 320.0,
             far: 400.0,
