@@ -1,5 +1,6 @@
 //! Port of ATI's Radeon's Ark demo. See `docs/ENGINE.md`.
 pub mod ati;
+pub mod bump;
 pub mod d3d;
 pub mod data;
 pub mod demo;

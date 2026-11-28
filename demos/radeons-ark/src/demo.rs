@@ -52,6 +52,7 @@ fn bucket_fvf(b: usize) -> u32 {
         25 => FVF_C2,
         26 => FVF_2C2,
         27 => FVF_42,
+        28 => FVF_102,
         _ => 0,
     }
 }
@@ -216,6 +217,8 @@ struct Character {
     tank: Option<(usize, usize)>,
     /// The room it was put in (+8 at 0x414f70), where the room watch starts.
     home: usize,
+    /// MULTI_PORTALS: in the world's list, its room watched each frame; else in its room's.
+    multi: bool,
     /// REFLECT in obj.ini: seen in mirrors.
     reflect: bool,
     /// The teleporter's texture coordinates by mesh and vertex (0x40ec40): round the body
@@ -271,6 +274,17 @@ fn teleport_uv(object: &Object, animation: &Animation) -> Vec<Vec<[f32; 2]>> {
         .collect()
 }
 
+/// One of the camera room's mirrors this frame (0x418e30): its number, kind, flag, whether
+/// it goes through the texture (+0xc), its rooms and those of them in view.
+struct MirrorView {
+    m: usize,
+    kind: i32,
+    flag: i32,
+    to_texture: bool,
+    candidates: Vec<usize>,
+    visible: Vec<usize>,
+}
+
 /// A Proteus object on the GPU: textures by material.
 struct ObjectData {
     object: Object,
@@ -287,6 +301,8 @@ pub struct Demo {
     textures: Vec<TextureId>,
     /// The teleporter's noise (0x40a640).
     noise: TextureId,
+    /// The texture the mirrors are drawn into (0x6a04a0).
+    rtt: TextureId,
     path: Path,
     objects: Vec<ObjectData>,
     characters: Vec<Character>,
@@ -331,8 +347,17 @@ impl Demo {
         let textures = world
             .textures
             .iter()
-            .map(|t| dev.texture(gpu, &t.image, true))
+            .map(|t| {
+                // Format 5 is a height map, uploaded as du/dv (0x42ac40).
+                if t.format == 5 {
+                    dev.texture_levels(gpu, &crate::bump::levels(&t.image))
+                } else {
+                    dev.texture(gpu, &t.image, true)
+                }
+            })
             .collect();
+        // The mirrors' texture (0x6a04a0): what they all show, drawn each frame at 1024 by 512.
+        let rtt = dev.render_target(gpu, (1024, 512));
         let rooms: Vec<RoomData> = world
             .rooms
             .iter()
@@ -375,17 +400,22 @@ impl Demo {
                     objects.len() - 1
                 }
             };
-            // The first corner of its box at frame 0 says where it lives: the room holding it,
-            // and of that room's tanks the one whose box holds it.
+            // The first corner of its box at frame 0 says where it lives (ends included): the
+            // room holding it, and of that room's tanks the one whose box holds it. MULTI ones
+            // go in the world's list with room 1 until the first frame's watch; others in no
+            // room are left out.
             let o = &objects[index].1.object;
             let corner = (anim.root_at(0.0) * o.bounds.0.extend(1.0)).truncate();
             let inside =
-                |lo: Vec3, hi: Vec3| (0..3).all(|k| lo[k] <= corner[k] && corner[k] < hi[k]);
+                |lo: Vec3, hi: Vec3| (0..3).all(|k| lo[k] <= corner[k] && corner[k] <= hi[k]);
             let mut tank = None;
             let room = world.rooms.iter().position(|r| {
                 let (lo, hi) = r.bounds();
                 inside(Vec3::from(lo), Vec3::from(hi))
             });
+            if !multi && room.is_none() {
+                continue;
+            }
             if let (false, Some(r)) = (multi, room) {
                 tank = rooms[r]
                     .tanks
@@ -398,7 +428,8 @@ impl Demo {
                 object: index,
                 animation: anim,
                 tank,
-                home: room.unwrap_or(0),
+                home: if multi { 1 } else { room.unwrap_or(0) },
+                multi,
                 reflect,
                 uv1,
             });
@@ -410,6 +441,7 @@ impl Demo {
             room: 0,
             textures,
             noise,
+            rtt,
             path,
             objects: objects.into_iter().map(|o| o.1).collect(),
             char_rooms: characters.iter().map(|c| c.home).collect(),
@@ -522,11 +554,33 @@ impl Demo {
                     }
                     i += 2 + n;
                 }
-                4 => i += 7,
+                4 => {
+                    Self::bump_command(dev, c.get(i + 1..i + 4).unwrap_or(&[]));
+                    i += 7;
+                }
                 5 => break,
                 _ => i += 1,
             }
         }
+    }
+
+    /// Command 4 (0x4186d0): a direction (three shorts over 32767) seen from the camera
+    /// turns stage 0's bump matrix, 0.04 times the rotation by the angle of its view-space x
+    /// and y (acos of x, negative where y is above zero).
+    fn bump_command(dev: &mut Device, d: &[i16]) {
+        let [x, y, z] = [0, 1, 2].map(|k| d.get(k).copied().unwrap_or(0) as f32 * 3.051_851e-5);
+        let v = dev.view() * Vec4::new(x, y, z, 0.0);
+        let len = (v.x * v.x + v.y * v.y).sqrt();
+        if len == 0.0 {
+            return;
+        }
+        let (a, b) = (v.x / len, v.y / len);
+        let angle = if b <= 0.0 { a.acos() } else { -a.acos() };
+        let (c, s) = (angle.cos() * 0.04, angle.sin() * 0.04);
+        dev.set_texture_stage_state(0, d3d::BUMPENVMAT00, c.to_bits());
+        dev.set_texture_stage_state(0, d3d::BUMPENVMAT01, s.to_bits());
+        dev.set_texture_stage_state(0, d3d::BUMPENVMAT10, (-s).to_bits());
+        dev.set_texture_stage_state(0, d3d::BUMPENVMAT11, c.to_bits());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -670,25 +724,27 @@ impl Demo {
     /// fills its area with its rooms' backdrop (bucket 27, no depth writes), then draws the
     /// rooms it reflects (stored already reflected), framed mirrors (+4 one) cut by the planes
     /// through the eye and their edges, then its surface: Fresnel-weighted over the reflection.
-    fn draw_mirrors(&self, dev: &mut Device, eye: Vec3, view: Mat4) {
-        use d3d::{MODULATE, SELECTARG2, TA_CURRENT, TA_DIFFUSE, TA_TEXTURE};
+    /// The camera room's mirrors that may be seen (0x418e30): not of kind 2, the eye on their
+    /// face, their four corners in view; with their rooms, and of those the ones whose boxes
+    /// (+0x1c) are not beyond the eye's back, the far plane or the sides.
+    fn mirror_views(&self, eye: Vec3, view: Mat4) -> Vec<MirrorView> {
         let room = &self.world.rooms[self.room];
+        let mut out = Vec::new();
         for (j, entry) in room.array(0xb4).chunks_exact(0x14).enumerate() {
             let m = ati::i32_at(entry, 0).max(0) as usize;
-            let (Some(rec), Some(mrooms)) = (self.world.mirrors.get(m), self.mirrors.get(m)) else {
+            let Some(rec) = self.world.mirrors.get(m) else {
                 continue;
             };
             let r = &rec.raw;
-            let (kind, flag) = (ati::i32_at(r, 4), ati::i32_at(r, 8));
-            if kind == 2 || flag != 0 {
-                continue;
-            }
             let f = |o: usize| ati::f32_at(r, o);
             let n = Vec3::new(f(0x24), f(0x28), f(0x2c));
-            if eye.dot(n) + f(0x34) < 0.0 {
+            if ati::i32_at(r, 4) == 2 || eye.dot(n) + f(0x34) < 0.0 {
                 continue;
             }
-            let list: Vec<usize> = room
+            if !in_view(view, &points(r, 0x78, 4), 6) {
+                continue;
+            }
+            let candidates: Vec<usize> = room
                 .sub
                 .iter()
                 .find(|s| s.0 == 0xb4 && s.1 == j)
@@ -698,108 +754,256 @@ impl Demo {
                         .collect()
                 })
                 .unwrap_or_default();
-            let visible: Vec<&RoomData> = list.iter().filter_map(|&i| mrooms.get(i)).collect();
-            if visible.is_empty() {
-                continue;
-            }
-            // The backdrop (0x429310).
-            dev.set_render_state(d3d::ZWRITEENABLE, 0);
-            for mr in &visible {
-                if let Some(b) = &mr.buckets[27] {
-                    Self::off(dev, 0);
-                    Self::stage(
-                        dev, 0, SELECTARG2, TA_TEXTURE, TA_DIFFUSE, SELECTARG2, TA_TEXTURE,
-                        TA_DIFFUSE,
-                    );
-                    self.run(dev, b, FVF_42);
-                }
-            }
-            dev.set_render_state(d3d::ZWRITEENABLE, 1);
-            if kind == 1 {
-                let c = |k: usize| {
-                    Vec3::new(f(0x78 + 16 * k), f(0x7c + 16 * k), f(0x80 + 16 * k)) - eye
-                };
-                for k in 0..4 {
-                    let p = c((k + 1) % 4).cross(c(k)).normalize_or_zero();
-                    dev.set_clip_plane(k, [p.x, p.y, p.z, -p.dot(eye)]);
-                }
-                dev.set_render_state(d3d::CLIPPLANEENABLE, 0xf);
-            }
-            for mr in &visible {
-                self.draw_opaque(dev, mr, view);
-            }
-            dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
-            dev.set_render_state(d3d::SRCBLEND, 5);
-            dev.set_render_state(d3d::DESTBLEND, 6);
-            dev.set_render_state(d3d::ZWRITEENABLE, 0);
-            for mr in visible.iter().rev() {
-                self.draw_translucent(dev, mr);
-            }
-            dev.set_render_state(d3d::ZWRITEENABLE, 1);
-            dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
-            // Characters marked REFLECT, through the mirror's matrix (+0x38, as columns) with
-            // the winding turned (0x419090), where their reflection lies behind the plane.
-            let refl = Mat4::from_cols_array(&std::array::from_fn(|k| f(0x38 + 4 * k))).transpose();
-            let t = self.time as f32;
-            dev.set_render_state(d3d::CULLMODE, 3);
-            // Only those standing in a room this mirror shows (each copy keeps its world
-            // room's number at +2): the world's rooms list who is in them.
-            let shown: Vec<usize> = list
+            let visible = candidates
                 .iter()
-                .filter_map(|&i| rec.rooms.get(i))
-                .map(|r| u16::from_le_bytes([r.raw[2], r.raw[3]]) as usize)
+                .copied()
+                .filter(|&i| {
+                    rec.rooms
+                        .get(i)
+                        .is_some_and(|mr| in_view(view, &points(&mr.raw, 0x1c, 8), 4))
+                })
                 .collect();
-            self.draw_some(dev, t, refl, |c| {
-                c.reflect && c.tank.is_none() && {
-                    let i = self.characters.iter().position(|x| std::ptr::eq(x, c));
-                    let room = i.and_then(|i| self.char_rooms.get(i).copied());
-                    let far = (refl * self.corners(c, t)[7].extend(1.0)).truncate();
-                    room.is_some_and(|r| shown.contains(&r)) && far.dot(n) + f(0x34) <= 0.0
-                }
+            out.push(MirrorView {
+                m,
+                kind: ati::i32_at(r, 4),
+                flag: ati::i32_at(r, 8),
+                to_texture: ati::i32_at(r, 0xc) == 1,
+                candidates,
+                visible,
             });
-            dev.set_render_state(d3d::CULLMODE, 2);
-            dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
-            dev.set_render_state(d3d::CLIPPLANEENABLE, 0);
-            // The surface: ONE, SRCALPHA (ONE, ONE where +0x20 is 9999999).
-            dev.set_render_state(d3d::SRCBLEND, 2);
-            dev.set_render_state(d3d::DESTBLEND, if f(0x20) == 9_999_999.0 { 2 } else { 5 });
-            let tint = f(0x18);
-            for mr in &visible {
-                if let Some(b) = &mr.buckets[25] {
-                    Self::off(dev, 0);
-                    Self::stage(
-                        dev, 0, SELECTARG2, TA_TEXTURE, TA_DIFFUSE, SELECTARG2, TA_TEXTURE,
-                        TA_DIFFUSE,
-                    );
-                    self.run(dev, b, FVF_C2);
-                }
-                if let Some(b) = &mr.buckets[26] {
-                    // Alpha by Fresnel: (1 - v.n)^2 between the tint's alpha and one, colour white.
-                    let verts: Vec<Vertex> = b
-                        .cpu
-                        .iter()
-                        .map(|v| {
-                            let p = Vec3::new(v.pos[0], v.pos[1], v.pos[2]);
-                            let c = (eye - p).normalize_or_zero().dot(n);
-                            let a = ((1.0 - c) * (1.0 - c) * (1.0 - tint) + tint) * 255.0;
-                            let mut v = *v;
-                            v.diffuse = (a.clamp(0.0, 255.0) as u32) << 24 | 0x00ff_ffff;
-                            v
-                        })
-                        .collect();
-                    Self::off(dev, 0);
-                    dev.set_texture_stage_state(0, d3d::TEXCOORDINDEX, 0);
-                    dev.set_texture_stage_state(1, d3d::TEXCOORDINDEX, 1);
-                    Self::stage(
-                        dev, 0, MODULATE, TA_TEXTURE, TA_DIFFUSE, MODULATE, TA_TEXTURE, TA_DIFFUSE,
-                    );
-                    Self::stage(
-                        dev, 1, MODULATE, TA_TEXTURE, TA_CURRENT, MODULATE, TA_TEXTURE, TA_CURRENT,
-                    );
-                    self.run_data(dev, b, &verts, FVF_2C2);
-                }
+        }
+        out
+    }
+
+    /// What a mirror shows (0x419090): its rooms' backdrop without depth writes, the rooms
+    /// themselves (cut by planes through the eye and its four corners when it is framed, kind
+    /// 1), then the reflected characters.
+    fn draw_reflection(&self, dev: &mut Device, eye: Vec3, view: Mat4, mv: &MirrorView) {
+        use d3d::{SELECTARG2, TA_DIFFUSE, TA_TEXTURE};
+        let rec = &self.world.mirrors[mv.m];
+        let mrooms = &self.mirrors[mv.m];
+        let r = &rec.raw;
+        let f = |o: usize| ati::f32_at(r, o);
+        let n = Vec3::new(f(0x24), f(0x28), f(0x2c));
+        let visible: Vec<&RoomData> = mv.visible.iter().filter_map(|&i| mrooms.get(i)).collect();
+        if visible.is_empty() {
+            return;
+        }
+        // The backdrop (0x429310).
+        dev.set_render_state(d3d::ZWRITEENABLE, 0);
+        for mr in &visible {
+            if let Some(b) = &mr.buckets[27] {
+                Self::off(dev, 0);
+                Self::stage(
+                    dev, 0, SELECTARG2, TA_TEXTURE, TA_DIFFUSE, SELECTARG2, TA_TEXTURE, TA_DIFFUSE,
+                );
+                self.run(dev, b, FVF_42);
             }
-            dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
+        }
+        dev.set_render_state(d3d::ZWRITEENABLE, 1);
+        if mv.kind == 1 {
+            let c =
+                |k: usize| Vec3::new(f(0x78 + 16 * k), f(0x7c + 16 * k), f(0x80 + 16 * k)) - eye;
+            for k in 0..4 {
+                let p = c((k + 1) % 4).cross(c(k)).normalize_or_zero();
+                dev.set_clip_plane(k, [p.x, p.y, p.z, -p.dot(eye)]);
+            }
+            dev.set_render_state(d3d::CLIPPLANEENABLE, 0xf);
+        }
+        for mr in &visible {
+            self.draw_opaque(dev, mr, view);
+        }
+        dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+        dev.set_render_state(d3d::SRCBLEND, 5);
+        dev.set_render_state(d3d::DESTBLEND, 6);
+        dev.set_render_state(d3d::ZWRITEENABLE, 0);
+        for mr in visible.iter().rev() {
+            self.draw_translucent(dev, mr);
+        }
+        dev.set_render_state(d3d::ZWRITEENABLE, 1);
+        dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
+        // Characters marked REFLECT, through the mirror's matrix (+0x38, as columns) with the
+        // winding turned, whose room is one the mirror shows (each copy keeps its world
+        // room's number at +2) and whose box's far corner, reflected, is behind the plane.
+        let refl = Mat4::from_cols_array(&std::array::from_fn(|k| f(0x38 + 4 * k))).transpose();
+        let t = self.time as f32;
+        dev.set_render_state(d3d::CULLMODE, 3);
+        let shown: Vec<usize> = mv
+            .visible
+            .iter()
+            .filter_map(|&i| rec.rooms.get(i))
+            .map(|r| u16::from_le_bytes([r.raw[2], r.raw[3]]) as usize)
+            .collect();
+        self.draw_some(dev, t, refl, |c| {
+            c.reflect && c.tank.is_none() && {
+                let room = self.char_rooms.get(self.index_of(c)).copied();
+                let far = (refl * self.corners(c, t)[7].extend(1.0)).truncate();
+                room.is_some_and(|r| shown.contains(&r)) && far.dot(n) + f(0x34) <= 0.0
+            }
+        });
+        dev.set_render_state(d3d::CULLMODE, 2);
+        dev.set_render_state(d3d::CLIPPLANEENABLE, 0);
+    }
+
+    /// A mirror's surface drawn from its rooms (0x419f50, mirrors kept out of the texture):
+    /// ONE, SRCALPHA (ONE, ONE where +0x20 is 9999999), with Fresnel's alpha.
+    fn draw_plain_surface(&self, dev: &mut Device, eye: Vec3, mv: &MirrorView) {
+        use d3d::{MODULATE, SELECTARG2, TA_CURRENT, TA_DIFFUSE, TA_TEXTURE};
+        let r = &self.world.mirrors[mv.m].raw;
+        let f = |o: usize| ati::f32_at(r, o);
+        let n = Vec3::new(f(0x24), f(0x28), f(0x2c));
+        dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+        dev.set_render_state(d3d::SRCBLEND, 2);
+        dev.set_render_state(d3d::DESTBLEND, if f(0x20) == 9_999_999.0 { 2 } else { 5 });
+        let tint = f(0x18);
+        for mr in mv.visible.iter().filter_map(|&i| self.mirrors[mv.m].get(i)) {
+            if let Some(b) = &mr.buckets[25] {
+                Self::off(dev, 0);
+                Self::stage(
+                    dev, 0, SELECTARG2, TA_TEXTURE, TA_DIFFUSE, SELECTARG2, TA_TEXTURE, TA_DIFFUSE,
+                );
+                self.run(dev, b, FVF_C2);
+            }
+            if let Some(b) = &mr.buckets[26] {
+                // Alpha by Fresnel: (1 - v.n)^2 between the tint's alpha and one, colour white.
+                let verts: Vec<Vertex> = b
+                    .cpu
+                    .iter()
+                    .map(|v| {
+                        let p = Vec3::new(v.pos[0], v.pos[1], v.pos[2]);
+                        let c = (eye - p).normalize_or_zero().dot(n);
+                        let a = ((1.0 - c) * (1.0 - c) * (1.0 - tint) + tint) * 255.0;
+                        let mut v = *v;
+                        v.diffuse = (a.clamp(0.0, 255.0) as u32) << 24 | 0x00ff_ffff;
+                        v
+                    })
+                    .collect();
+                Self::off(dev, 0);
+                dev.set_texture_stage_state(0, d3d::TEXCOORDINDEX, 0);
+                dev.set_texture_stage_state(1, d3d::TEXCOORDINDEX, 1);
+                Self::stage(
+                    dev, 0, MODULATE, TA_TEXTURE, TA_DIFFUSE, MODULATE, TA_TEXTURE, TA_DIFFUSE,
+                );
+                Self::stage(
+                    dev, 1, MODULATE, TA_TEXTURE, TA_CURRENT, MODULATE, TA_TEXTURE, TA_CURRENT,
+                );
+                self.run_data(dev, b, &verts, FVF_2C2);
+            }
+        }
+        dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
+    }
+
+    /// The picture of the mirrors' texture at a surface's own place on the screen: camera
+    /// space through the projection, then halved, flipped and moved into 0..1, divided by w
+    /// (0x419f50's texture matrix, TCI 0x20000, TTF 0x103).
+    fn screen_lookup(dev: &mut Device, stage: usize, proj: Mat4) {
+        let s = Mat4::from_cols(
+            Vec4::new(0.5, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, -0.5, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, 0.0, 0.0),
+            Vec4::new(0.5, 0.5, 1.0, 0.0),
+        );
+        dev.set_texture_transform(stage, s * proj);
+        dev.set_texture_stage_state(stage, d3d::TEXCOORDINDEX, 0x20000);
+        dev.set_texture_stage_state(stage, d3d::TEXTURETRANSFORMFLAGS, 0x103);
+    }
+
+    /// A floor that mirrors into the texture (0x41aaa2, flag 0, +0xc 1): its rooms' bucket 28,
+    /// a bump map in stage 0 (matrix 0.0390625 until the commands turn it to the view) moving
+    /// the texture's lookup in stage 1, drawn as it is, before the rooms.
+    fn draw_floor_surface(&self, dev: &mut Device, mv: &MirrorView, proj: Mat4) {
+        use d3d::{BUMPENVMAP, SELECTARG1, TA_CURRENT, TA_DIFFUSE, TA_TEXTURE};
+        for mr in mv
+            .candidates
+            .iter()
+            .filter_map(|&i| self.mirrors[mv.m].get(i))
+        {
+            let Some(b) = &mr.buckets[28] else {
+                continue;
+            };
+            Self::off(dev, 0);
+            Self::stage(
+                dev, 0, BUMPENVMAP, TA_TEXTURE, TA_DIFFUSE, SELECTARG1, TA_TEXTURE, TA_DIFFUSE,
+            );
+            dev.set_texture_stage_state(0, d3d::TEXCOORDINDEX, 0);
+            for st in [
+                d3d::BUMPENVMAT00,
+                d3d::BUMPENVMAT01,
+                d3d::BUMPENVMAT10,
+                d3d::BUMPENVMAT11,
+            ] {
+                dev.set_texture_stage_state(0, st, 0.0390625f32.to_bits());
+            }
+            Self::stage(
+                dev, 1, SELECTARG1, TA_TEXTURE, TA_CURRENT, SELECTARG1, TA_TEXTURE, TA_CURRENT,
+            );
+            dev.set_texture(1, Some(self.rtt));
+            Self::screen_lookup(dev, 1, proj);
+            self.run(dev, b, FVF_102);
+            dev.set_texture_stage_state(1, d3d::TEXCOORDINDEX, 1);
+            dev.set_texture_stage_state(1, d3d::TEXTURETRANSFORMFLAGS, 0);
+            dev.set_texture(1, None);
+            Self::off(dev, 0);
+        }
+    }
+
+    /// A mirror with flag 1, after the characters (0x41a185): over each of its rooms, bucket
+    /// 25 adds the texture (ONE, ONE) and bucket 26 lays its two pictures, modulated, plus the
+    /// texture in stage 2 (ONE, SRCALPHA).
+    fn draw_texture_surface(&self, dev: &mut Device, mv: &MirrorView, proj: Mat4) {
+        use d3d::{MODULATE, SELECTARG1, SELECTARG2, TA_CURRENT, TA_DIFFUSE, TA_TEXTURE};
+        for mr in mv
+            .candidates
+            .iter()
+            .filter_map(|&i| self.mirrors[mv.m].get(i))
+        {
+            if let Some(b) = &mr.buckets[25] {
+                dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+                dev.set_render_state(d3d::SRCBLEND, 2);
+                dev.set_render_state(d3d::DESTBLEND, 2);
+                Self::off(dev, 0);
+                Self::stage(
+                    dev, 0, SELECTARG1, TA_TEXTURE, TA_DIFFUSE, SELECTARG1, TA_TEXTURE, TA_DIFFUSE,
+                );
+                dev.set_texture(0, Some(self.rtt));
+                Self::screen_lookup(dev, 0, proj);
+                self.run(dev, b, FVF_C2);
+                dev.set_texture_stage_state(0, d3d::TEXCOORDINDEX, 0);
+                dev.set_texture_stage_state(0, d3d::TEXTURETRANSFORMFLAGS, 0);
+                dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
+            }
+            if let Some(b) = &mr.buckets[26] {
+                dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+                dev.set_render_state(d3d::SRCBLEND, 2);
+                dev.set_render_state(d3d::DESTBLEND, 5);
+                Self::off(dev, 0);
+                Self::stage(
+                    dev, 0, SELECTARG1, TA_TEXTURE, TA_DIFFUSE, SELECTARG1, TA_TEXTURE, TA_DIFFUSE,
+                );
+                dev.set_texture_stage_state(0, d3d::TEXCOORDINDEX, 0);
+                Self::stage(
+                    dev, 1, MODULATE, TA_TEXTURE, TA_CURRENT, MODULATE, TA_TEXTURE, TA_CURRENT,
+                );
+                dev.set_texture_stage_state(1, d3d::TEXCOORDINDEX, 1);
+                Self::stage(
+                    dev,
+                    2,
+                    d3d::ADD,
+                    TA_TEXTURE,
+                    TA_CURRENT,
+                    SELECTARG2,
+                    TA_TEXTURE,
+                    TA_CURRENT,
+                );
+                dev.set_texture(2, Some(self.rtt));
+                Self::screen_lookup(dev, 2, proj);
+                self.run(dev, b, FVF_2C2);
+                dev.set_texture_stage_state(2, d3d::TEXCOORDINDEX, 2);
+                dev.set_texture_stage_state(2, d3d::TEXTURETRANSFORMFLAGS, 0);
+                dev.set_texture(2, None);
+                Self::off(dev, 1);
+                dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
+            }
         }
     }
 
@@ -871,13 +1075,16 @@ impl Demo {
                 dev.set_texture_transform(stage, sm * proj * back * undo);
             }
             self.run_fixed_textures(dev, b, FVF_1C2);
+            // Its characters, through the caustics still set (0x4272f6).
+            self.draw_some_over(dev, t, world, 1, |c| c.tank == Some(at));
             for stage in 1..3 {
                 dev.set_texture_stage_state(stage, d3d::TEXTURETRANSFORMFLAGS, 0);
                 dev.set_texture_stage_state(stage, d3d::TEXCOORDINDEX, stage as u32);
             }
             Self::off(dev, 1);
+        } else {
+            self.draw_characters(dev, t, Some(at), world);
         }
-        self.draw_characters(dev, t, Some(at), world);
         dev.set_world(Mat4::IDENTITY);
         dev.set_render_state(d3d::CLIPPLANEENABLE, 0);
     }
@@ -918,7 +1125,10 @@ impl Demo {
                     }
                     i += 2 + n;
                 }
-                4 => i += 7,
+                4 => {
+                    Self::bump_command(dev, c.get(i + 1..i + 4).unwrap_or(&[]));
+                    i += 7;
+                }
                 5 => break,
                 _ => i += 1,
             }
@@ -1007,7 +1217,10 @@ impl Demo {
                     }
                     i += 2 + n;
                 }
-                4 => i += 7,
+                4 => {
+                    Self::bump_command(dev, c.get(i + 1..i + 4).unwrap_or(&[]));
+                    i += 7;
+                }
                 5 => break,
                 _ => i += 1,
             }
@@ -1016,6 +1229,61 @@ impl Demo {
 
     fn draw_characters(&self, dev: &mut Device, t: f32, tank: Option<(usize, usize)>, world: Mat4) {
         self.draw_some(dev, t, world, |c| c.tank == tank);
+    }
+
+    fn index_of(&self, c: &Character) -> usize {
+        self.characters
+            .iter()
+            .position(|x| std::ptr::eq(x, c))
+            .unwrap_or(0)
+    }
+
+    /// The rooms in view this frame (0x415dca): the camera's room, then a walk of its portal
+    /// tree (+0xa0, 0x41d080). A node is six slots of portal (+4), room (+0x1c) and child
+    /// (+0x34); a room is taken once, and its child walked, when its portal (the world's
+    /// +0x20 list, four corners) is not wholly outside one of the planes of the view
+    /// (0x41cff0, 0x41cb70): behind the eye, past 4000, or beyond the sides.
+    fn seen_rooms(&self, view: Mat4) -> Vec<usize> {
+        let mut seen = vec![self.room];
+        let portals = &self.world.block7;
+        let visible = |p: usize| -> bool {
+            let Some(rec) = portals.get(p * 0x54..p * 0x54 + 0x54) else {
+                return true;
+            };
+            in_view(view, &points(rec, 0, 4), 6)
+        };
+        let tree = self.world.rooms[self.room].array(0x9c);
+        fn walk(
+            tree: &[u8],
+            node: usize,
+            seen: &mut Vec<usize>,
+            visible: &dyn Fn(usize) -> bool,
+            depth: usize,
+        ) {
+            if depth > 64 {
+                return;
+            }
+            let base = node * 0x4c;
+            for k in 0..6 {
+                let room = ati::i32_at(tree, base + 0x1c + 4 * k);
+                if room == -1 || base + 0x4c > tree.len() {
+                    return;
+                }
+                let portal = ati::i32_at(tree, base + 4 + 4 * k).max(0) as usize;
+                if !visible(portal) {
+                    continue;
+                }
+                if !seen.contains(&(room as usize)) {
+                    seen.push(room as usize);
+                }
+                let child = ati::i32_at(tree, base + 0x34 + 4 * k);
+                if child != -1 {
+                    walk(tree, child as usize, seen, visible, depth + 1);
+                }
+            }
+        }
+        walk(tree, 0, &mut seen, &visible, 0);
+        seen
     }
 
     /// The eight corners of a character's box at `t` (0x40ff70): the object's box (0x40f140,
@@ -1044,12 +1312,16 @@ impl Demo {
                 .get(r)
                 .is_some_and(|(lo, hi)| (0..3).all(|k| lo[k] <= p[k] && p[k] <= hi[k]))
         };
+        // The world's list: the MULTI characters, in order.
+        let list: Vec<usize> = (0..self.characters.len())
+            .filter(|&c| self.characters[c].multi)
+            .collect();
         let mut i = 0;
-        while i < self.characters.len() {
-            let p = self.corners(&self.characters[i], t)[0];
-            if !inside(self.char_rooms[i], p) {
+        while let Some(&c) = list.get(i) {
+            let p = self.corners(&self.characters[c], t)[0];
+            if !inside(self.char_rooms[c], p) {
                 let found = (0..boxes.len()).find(|&r| inside(r, p));
-                self.char_rooms[i] = found.unwrap_or(0);
+                self.char_rooms[c] = found.unwrap_or(0);
                 i = found.unwrap_or(boxes.len());
             }
             i += 1;
@@ -1059,17 +1331,53 @@ impl Demo {
     /// Brings the room watch to `t`, a frame each sixtieth of a second, from the start when
     /// time has gone back.
     fn keep_rooms(&mut self, t: f64) {
-        if t < self.rooms_time {
+        if t < self.rooms_time || self.rooms_time == 0.0 {
             self.rooms_time = 0.0;
+            self.room = 0;
             self.char_rooms = self.characters.iter().map(|c| c.home).collect();
+            self.watch_camera(0.0);
+            self.watch_rooms(0.0);
         }
         while self.rooms_time < t {
             self.rooms_time = (self.rooms_time + 1.0 / 60.0).min(t);
+            self.watch_camera(self.rooms_time as f32);
             self.watch_rooms(self.rooms_time as f32);
         }
     }
 
+    /// The camera's room (world +8, 0x415cc6): kept while the eye is in its box, ends
+    /// included; else the first room holding the eye, else unchanged.
+    fn watch_camera(&mut self, t: f32) {
+        let Some((eye, _)) = self.path.at(t) else {
+            return;
+        };
+        let inside = |r: &ati::Room| {
+            let (lo, hi) = r.bounds();
+            (0..3).all(|k| lo[k] <= eye[k] && eye[k] <= hi[k])
+        };
+        if self.world.rooms.get(self.room).is_some_and(inside) {
+            return;
+        }
+        if let Some(i) = self.world.rooms.iter().position(inside) {
+            self.room = i;
+        }
+    }
+
     fn draw_some(&self, dev: &mut Device, t: f32, world: Mat4, keep: impl Fn(&Character) -> bool) {
+        self.draw_some_over(dev, t, world, 0, keep);
+    }
+
+    /// As `draw_some`, leaving the stages from `first` up as they are: a tank's characters
+    /// are drawn with its caustics still in stages 1 and 2 (0x4272f6), since the character
+    /// draw (0x40aaf0) only sets stage 0.
+    fn draw_some_over(
+        &self,
+        dev: &mut Device,
+        t: f32,
+        world: Mat4,
+        first: usize,
+        keep: impl Fn(&Character) -> bool,
+    ) {
         dev.set_render_state(d3d::LIGHTING, 1);
         dev.set_render_state(d3d::COLORVERTEX, 0);
         dev.set_world(Mat4::IDENTITY);
@@ -1112,7 +1420,9 @@ impl Demo {
                     },
                 };
                 dev.set_material(material);
-                Self::off(dev, 0);
+                if first == 0 {
+                    Self::off(dev, 0);
+                }
                 dev.set_texture_stage_state(0, d3d::TEXCOORDINDEX, 0);
                 dev.set_texture(0, tex);
                 let first = if tex.is_some() {
@@ -1304,33 +1614,53 @@ impl Demo {
             }
         }
         self.steps = want;
-        // The camera's room: the first whose box holds the eye (0x415b30).
-        if let Some(i) = self.world.rooms.iter().position(|r| {
-            let (lo, hi) = r.bounds();
-            (0..3).all(|k| lo[k] <= eye[k] && eye[k] < hi[k])
-        }) {
-            self.room = i;
-        }
+        // The camera's and the characters' rooms, kept frame by frame (0x415b30).
         self.keep_rooms(self.time);
-        self.draw_mirrors(dev, eye, view);
-        for r in &self.rooms {
-            self.draw_opaque(dev, r, view);
+        // The rooms seen (world +0xc): the camera's, then those whose portals are in view.
+        let seen = self.seen_rooms(view);
+        // The mirrors that go through the texture (0x41600f): the floors' (flag 0, +0xc 1),
+        // then those of flag 1, all drawn into it from the eye, before anything else.
+        let mirrors = self.mirror_views(eye, view);
+        let into: Vec<&MirrorView> = mirrors
+            .iter()
+            .filter(|mv| mv.flag == 0 && mv.to_texture)
+            .chain(mirrors.iter().filter(|mv| mv.flag == 1))
+            .filter(|mv| !mv.visible.is_empty())
+            .collect();
+        if !into.is_empty() {
+            dev.set_render_target(Some(self.rtt));
+            dev.set_viewport([0.0, 0.0, 1024.0, 512.0, 0.0, 1.0]);
+            dev.clear(3, 0, 1.0, 0);
+            for mv in into {
+                self.draw_reflection(dev, eye, view, mv);
+            }
+            dev.set_render_target(None);
+            dev.set_viewport([(w - vw) / 2.0, (h - vh) / 2.0, vw, vh, 0.0, 1.0]);
         }
-        let mut waters: Vec<(usize, usize)> = Vec::new();
-        for (ri, r) in self.rooms.iter().enumerate() {
-            for (wi, w) in r.waters.iter().enumerate() {
-                if eye.z >= w.level() {
-                    waters.push((ri, wi));
-                }
+        // The rest of flag 0 (0x4166e1): drawn here as they are, the floors' surfaces from
+        // the texture.
+        for mv in mirrors.iter().filter(|mv| mv.flag == 0) {
+            if mv.to_texture {
+                // 0x419f50 goes on to the plain surface for these too: the floor's own
+                // picture over the bumped reflection, by Fresnel.
+                self.draw_floor_surface(dev, mv, proj);
+                self.draw_plain_surface(dev, eye, mv);
+            } else {
+                self.draw_reflection(dev, eye, view, mv);
+                self.draw_plain_surface(dev, eye, mv);
             }
         }
-        for (ri, wi) in waters {
-            self.rooms[ri].waters[wi].shade_for(eye);
-            self.draw_water(dev, &self.rooms[ri].waters[wi], view);
-        }
-        self.draw_characters(dev, t, None, Mat4::IDENTITY);
-        for (ri, r) in self.rooms.iter().enumerate() {
-            for (ti, tank) in r.tanks.iter().enumerate() {
+        // Two passes over them (0x41627c): near to far, each room's solid surfaces, then its
+        // pools and its tanks; far to near, the translucent ones.
+        for &ri in &seen {
+            self.draw_opaque(dev, &self.rooms[ri], view);
+            for wi in 0..self.rooms[ri].waters.len() {
+                if eye.z >= self.rooms[ri].waters[wi].level() {
+                    self.rooms[ri].waters[wi].shade_for(eye);
+                    self.draw_water(dev, &self.rooms[ri].waters[wi], view);
+                }
+            }
+            for (ti, tank) in self.rooms[ri].tanks.iter().enumerate() {
                 self.draw_tank(dev, t, eye, (ri, ti), tank);
             }
         }
@@ -1338,11 +1668,25 @@ impl Demo {
         dev.set_render_state(d3d::SRCBLEND, 5);
         dev.set_render_state(d3d::DESTBLEND, 6);
         dev.set_render_state(d3d::ZWRITEENABLE, 0);
-        for r in self.rooms.iter().rev() {
-            self.draw_translucent(dev, r);
+        for &ri in seen.iter().rev() {
+            self.draw_translucent(dev, &self.rooms[ri]);
         }
         dev.set_render_state(d3d::ZWRITEENABLE, 1);
         dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
+        // Then the characters, room by room seen: those placed in it, then those of the
+        // world's list now in it.
+        for &ri in &seen {
+            self.draw_some(dev, t, Mat4::IDENTITY, |c| {
+                !c.multi && c.tank.is_none() && c.home == ri
+            });
+            self.draw_some(dev, t, Mat4::IDENTITY, |c| {
+                c.multi && self.char_rooms[self.index_of(c)] == ri
+            });
+        }
+        // Then the surfaces of the mirrors of flag 1, from the texture (0x416d36).
+        for mv in mirrors.iter().filter(|mv| mv.flag == 1) {
+            self.draw_texture_surface(dev, mv, proj);
+        }
         Self::off(dev, 0);
         // The flight fades in over its first second and out over its last (0x415b30): the
         // picture times black's alpha, blended ZERO, SRCALPHA.
@@ -1380,7 +1724,86 @@ impl Demo {
             dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
             dev.set_render_state(d3d::ZENABLE, 1);
         }
+        // The ATI logo in the lower left, over everything (0x41c43b, unless -nologo): world
+        // texture 2 on a 0..100 view, 15 wide and 14 over its aspect against the picture's,
+        // blended by its alpha.
+        if let (Some(&logo), Some(rec)) = (self.textures.get(2), self.world.textures.get(2)) {
+            let aspect = rec.image.width as f32 / rec.image.height.max(1) as f32 / ASPECT;
+            let (x0, y0) = ((w - vw) / 2.0, (h - vh) / 2.0);
+            let at = |x: f32, y: f32, u: f32, v: f32| {
+                Vertex::screen(x0 + vw * x / 100.0, y0 + vh * (1.0 - y / 100.0), 0.0, 1.0)
+                    .color(0xffff_ffff)
+                    .uv(0, u, v)
+            };
+            let top = 14.0 / aspect;
+            let quad = [
+                at(0.0, 0.0, 0.0, 0.0),
+                at(15.0, 0.0, 1.0, 0.0),
+                at(15.0, top, 1.0, 1.0),
+                at(0.0, 0.0, 0.0, 0.0),
+                at(15.0, top, 1.0, 1.0),
+                at(0.0, top, 0.0, 1.0),
+            ];
+            dev.set_render_state(d3d::ZENABLE, 0);
+            dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+            dev.set_render_state(d3d::SRCBLEND, 5);
+            dev.set_render_state(d3d::DESTBLEND, 6);
+            Self::off(dev, 0);
+            dev.set_texture_stage_state(0, d3d::TEXCOORDINDEX, 0);
+            dev.set_texture(0, Some(logo));
+            Self::stage(
+                dev,
+                0,
+                d3d::SELECTARG1,
+                d3d::TA_TEXTURE,
+                d3d::TA_DIFFUSE,
+                d3d::SELECTARG1,
+                d3d::TA_TEXTURE,
+                d3d::TA_DIFFUSE,
+            );
+            dev.draw(
+                d3d::TRIANGLELIST,
+                d3d::FVF_XYZRHW | d3d::FVF_DIFFUSE | 0x100,
+                Source::Data(&quad),
+                None,
+            );
+            Self::off(dev, 0);
+            dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
+            dev.set_render_state(d3d::ZENABLE, 1);
+        }
     }
+}
+
+/// `n` points of three floats, 16 bytes apart from `at`.
+fn points(rec: &[u8], at: usize, n: usize) -> Vec<Vec3> {
+    (0..n)
+        .map(|k| {
+            let f = |o: usize| ati::f32_at(rec, at + 16 * k + o);
+            Vec3::new(f(0), f(4), f(8))
+        })
+        .collect()
+}
+
+/// Whether points may be seen (0x41cb70's planes, as 0x41cff0 and 0x418e30 test them): not
+/// all outside one of the first `planes` of behind the eye, past 4000, right, left, above and
+/// below. Inside is strict.
+fn in_view(view: Mat4, pts: &[Vec3], planes: usize) -> bool {
+    let tan = (FOV.to_radians() / 2.0).tan();
+    let v: Vec<Vec3> = pts
+        .iter()
+        .map(|p| (view * p.extend(1.0)).truncate())
+        .collect();
+    let tests: [&dyn Fn(Vec3) -> bool; 6] = [
+        &|v| -v.z > 0.0,
+        &|v| -v.z < FAR,
+        &|v| v.x < -v.z * tan * ASPECT,
+        &|v| -v.x < -v.z * tan * ASPECT,
+        &|v| v.y < -v.z * tan,
+        &|v| -v.y < -v.z * tan,
+    ];
+    tests[..planes]
+        .iter()
+        .all(|inside| v.iter().any(|&c| inside(c)))
 }
 
 /// The texture matrix of one half of the dual paraboloid map (0x4249e0 with the inverse of
