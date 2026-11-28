@@ -192,10 +192,19 @@
       const [a, b] = [...touches.values()];
       return Math.hypot(a[0] - b[0], a[1] - b[1]);
     };
-    const mask = (e) => e.pointerType === "touch" ? (touches.size ? 1 : 0) : e.buttons & 7;
+    // Left 1, right 2, middle 4. With Shift a left press pans and with Alt it zooms,
+    // for pointers without a middle or right button.
+    let leftAs = 1;
+    const mask = (e) => {
+      if (e.pointerType === "touch") return touches.size ? 1 : 0;
+      const b = e.buttons & 7;
+      return b & 1 ? (b & ~1) | leftAs : b;
+    };
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); });
     canvas.addEventListener("pointerdown", (e) => {
       canvas.setPointerCapture(e.pointerId);
+      if (e.button === 0) leftAs = e.shiftKey ? 4 : e.altKey ? 2 : 1;
       if (e.pointerType === "touch") touches.set(e.pointerId, at(e));
       player.pointer(...at(e), touches.size > 1 ? 0 : mask(e));
     });

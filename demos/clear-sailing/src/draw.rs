@@ -46,6 +46,12 @@ impl Demo {
 
     pub fn draw(&mut self, gpu: &Gpu, gl: &mut Gl, (w, h): (u32, u32)) {
         self.morph_sails(gpu, gl);
+        // FUN_00429850: the splinters in flight write their particles to their meshes.
+        for (mesh, body, idx) in &self.splinters {
+            if body.active {
+                gl.replace_mesh(gpu, *mesh, &splinter_vertices(body, idx));
+            }
+        }
         let aspect = w as f32 / h.max(1) as f32;
         // default_camera: fieldOfView 0.5 (vertical); FUN_00424580 fixes near at 10 and
         // far at 100000.
@@ -120,21 +126,18 @@ impl Demo {
         s.params[5] = [0.5, 0.5, 0.5, 0.5];
         s.params[6] = [80.0 + self.ship.pos.z, self.ship.pos.z - 200.0, 0.0, 0.0];
         rows(&mut s, 7, window() * rvp);
-        // shipPlane through the ship, facing the camera (FUN_0041a6c0). [I: the
-        // reflection camera's +0x44 vector taken as its level view direction]
-        let n = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+        // shipPlane through the ship (FUN_0041a6c0): its normal is the reflection
+        // camera's +0x44, the second of the frustum planes it keeps at +0x34 (far).
+        let n = ocean::frustum(rvp)[1].truncate();
         s.params[11] = [n.x, n.y, n.z, -n.dot(self.ship.pos)];
         s.params[12] = fog;
         s.params[13] = fnf;
         gl.draw_mesh(State::new(OCEAN).vertex("vocean").depth(Depth::LessEqual(true)), &s, self.ocean_mesh);
         self.tris += (self.ocean.width - 1) * (self.ocean.height - 1) * 2;
-        // Floating splinters.
-        for (mesh, m) in &self.splinters {
-            if *m == Mat4::IDENTITY {
-                continue;
-            }
+        // The splinters, their vertices where their particles are (FUN_00429370).
+        for (mesh, _, _) in &self.splinters {
             let mut s = Surface::default();
-            rows(&mut s, 0, clip(vp * *m));
+            rows(&mut s, 0, clip(vp));
             gl.draw_mesh(State::new(SPLINTERS).vertex("vwhite").depth(Depth::LessEqual(true)), &s, *mesh);
         }
         // sortSet 1: ropes, spray and splashes.

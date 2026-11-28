@@ -44,6 +44,9 @@ shadow and main passes), `sail_animation.nmb` (18 morphing sails), `ropes.nma`,
   plus the bow and stern wake. `choppy_ocean` carries it from frame to frame through
   `chopinessTex` (its `1/256` offsets are integer zero in Cg). `ocean.fp30` mixes the
   sky cube, the ship's reflection (intersected with `shipPlane`), foam and fog.
+  `shipPlane` (`FUN_0041a6c0`) passes through the ship with the reflection camera's
+  +0x44 as normal: the second of the frustum planes cameras keep at +0x34, the far
+  one, so it faces back along the mirrored view.
 - Heights for the ship and the camera invert the horizontal displacement
   (`FUN_004030f0`).
 
@@ -66,6 +69,10 @@ center of mass, depth, mass, rotational damping and the "universe scale"
   `textures/ambient/<transform>_ambient.tga` (`FUN_00420aa0`), diffuse and specular
   vertical-cross cubes (`cloudy_sunset_vcross_*`), sun, water bounce, fog. The bump
   maps are signed bytes in file order.
+- The crosses (`CubicCrossTexture`, cut by `FUN_0042ce80`, uploaded by
+  `FUN_00436490`) are read in the file's row order with faces `s` square: the strip
+  at rows `s..2s` gives +X, −Z and −X left to right as they are; the middle column's
+  blocks at rows `0..s`, `2s..3s` and `3s..4s` give +Y, −Y and +Z turned half round.
 - Reflection: the camera mirrored in y = 0 draws `reflection.nma`'s 19 shapes with
   alpha 0.5 (`g_alphaBias`), lanterns 1.
 - HDR: the main pass writes a brightness in alpha (`|c|² − 3` for the ship,
@@ -74,33 +81,75 @@ center of mass, depth, mass, rotational damping and the "universe scale"
 - Slider callbacks (`FUN_00423830`): fog near/far `1 ∓ e^(−10v)`, lighting
   `v²·{6, 4, 4, 8}`, smoke size and grow ×100000, and so on.
 
-## Camera (`FUN_0044db50`, `FUN_00417670`)
+## Camera (`FUN_0044db50`, `FUN_00417670`, the manipulator `0x533690`)
 
 An orbit: distance 2000 (100–10000), elevation −0.05 (±π/4), azimuth −2.985, target
 (0, 100, −200) moving with the ship. `default_camera`'s field of view is 0.5 rad
 vertically; near 10 and far 100000 are fixed at startup. Once the eye dips within 20
-of the water it is held there. Left drag turns, right drag and the wheel zoom [I: the
-viewer's mouse scale].
+of the water (`DAT_005bcd50`) it is held there for good, and the vertical spin stops.
+
+The mouse (`FUN_004504d0`) is kept as fractions of the window, GLUT's buttons:
+
+- Left drag (`FUN_0044dd20`): elevation and azimuth turn by −π times the movement. The
+  rate of the last movement is kept (+0x34, +0x38); once the button is up the camera
+  goes on turning at that rate (`FUN_0044de00`) until the next left press stops it
+  (`FUN_0044d380`).
+- Right drag zooms and middle drag pans, both as rates: each frame the distance grows
+  by (pointer y − press y) × speed × dt, and the target moves by (−Δx, Δy, 0) × speed
+  × dt in the camera's axes, Δ from the press point. The speed (+0x3c) is twice the
+  farthest distance (`FUN_0044dcf0`): 20000 for the view, 10000 for the light.
+- `L` hands the mouse to the light's orbit (`FUN_00450070`) and looks from it.
+- dt is at least 0.01 s. The port measures a drag's rate over the frame [I: the
+  program over the time between mouse messages]. The wheel, and Shift or Alt with the
+  left button for pan and zoom, are the port's.
 
 ## Attacks and particles
 
 - `UnderAttackCB` (F, `FUN_004201d0`): a far cannon sound; three demo seconds later a
-  ball hits the hull (sound, debris, a floating splinter) or the water beside it
-  (sound, splash), half and half.
+  ball hits the hull (sound, debris, splinters) or the water beside it (sound,
+  splash), half and half. The hull point lies between (±50, 15, −100) and
+  (−60, 30, −370), which the program gives for both far corners (`FUN_00418260`).
 - `ReturnFireCB` (f): cannon `pCube(10 + rand()%13)` fires: smoke along ±x, recoil
   roll, a near cannon sound.
 - Particles (`FUN_004105b0`, `FUN_0040f4f0`): smoke damps exponentially, drifts with
-  Perlin turbulence and wind; spray, splashes and debris fall under the scene's force.
+  turbulence and wind; spray, splashes and debris fall under the scene's force.
   Point sprites become instanced quads (sizes capped at 63 px as on NV3x).
+
+## Damage (`src/splinters.rs`)
+
+`pirates.nma`'s six splinter meshes (`FUN_0042a120`) become cloths: a particle at
+each vertex (positions ×2, inverse mass ½), a rod along every triangle edge. A hull hit
+takes the first one at rest (`FUN_00429760`, `FUN_004294e0`): it is set at the hit
+point, every third particle is pushed away from a point 5–10 below it, ±15 around,
+with 60000 × (0.4 to 1) (`FUN_00428c20`); its damping becomes 0 and it steps once for
+1/30 s. Each frame after (`FUN_004297c0`, real dt) the particles move by Verlet with
+gravity −300 (`FUN_00428ac0`) and one pass over the rods (`FUN_00428980`), and the mesh
+takes their positions (`FUN_00429370`). When every particle is below −200 it is at
+rest again. Each mesh holds about 95 pieces, so a hit throws a burst of fragments
+that fall back into the sea within six seconds or so.
+
+## Spray (`src/spray.rs`)
+
+37 polylines of five points on the hull (`FUN_0041d1c0`, points at `DAT_005b47ec`;
+the program gives line 28 the same points as line 27). Each frame (`FUN_0041a1a0`)
+each line's least rate wanders: `rate = noise(2·clock, 6.123·i) · rate + base` (base
+45, 25 or 20 for the bow lines, 18 for the rest). `FUN_004166e0` measures how deep
+each point is, finds the first segment the waterline crosses and emits there: rate
+`max(|dir|·r²·0.005, 596)` with `r` the water's rise speed (at least the least rate),
+speed `clamp(r·{0.5, 0.25}, 15, 50)` along the segment plus 30 forward, particles
+spread between this emission and the last and along the water surface beside it,
+jittered 7 and a tenth of the speed (`FUN_0040f4f0` case 1).
+
+## Noise (`src/noise.rs`)
+
+`NVNoise` (`FUN_00439ed0`) builds its tables with Numerical Recipes' `ran1` seeded with
+1: 256 circle and sphere gradients and a shuffled permutation, and a fade table of
+`(1 + x/29.146 + tanh(7x³ + 3x))/2` over x ∈ [−½, ½]. Octaves double the frequency and
+halve the amplitude, the lattice shifted by 5 each. The smoke uses one octave of the 3D
+noise; the spray rates three of the 2D noise.
 
 ## Inferences
 
-- Smoke turbulence: Perlin fBm with 4 octaves; the original builds its permutation
-  with `rand()` at startup and its octave count was not read.
-- Spray: the original runs polylines along the waterline (`FUN_004166e0`); the port
-  uses eight points a side with the same speed rule.
-- Splinters ride the surface instead of the floater simulation of `FUN_004297c0`.
-- `shipPlane`'s normal: the camera's level view direction.
-- Cross cube faces: oriented as the usual NVIDIA vertical cross.
+- Mouse rates: measured per frame, not per mouse message.
 - Menus: the main menu's pictures and buttons work; the slider panel (`dev_menu`)
   is not drawn, its keys are.

@@ -109,6 +109,8 @@ pub fn run() -> Result<(), Error> {
         start: Instant::now(),
         cursor: PhysicalPosition::default(),
         buttons: 0,
+        modifiers: Default::default(),
+        left_as: 1,
         error: None,
         quit: false,
     };
@@ -220,6 +222,10 @@ struct Shell {
     start: Instant,
     cursor: PhysicalPosition<f64>,
     buttons: u8,
+    /// Shift or Alt held: a left press pans or zooms, for one-button pointers.
+    modifiers: winit::keyboard::ModifiersState,
+    /// The button a left press stands for until it is released.
+    left_as: u8,
     error: Option<Error>,
     /// The menu's Quit was chosen.
     quit: bool,
@@ -362,9 +368,19 @@ impl ApplicationHandler for Shell {
                     },
                 ..
             } => self.key(el, &logical_key, state == ElementState::Pressed),
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::MouseInput { state, button, .. } => {
+                if button == MouseButton::Left && state == ElementState::Pressed {
+                    self.left_as = if self.modifiers.shift_key() {
+                        4
+                    } else if self.modifiers.alt_key() {
+                        2
+                    } else {
+                        1
+                    };
+                }
                 let bit = match button {
-                    MouseButton::Left => 1,
+                    MouseButton::Left => self.left_as,
                     MouseButton::Right => 2,
                     MouseButton::Middle => 4,
                     _ => 0,

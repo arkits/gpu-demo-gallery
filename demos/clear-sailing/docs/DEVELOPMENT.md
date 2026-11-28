@@ -5,7 +5,8 @@ window except `run` and `open`. `compare` draws several moments natively, in Web
 WebGL2 and compares the pixels. The packages are unsigned; the Windows one is built with
 mingw-w64 and is not run by any check.
 
-`src/demo.rs`, `src/draw.rs`, `src/ocean.rs`, `src/ship.rs`, `src/particles.rs` and
+`src/demo.rs`, `src/draw.rs`, `src/ocean.rs`, `src/ship.rs`, `src/particles.rs`,
+`src/spray.rs`, `src/splinters.rs`, `src/noise.rs` and
 `shaders/demo.wgsl` are the demo. The rest is shared, as a copy, with the
 other small ports:
 

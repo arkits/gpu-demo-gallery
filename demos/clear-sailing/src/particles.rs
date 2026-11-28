@@ -1,7 +1,8 @@
 //! `NVParticleSystem` (update `FUN_004105b0`, emission `FUN_0040f4f0`): smoke from the
 //! cannons, spray off the hull, splashes and debris where balls land.
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
+use crate::noise;
 use crate::ocean::Rand;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,13 +21,18 @@ pub struct Particle {
     pub life: f32,
 }
 
-/// An emitter of `FUN_00411fb0`. The program clears the lists every frame or two, so an
-/// emitter gives one burst. [I: smoke's emitter lives two frames, `DAT_005bcd2c`]
+/// An emitter of `FUN_00411fb0`: position, velocity, spread, rate, a direction and
+/// the previous emission's position and velocity (+0x58, +0x64). The program clears
+/// the lists every frame or two, so an emitter gives one burst. [I: smoke's emitter
+/// lives two frames, `DAT_005bcd2c`]
 struct Emitter {
     pos: Vec3,
     vel: Vec3,
     spread: f32,
     rate: f32,
+    dir: Vec3,
+    prev_pos: Vec3,
+    prev_vel: Vec3,
     frames: u32,
 }
 
@@ -87,12 +93,31 @@ impl Particles {
     }
 
     pub fn emit(&mut self, pos: Vec3, vel: Vec3, spread: f32, rate: f32) {
+        self.emit_line(pos, vel, spread, rate, Vec3::Z, pos, vel);
+    }
+
+    /// `FUN_00411fb0` with all its arguments: the spray spreads its particles between
+    /// this emission and the last, and along `dir`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_line(
+        &mut self,
+        pos: Vec3,
+        vel: Vec3,
+        spread: f32,
+        rate: f32,
+        dir: Vec3,
+        prev_pos: Vec3,
+        prev_vel: Vec3,
+    ) {
         let frames = if self.kind == Kind::Smoke { 2 } else { 1 };
         self.emitters.push(Emitter {
             pos,
             vel,
             spread,
             rate,
+            dir,
+            prev_pos,
+            prev_vel,
             frames,
         });
     }
@@ -122,8 +147,8 @@ impl Particles {
                     let e = (-self.damping * dt).exp();
                     let ef = (-self.forward_damping * dt).exp();
                     p.vel = Vec3::new(ef * v0.x, v0.y * e, v0.z * e);
-                    let n1 = fbm(p.pos * 0.025 + Vec3::new(5.2376, -27.24576, 536.244));
-                    let n2 = fbm(p.pos * 0.025 + Vec3::new(-78.2134, 78.3453, 8.5213));
+                    let n1 = noise::smoke3(p.pos * 0.025 + Vec3::new(5.2376, -27.24576, 536.244));
+                    let n2 = noise::smoke3(p.pos * 0.025 + Vec3::new(-78.2134, 78.3453, 8.5213));
                     let turb = p.vel.x.abs() * self.noise * dt;
                     let wind = self.wind * dt;
                     let g = (1.0 - e) / self.damping;
@@ -161,12 +186,12 @@ impl Particles {
                         let y = rand.unit() * 2.0 - 1.0;
                         v += Vec3::new(0.0, y * s, rand.signed() * s);
                         let mut pos = e.pos + v * dt;
-                        let n1 = fbm(Vec3::new(
+                        let n1 = noise::smoke3(Vec3::new(
                             pos.x * 0.025 + 5.2376,
                             pos.y * 0.025 - 27.24576,
                             pos.z * 0.025 + 536.244,
                         ));
-                        let n2 = fbm(Vec3::new(
+                        let n2 = noise::smoke3(Vec3::new(
                             pos.x * 0.025 - 78.2134,
                             pos.y * 0.025 + 78.3453,
                             pos.z * 0.025 + 8.5213,
@@ -182,19 +207,31 @@ impl Particles {
                         }
                     }
                     Kind::Spray => {
-                        // [I: FUN_0040f4f0 case 1 spreads along the waterline segment]
-                        let jitter =
-                            Vec3::new(rand.unit() - 0.5, rand.unit() - 0.5, rand.unit() - 0.5);
-                        let scale = rand.signed() * 0.5 + 1.0;
+                        // FUN_0040f4f0 case 1. `r` was drawn first and is the y jitter.
+                        let a = r;
+                        let jx = rand.unit() - 0.5;
+                        let jz = rand.unit() - 0.5;
+                        let d = rand.unit();
+                        let ox = rand.unit() - 0.5;
+                        let oz = rand.unit() - 0.5;
+                        let scale = (rand.signed() * 0.5) + 1.0;
+                        let t = rand.unit();
+                        let tdt = t * dt;
+                        let s = rand.signed();
+                        let at = e.pos * (1.0 - t) + e.prev_pos * t + e.dir * s;
                         let len = e.vel.length();
-                        let v = (e.vel + jitter * len * 0.1) * scale
-                            + Vec3::new(0.0, -22.75 * r * dt, 0.0);
-                        let pos = e.pos + jitter * e.spread + v * r * dt;
+                        let jitter = Vec3::new(jx, a - 0.5, jz) * len * 0.1;
+                        let mut v = (e.vel * (1.0 - t) + e.prev_vel * t + jitter) * scale;
+                        let flat = Vec2::new(e.vel.x, e.vel.z).length();
+                        let nx = if flat > 0.0 { e.vel.x / flat } else { 0.0 };
+                        v.z -= nx.abs() * 30.0;
+                        v.y += tdt * -22.75;
+                        let pos = at + Vec3::new(ox, d - 0.5, oz) * 7.0 + v * tdt;
                         let life = (v.y * 0.092_307_69).clamp(0.1, 10.0);
                         Particle {
                             pos,
                             vel: v,
-                            age: r * dt,
+                            age: tdt,
                             life,
                         }
                     }
@@ -235,94 +272,4 @@ impl Particles {
         }
         self.emitters.retain(|e| e.frames > 0);
     }
-}
-
-/// Fractal noise of the smoke (`FUN_00439db0`: octaves of Perlin's noise, each twice as
-/// fine and half as strong). [I: the octave count and the permutation, made from
-/// `rand()` at startup in the original]
-pub fn fbm(p: Vec3) -> f32 {
-    let mut sum = 0.0;
-    let mut amp = 1.0;
-    let mut q = p;
-    for _ in 0..4 {
-        sum += perlin(q) * amp;
-        q *= 2.0;
-        amp *= 0.5;
-    }
-    sum
-}
-
-const PERM: [u8; 256] = {
-    let mut p = [0u8; 256];
-    let mut i = 0;
-    let mut s: u32 = 1;
-    while i < 256 {
-        p[i] = i as u8;
-        i += 1;
-    }
-    i = 255;
-    while i > 0 {
-        s = s.wrapping_mul(214013).wrapping_add(2531011);
-        let j = ((s >> 16) & 0x7fff) as usize % (i + 1);
-        let t = p[i];
-        p[i] = p[j];
-        p[j] = t;
-        i -= 1;
-    }
-    p
-};
-
-fn perlin(p: Vec3) -> f32 {
-    let fl = p.floor();
-    let f = p - fl;
-    let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    let (u, v, w) = (fade(f.x), fade(f.y), fade(f.z));
-    let h = |x: i32, y: i32, z: i32| {
-        let a = PERM[(x & 255) as usize] as i32;
-        let b = PERM[((a + y) & 255) as usize] as i32;
-        PERM[((b + z) & 255) as usize]
-    };
-    let grad = |hash: u8, x: f32, y: f32, z: f32| {
-        let h = hash & 15;
-        let u = if h < 8 { x } else { y };
-        let v = if h < 4 {
-            y
-        } else if h == 12 || h == 14 {
-            x
-        } else {
-            z
-        };
-        (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
-    };
-    let (x, y, z) = (fl.x as i32, fl.y as i32, fl.z as i32);
-    let lerp = |t: f32, a: f32, b: f32| a + t * (b - a);
-    lerp(
-        w,
-        lerp(
-            v,
-            lerp(
-                u,
-                grad(h(x, y, z), f.x, f.y, f.z),
-                grad(h(x + 1, y, z), f.x - 1.0, f.y, f.z),
-            ),
-            lerp(
-                u,
-                grad(h(x, y + 1, z), f.x, f.y - 1.0, f.z),
-                grad(h(x + 1, y + 1, z), f.x - 1.0, f.y - 1.0, f.z),
-            ),
-        ),
-        lerp(
-            v,
-            lerp(
-                u,
-                grad(h(x, y, z + 1), f.x, f.y, f.z - 1.0),
-                grad(h(x + 1, y, z + 1), f.x - 1.0, f.y, f.z - 1.0),
-            ),
-            lerp(
-                u,
-                grad(h(x, y + 1, z + 1), f.x, f.y - 1.0, f.z - 1.0),
-                grad(h(x + 1, y + 1, z + 1), f.x - 1.0, f.y - 1.0, f.z - 1.0),
-            ),
-        ),
-    )
 }

@@ -14,6 +14,7 @@ use crate::ocean::{self, Ocean, Rand};
 use crate::particles::{Kind, Particles};
 use crate::scene;
 use crate::ship::{Ship, Tuning};
+use crate::{splinters, spray};
 
 pub const PARTS: &[(&str, usize, usize)] = &[];
 pub const SOUNDS: &[&str] = &["ambient.wav", "soundtrack.wav"];
@@ -108,6 +109,23 @@ struct Orbit {
     el: f32,
     az: f32,
     dist: f32,
+    /// +0x34, +0x38: the spin a left drag leaves behind, radians a second.
+    spin: Vec2,
+    /// +0x3c: zoom and pan speed, twice the farthest distance (`FUN_0044dcf0`).
+    speed: f32,
+}
+
+/// The viewer's mouse (`FUN_004504d0`): positions as fractions of the window.
+#[derive(Default)]
+struct Mouse {
+    at: Vec2,
+    /// Where the left, middle and right buttons went down (+0x18, +0x20, +0x28).
+    press: [Vec2; 3],
+    held: [bool; 3],
+    /// +0xc: the last press went to a menu.
+    menu: bool,
+    /// Movement with the left button down since the last frame.
+    dragged: Vec2,
 }
 
 impl Orbit {
@@ -132,6 +150,47 @@ impl Orbit {
     }
     fn view(&self) -> Mat4 {
         Mat4::from_rotation_translation(self.orientation(), self.eye()).inverse()
+    }
+
+    /// `FUN_0044dcf0`: limits, and the speed twice the farthest distance.
+    fn limits(mut self, min_el: f32, max_el: f32, min_dist: f32, max_dist: f32) -> Self {
+        (self.min_el, self.max_el, self.min_dist, self.max_dist) =
+            (min_el, max_el, min_dist, max_dist);
+        self.speed = max_dist + max_dist;
+        self.settle();
+        self
+    }
+
+    /// `FUN_0044dd20`: a left drag turns by π a window's width (and height).
+    fn drag(&mut self, d: Vec2) {
+        self.el += d.y * -std::f32::consts::PI;
+        self.az += d.x * -std::f32::consts::PI;
+        self.settle();
+    }
+
+    /// `FUN_0044de00`, once a frame: the spin goes on while the left button is up;
+    /// the right button zooms and the middle one pans, as fast as the pointer is
+    /// from where they went down.
+    fn update(&mut self, mouse: &mut Mouse, dt: f32) {
+        let dt = dt.max(0.01);
+        if mouse.held[0] && !mouse.menu && mouse.dragged != Vec2::ZERO {
+            self.spin = Vec2::new(mouse.dragged.y, mouse.dragged.x) * -std::f32::consts::PI / dt;
+        }
+        mouse.dragged = Vec2::ZERO;
+        if (!mouse.held[0] || mouse.menu) && self.spin != Vec2::ZERO {
+            self.el += dt * self.spin.x;
+            self.az += dt * self.spin.y;
+        }
+        if !mouse.menu {
+            if mouse.held[2] {
+                self.dist += (mouse.at.y - mouse.press[2].y) * self.speed * dt;
+            }
+            if mouse.held[1] {
+                let d = (mouse.at - mouse.press[1]) * self.speed * dt;
+                self.target += self.orientation() * Vec3::new(-d.x, d.y, 0.0);
+            }
+        }
+        self.settle();
     }
 }
 
@@ -159,7 +218,6 @@ pub struct Demo {
     rope_count: usize,
     root_static: Mat4,
     cannons: Vec<Mat4>,
-    splinters: Vec<(usize, Mat4)>,
     // Pictures.
     sky_bg: usize,
     sky_spec: usize,
@@ -190,7 +248,13 @@ pub struct Demo {
     camera: Orbit,
     light: Orbit,
     light_view: bool,
+    /// `DAT_005bcd50`: the camera met the water once and rides it since.
     camera_pinned: bool,
+    mouse: Mouse,
+    /// The program's clock (`FUN_0043bc20`), seconds of real time.
+    clock: f64,
+    spray_lines: Vec<spray::Line>,
+    splinters: Vec<(usize, splinters::Body, Vec<u32>)>,
     prev_view_proj: Mat4,
     smoke: Particles,
     spray: Particles,
@@ -211,7 +275,6 @@ pub struct Demo {
     actions_open: bool,
     frames: u64,
     first: bool,
-    last: Option<(f64, f64)>,
     buttons: u8,
     cues: Vec<String>,
     tris: usize,
@@ -257,22 +320,23 @@ fn signed_map(image: Image) -> Image {
     })
 }
 
-/// A vertical cross (`CubicCrossTexture`): +y on top, -x +z +x across, -y, then -z
-/// upside down. Faces in the order +x -x +y -y +z -z. [I: face orientation]
+/// A vertical cross (`CubicCrossTexture`, cut by `FUN_0042ce80`). Rows are taken in
+/// the file's order, `s` the face size: the strip of three at rows s..2s gives +X
+/// (left), -Z (middle) and -X (right) as they are; the middle column's blocks at rows
+/// 0..s, 2s..3s and 3s..4s give +Y, -Y and +Z turned half round. Faces in the order
+/// +x -x +y -y +z -z.
 fn cross(image: &Image) -> Result<[Image; 6], Error> {
     let s = image.width / 3;
     if image.height != s * 4 {
         return Err("cube cross is not 3 by 4".into());
     }
-    // TGA rows run bottom to top: turn the picture right way up first.
-    let img = image.clone().flipped();
-    let face = |cx: u32, cy: u32, turn: bool| {
+    let face = |at: &dyn Fn(u32, u32) -> (u32, u32)| {
         let mut rgba = Vec::with_capacity((s * s * 4) as usize);
-        for y in 0..s {
-            for x in 0..s {
-                let (sx, sy) = if turn { (s - 1 - x, s - 1 - y) } else { (x, y) };
-                let i = (((cy * s + sy) * img.width + cx * s + sx) * 4) as usize;
-                rgba.extend_from_slice(&img.rgba[i..i + 4]);
+        for i in 0..s {
+            for j in 0..s {
+                let (row, col) = at(i, j);
+                let k = ((row * image.width + col) * 4) as usize;
+                rgba.extend_from_slice(&image.rgba[k..k + 4]);
             }
         }
         Image {
@@ -281,14 +345,23 @@ fn cross(image: &Image) -> Result<[Image; 6], Error> {
             rgba,
         }
     };
+    let turned = |block: u32| move |i: u32, j: u32| (block * s + s - 1 - i, 2 * s - 1 - j);
+    let strip = |col: u32| move |i: u32, j: u32| (s + i, col * s + j);
     Ok([
-        face(2, 1, false),
-        face(0, 1, false),
-        face(1, 0, false),
-        face(1, 2, false),
-        face(1, 1, false),
-        face(1, 3, true),
+        face(&strip(0)),
+        face(&strip(2)),
+        face(&turned(0)),
+        face(&turned(2)),
+        face(&turned(3)),
+        face(&strip(1)),
     ])
+}
+
+/// A splinter's triangles at its particles.
+fn splinter_vertices(body: &splinters::Body, idx: &[u32]) -> Vec<Vertex> {
+    idx.iter()
+        .map(|i| Vertex::new(body.pos[*i as usize].extend(1.0), [1.0; 4]))
+        .collect()
 }
 
 /// OpenGL's window transform for textures: x, y to 0..1 with v down, z to 0..1.
@@ -557,18 +630,13 @@ impl Demo {
             })
             .collect();
 
-        // Floating debris pieces (pirates.nma's Splinters, drawn with splinters.fp30).
+        // The hull's splinters (pirates.nma's Splinters, drawn with splinters.fp30),
+        // made into cloths by FUN_0042a120.
         let pirates = nma::read_text(files.get("pirates.nma")?)?;
-        let mut splinters = Vec::new();
+        let mut splinter_meshes = Vec::new();
         for g in pirates.nodes("geometries") {
             if g.name.starts_with("Splinters") {
-                let data = scene::tmesh(g)?;
-                let verts: Vec<Vertex> = data
-                    .idx
-                    .iter()
-                    .map(|i| Vertex::new(data.pos[*i as usize].extend(1.0), [1.0; 4]))
-                    .collect();
-                splinters.push((gl.mesh(gpu, &verts), Mat4::IDENTITY));
+                splinter_meshes.push(scene::tmesh(g)?);
             }
         }
 
@@ -790,6 +858,14 @@ impl Demo {
         );
         let (a, d, r, n, t) = ocean_spec;
         let ocean = Ocean::new(&mut rand, a, d, r, n, t);
+        let splinters = splinter_meshes
+            .iter()
+            .map(|data| {
+                let body = splinters::Body::new(&data.pos, &data.idx, &mut rand);
+                let verts = splinter_vertices(&body, &data.idx);
+                (gl.mesh(gpu, &verts), body, data.idx.clone())
+            })
+            .collect();
         let particle = |name: &str, kind: Kind| -> Particles {
             let n = [&ocean_scene, &smoke_nma]
                 .iter()
@@ -841,26 +917,40 @@ impl Demo {
             // FUN_00424580: the viewer's camera and the light's.
             camera: Orbit {
                 target: Vec3::new(0.0, 100.0, -200.0),
-                min_dist: 100.0,
-                max_dist: 10000.0,
-                min_el: -std::f32::consts::FRAC_PI_4,
-                max_el: std::f32::consts::FRAC_PI_4,
+                min_dist: 0.0,
+                max_dist: 1e9,
+                min_el: -std::f32::consts::FRAC_PI_2,
+                max_el: std::f32::consts::FRAC_PI_2,
                 el: -0.05,
                 az: -2.984_513,
                 dist: 2000.0,
-            },
+                spin: Vec2::ZERO,
+                speed: 2000.0,
+            }
+            .limits(
+                -std::f32::consts::FRAC_PI_4,
+                std::f32::consts::FRAC_PI_4,
+                100.0,
+                10000.0,
+            ),
             light: Orbit {
                 target: Vec3::ZERO,
-                min_dist: 5000.0,
-                max_dist: 5000.0,
-                min_el: -std::f32::consts::FRAC_PI_6,
-                max_el: 0.0,
+                min_dist: 0.0,
+                max_dist: 1e9,
+                min_el: -std::f32::consts::FRAC_PI_2,
+                max_el: std::f32::consts::FRAC_PI_2,
                 el: -0.1,
                 az: 0.3,
                 dist: 5000.0,
-            },
+                spin: Vec2::ZERO,
+                speed: 2000.0,
+            }
+            .limits(-std::f32::consts::FRAC_PI_6, 0.0, 5000.0, 5000.0),
             light_view: false,
             camera_pinned: false,
+            mouse: Mouse::default(),
+            clock: 0.0,
+            spray_lines: spray::lines(),
             prev_view_proj: Mat4::IDENTITY,
             smoke: particle("smoke", Kind::Smoke),
             spray: particle("spray", Kind::Spray),
@@ -880,7 +970,6 @@ impl Demo {
             actions_open: false,
             frames: 0,
             first: true,
-            last: None,
             buttons: 0,
             cues: vec!["ambient*".into(), "soundtrack*".into()],
             tris: 0,
@@ -995,7 +1084,9 @@ impl Demo {
         let dt = if self.first { 0.1 } else { dt };
         self.first = false;
         self.frames += 1;
+        self.clock += dt;
         if self.paused {
+            self.manipulate(dt as f32);
             return;
         }
         self.apply_sliders();
@@ -1014,13 +1105,12 @@ impl Demo {
             ] {
                 p.shift(back);
             }
-            for (_, m) in &mut self.splinters {
-                *m = Mat4::from_translation(back) * *m;
+            for l in &mut self.spray_lines {
+                l.shift(back);
             }
             dz = ((sdt - self.sailed) * 30.0) as f32;
             self.sailed = 0.0;
         }
-        self.events();
         self.ocean.time = self.sailed;
         let ship_z = (self.sailed * 30.0) as f32;
         // FUN_00417670: the camera keeps up with the ship and stays above the water.
@@ -1030,6 +1120,7 @@ impl Demo {
         let h = self.ocean.height_at(eye.x, eye.z) + 20.0;
         if self.camera_pinned || eye.y < h {
             self.camera_pinned = true;
+            self.camera.spin.x = 0.0;
             let d = eye - self.camera.target;
             let up = self.camera.target.y - h;
             let flat = Vec2::new(d.x, d.z).length();
@@ -1041,8 +1132,20 @@ impl Demo {
         self.ship.step(&self.ocean, ship_z, dt as f32);
         self.light.target = self.ship.pos + Vec3::new(0.0, 250.0, -200.0);
         self.light.settle();
-        // FUN_0041a1a0's spray lines and the particle systems (FUN_004105b0).
+        // FUN_0041a1a0's spray lines.
         self.emit_spray(dt as f32);
+        // FUN_0041f960, FUN_004180b0, FUN_00418260: sounds and hits.
+        self.events();
+        // FUN_004297c0, FUN_00429850: splinters in flight.
+        for (_, body, _) in &mut self.splinters {
+            if body.active {
+                body.step(dt as f32);
+                body.settle();
+            }
+        }
+        // The viewer's turn (its update after FUN_00417670): the mouse.
+        self.manipulate(dt as f32);
+        // The particle systems (FUN_004105b0), on the scaled clock.
         let sdt = sdt as f32;
         for p in [
             &mut self.smoke,
@@ -1052,12 +1155,16 @@ impl Demo {
         ] {
             p.update(sdt, &mut self.rand);
         }
-        // Floating splinters bob on the water [I: FUN_004297c0 is reduced to riding the surface].
-        for (_, m) in &mut self.splinters {
-            let p = m.w_axis.truncate();
-            let y = self.ocean.height_at(p.x, p.z);
-            m.w_axis.y = y;
-        }
+    }
+
+    /// The active camera's manipulator (`FUN_00450070` picks it, `L` swaps them).
+    fn manipulate(&mut self, dt: f32) {
+        let orbit = if self.light_view {
+            &mut self.light
+        } else {
+            &mut self.camera
+        };
+        orbit.update(&mut self.mouse, dt);
     }
 
     /// FUN_0041f960, FUN_004180b0, FUN_00418260: impacts whose time has come.
@@ -1098,51 +1205,30 @@ impl Demo {
         let m = self.ship_matrix();
         let a = m.transform_point3(Vec3::new(-50.0, 15.0, -100.0));
         let b = m.transform_point3(Vec3::new(50.0, 15.0, -100.0));
+        // Both far corners are (-60, 30, -370) in the program.
         let c = m.transform_point3(Vec3::new(-60.0, 30.0, -370.0));
-        let d = m.transform_point3(Vec3::new(60.0, 30.0, -370.0));
+        let d = c;
         let u = self.rand.unit();
         let p0 = a + (b - a) * u;
         let p1 = c + (d - c) * u;
         let v = self.rand.unit();
         let p = p0 + (p1 - p0) * v;
         self.debris.emit(p, Vec3::new(0.0, 10.0, 0.0), 25.0, 1000.0);
-        // FUN_00429760: a splinter floats away from there.
-        if !self.splinters.is_empty() {
-            let i = self.rand.next() as usize % self.splinters.len();
-            self.splinters[i].1 = Mat4::from_translation(p);
+        // FUN_00429760: the first splinter at rest is blown out from there.
+        if let Some(i) = self.splinters.iter().position(|(_, b, _)| !b.active) {
+            self.splinters[i].1.hit(p, &mut self.rand);
         }
     }
 
-    /// The ship's spray (FUN_004166e0): where the hull meets the water and the water
-    /// rises against it. [I: the waterline polylines are reduced to points along each
-    /// side of the hull; their emitters' rates follow the decompiled rule]
+    /// The ship's spray (FUN_0041a1a0, FUN_004166e0): each waterline line emits where
+    /// the water crosses it.
     fn emit_spray(&mut self, dt: f32) {
         let m = self.ship_matrix();
-        for side in [-1.0f32, 1.0] {
-            for k in 0..8 {
-                let z = 120.0 - k as f32 * 60.0;
-                let half = if z > 0.0 {
-                    40.0 * (1.0 - z / 200.0)
-                } else {
-                    70.0
-                };
-                let p = m.transform_point3(Vec3::new(side * half, -20.0, z));
-                let h = self.ocean.height_at(p.x, p.z);
-                let rise = (h - p.y).max(0.0);
-                if rise <= 1e-6 {
-                    continue;
-                }
-                let out = m
-                    .transform_vector3(Vec3::new(side, 0.0, 0.0))
-                    .normalize_or_zero();
-                let speed = (rise * 0.5).clamp(15.0, 50.0);
-                let vel = Vec3::new(out.x * speed, out.y.max(0.9) * speed, out.z * speed + 30.0);
-                self.spray.emit(
-                    Vec3::new(p.x, h, p.z),
-                    vel,
-                    7.0,
-                    rise * 0.005 * vel.length() / dt.max(1e-3) * dt,
-                );
+        spray::wander(&mut self.spray_lines, self.clock as f32);
+        for l in &mut self.spray_lines {
+            if let Some(e) = l.update(&m, &self.ocean, dt) {
+                self.spray
+                    .emit_line(e.pos, e.vel, 0.0, e.rate, e.dir, e.prev_pos, e.prev_vel);
             }
         }
     }
@@ -1279,32 +1365,59 @@ impl Demo {
     }
 
     /// Mouse: the viewer's orbit (left drag turns, right drag zooms) and the menus.
+    /// The mouse (`FUN_004504d0` and the manipulator's handlers): `buttons` 1 left,
+    /// 2 right, 4 middle. A left press on a menu goes to the menu.
     pub fn pointer(&mut self, x: f64, y: f64, buttons: u8) {
+        let at = Vec2::new(x as f32, y as f32);
         let pressed = buttons & !self.buttons;
+        let changed = buttons ^ self.buttons;
         self.buttons = buttons;
-        if pressed & 1 == 1 && self.menus && self.click(Vec2::new(x as f32, y as f32)) {
-            self.last = None;
-            return;
+        let from = self.mouse.at;
+        self.mouse.at = at;
+        if changed != 0 {
+            self.mouse.menu = false;
         }
-        if let Some((lx, ly)) = self.last
-            && buttons != 0
-        {
-            let (dx, dy) = ((x - lx) as f32, (y - ly) as f32);
-            if buttons & 1 == 1 {
-                self.camera.az -= dx * std::f32::consts::PI;
-                self.camera.el -= dy * std::f32::consts::PI;
-                self.camera_pinned = false;
-            } else {
-                self.camera.dist *= 1.0 + dy * 2.0;
+        for (i, bit) in [1u8, 4, 2].into_iter().enumerate() {
+            let down = buttons & bit != 0;
+            if pressed & bit != 0 {
+                self.mouse.press[i] = at;
+                if i == 0 {
+                    if self.menus && self.click(at) {
+                        self.mouse.menu = true;
+                    } else {
+                        // FUN_0044d380: a left press stops the spin.
+                        let orbit = if self.light_view {
+                            &mut self.light
+                        } else {
+                            &mut self.camera
+                        };
+                        orbit.spin = Vec2::ZERO;
+                    }
+                }
             }
-            self.camera.settle();
+            self.mouse.held[i] = down;
         }
-        self.last = (buttons != 0).then_some((x, y));
+        if pressed & 1 == 0 && self.mouse.held[0] && !self.mouse.menu && at != from {
+            let orbit = if self.light_view {
+                &mut self.light
+            } else {
+                &mut self.camera
+            };
+            orbit.drag(at - from);
+            self.mouse.dragged += at - from;
+        }
     }
 
+    /// The wheel zooms (the program has none; `FUN_0044de00`'s right-drag rate for a
+    /// tenth of a second a notch).
     pub fn wheel(&mut self, amount: f64) {
-        self.camera.dist *= 1.0 - amount as f32 * 0.1;
-        self.camera.settle();
+        let orbit = if self.light_view {
+            &mut self.light
+        } else {
+            &mut self.camera
+        };
+        orbit.dist -= amount as f32 * orbit.speed * 0.1 * 0.1;
+        orbit.settle();
     }
 
     fn click(&mut self, p: Vec2) -> bool {
@@ -1396,3 +1509,68 @@ fn seed() -> u32 {
 }
 
 include!("draw.rs");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn orbit() -> Orbit {
+        Orbit {
+            target: Vec3::ZERO,
+            min_dist: 0.0,
+            max_dist: 1e9,
+            min_el: -1.5,
+            max_el: 1.5,
+            el: 0.0,
+            az: 0.0,
+            dist: 2000.0,
+            spin: Vec2::ZERO,
+            speed: 0.0,
+        }
+        .limits(
+            -std::f32::consts::FRAC_PI_4,
+            std::f32::consts::FRAC_PI_4,
+            100.0,
+            10000.0,
+        )
+    }
+
+    #[test]
+    fn a_left_drag_turns_and_spins_on() {
+        let mut o = orbit();
+        let mut m = Mouse::default();
+        m.held[0] = true;
+        o.drag(Vec2::new(0.1, 0.0));
+        m.dragged = Vec2::new(0.1, 0.0);
+        assert!((o.az + 0.1 * std::f32::consts::PI).abs() < 1e-5);
+        o.update(&mut m, 0.02);
+        assert!((o.spin.y + 0.1 * std::f32::consts::PI / 0.02).abs() < 1e-3);
+        let held = o.az;
+        o.update(&mut m, 0.02);
+        assert_eq!(o.az, held, "no spin while held");
+        m.held[0] = false;
+        o.update(&mut m, 0.02);
+        assert!(o.az < held, "spins on after release");
+    }
+
+    #[test]
+    fn right_zooms_and_middle_pans_by_rate() {
+        let mut o = orbit();
+        let mut m = Mouse::default();
+        m.held[2] = true;
+        m.press[2] = Vec2::new(0.5, 0.5);
+        m.at = Vec2::new(0.5, 0.6);
+        o.update(&mut m, 0.05);
+        assert!((o.dist - (2000.0 + 0.1 * 20000.0 * 0.05)).abs() < 0.5);
+        m.held[2] = false;
+        m.held[1] = true;
+        m.press[1] = Vec2::new(0.5, 0.5);
+        m.at = Vec2::new(0.6, 0.5);
+        o.update(&mut m, 0.05);
+        let moved = o.orientation().inverse() * o.target;
+        assert!(
+            (moved.x + 100.0).abs() < 0.5 && moved.y.abs() < 0.5,
+            "{moved}"
+        );
+    }
+}
