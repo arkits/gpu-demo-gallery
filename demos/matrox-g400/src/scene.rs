@@ -203,7 +203,11 @@ impl Spline {
         let (i, prev) = if want <= self.table[0] {
             (0, 0.0)
         } else {
-            let i = self.table.iter().position(|&l| want <= l).unwrap_or(self.table.len() - 1);
+            let i = self
+                .table
+                .iter()
+                .position(|&l| want <= l)
+                .unwrap_or(self.table.len() - 1);
             (i, self.table[i - 1])
         };
         let a = i as f32 * d;
@@ -279,7 +283,13 @@ impl Config {
             let Some(key) = w.next() else { continue };
             let nums: Vec<f32> = w.filter_map(|x| x.parse().ok()).collect();
             let on = nums.first().is_some_and(|v| *v != 0.0);
-            let three = |n: &[f32]| [n.first().copied().unwrap_or(0.0), n.get(1).copied().unwrap_or(0.0), n.get(2).copied().unwrap_or(0.0)];
+            let three = |n: &[f32]| {
+                [
+                    n.first().copied().unwrap_or(0.0),
+                    n.get(1).copied().unwrap_or(0.0),
+                    n.get(2).copied().unwrap_or(0.0),
+                ]
+            };
             match key.to_ascii_lowercase().as_str() {
                 "fairy_colour_r" => c.fairy[0] = three(&nums),
                 "fairy_colour_g" => c.fairy[1] = three(&nums),
@@ -409,7 +419,11 @@ impl Loader<'_> {
     }
 
     /// si_Material (0x448590); returns its index and whether it was new.
-    fn material(&mut self, m: &dk::Material, element: Option<&str>) -> Result<(usize, bool), Error> {
+    fn material(
+        &mut self,
+        m: &dk::Material,
+        element: Option<&str>,
+    ) -> Result<(usize, bool), Error> {
         if let Some(&i) = self.material_by_name.get(&m.name) {
             return Ok((i, false));
         }
@@ -496,7 +510,11 @@ fn build_mesh(m: &dk::Mesh, materials: &[usize], scene: &Scene) -> Mesh {
         let mat = &scene.materials[materials[slot]];
         let mut idx = Vec::new();
         for nd in &p.nodes {
-            let v = m.vertices.get((nd.word & 0xffff) as usize).copied().unwrap_or_default();
+            let v = m
+                .vertices
+                .get((nd.word & 0xffff) as usize)
+                .copied()
+                .unwrap_or_default();
             let pos = [v[0], v[1], -v[2]];
             let n = [nd.normal[0], nd.normal[1], -nd.normal[2]];
             if let Some(t) = mat.texture {
@@ -510,12 +528,25 @@ fn build_mesh(m: &dk::Mesh, materials: &[usize], scene: &Scene) -> Mesh {
                 let v = nib(k) as f32 * if scaled { f } else { 1.0 } * 17.0;
                 v as u32
             };
-            let color = ((c(28, false) << 24) | (c(24, true) << 16) | (c(20, true) << 8) | c(16, true)) & !1;
-            let vx = Vertex { p: pos, n, uv, color };
+            let color =
+                ((c(28, false) << 24) | (c(24, true) << 16) | (c(20, true) << 8) | c(16, true))
+                    & !1;
+            let vx = Vertex {
+                p: pos,
+                n,
+                uv,
+                color,
+            };
             let k = [
-                pos[0].to_bits(), pos[1].to_bits(), pos[2].to_bits(),
-                n[0].to_bits(), n[1].to_bits(), n[2].to_bits(),
-                uv[0].to_bits(), uv[1].to_bits(), color,
+                pos[0].to_bits(),
+                pos[1].to_bits(),
+                pos[2].to_bits(),
+                n[0].to_bits(),
+                n[1].to_bits(),
+                n[2].to_bits(),
+                uv[0].to_bits(),
+                uv[1].to_bits(),
+                color,
             ];
             // The exe searches from the last vertex back; the first match is the same.
             let i = *lookup.entry(k).or_insert_with(|| {
@@ -536,17 +567,35 @@ fn build_mesh(m: &dk::Mesh, materials: &[usize], scene: &Scene) -> Mesh {
             groups[slot].1.extend([idx[0], idx[k - 1], idx[k]]);
         }
     }
-    let center = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5];
+    let center = [
+        (lo[0] + hi[0]) * 0.5,
+        (lo[1] + hi[1]) * 0.5,
+        (lo[2] + hi[2]) * 0.5,
+    ];
     let d = [hi[0] - center[0], hi[1] - center[1], hi[2] - center[2]];
     let radius = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let signs = [
-        [1.0, 1.0, 1.0], [1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [-1.0, -1.0, 1.0],
-        [1.0, 1.0, -1.0], [1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, -1.0, -1.0],
+        [1.0, 1.0, 1.0],
+        [1.0, -1.0, 1.0],
+        [-1.0, 1.0, 1.0],
+        [-1.0, -1.0, 1.0],
+        [1.0, 1.0, -1.0],
+        [1.0, -1.0, -1.0],
+        [-1.0, 1.0, -1.0],
+        [-1.0, -1.0, -1.0],
     ];
-    let corners = signs.map(|s| [d[0] * s[0] + center[0], d[1] * s[1] + center[1], d[2] * s[2] + center[2]]);
-    let transparent = groups
-        .iter()
-        .any(|(s, _)| materials.get(*s).is_some_and(|&m| scene.materials[m].flags & BLEND != 0));
+    let corners = signs.map(|s| {
+        [
+            d[0] * s[0] + center[0],
+            d[1] * s[1] + center[1],
+            d[2] * s[2] + center[2],
+        ]
+    });
+    let transparent = groups.iter().any(|(s, _)| {
+        materials
+            .get(*s)
+            .is_some_and(|&m| scene.materials[m].flags & BLEND != 0)
+    });
     Mesh {
         vertices,
         groups,
@@ -601,7 +650,12 @@ impl Scene {
         // Animations, by element index of the ANIMATION chapter.
         let anims: Vec<Option<dk::Animation>> = anims_e
             .iter()
-            .map(|e| files.get(&format!("{}.ani", e.name)).ok().and_then(|d| dk::ani(d).ok()))
+            .map(|e| {
+                files
+                    .get(&format!("{}.ani", e.name))
+                    .ok()
+                    .and_then(|d| dk::ani(d).ok())
+            })
             .collect();
         let anim_of = |from: &str, idx: usize| -> Option<&dk::Animation> {
             db.relation(from, "ANIMATION")
@@ -631,7 +685,11 @@ impl Scene {
         for &(m, t, _) in db.relation("MATERIALS", "TEXTURES2D") {
             if let (Some(me), Some(te)) = (mats_e.get(m), tex_e.get(t)) {
                 let tx = dk::txt(files.get(&format!("{}.txt", te.name))?)?;
-                loader.mtr_textures.entry(key(&me.name)).or_default().push(tx);
+                loader
+                    .mtr_textures
+                    .entry(key(&me.name))
+                    .or_default()
+                    .push(tx);
             }
         }
         // Model element index by "prefix-name", and display flags (ENVIRONMENT).
@@ -646,8 +704,11 @@ impl Scene {
         for &(m, t, _) in db.relation("MODELS", "MATERIALS") {
             model_mats.entry(m).or_default().push(t);
         }
-        let shape_of: HashMap<usize, usize> =
-            db.relation("MODELS", "SHAPES").iter().map(|r| (r.0, r.1)).collect();
+        let shape_of: HashMap<usize, usize> = db
+            .relation("MODELS", "SHAPES")
+            .iter()
+            .map(|r| (r.0, r.1))
+            .collect();
         // Roots in the order of the MODELS chapter.
         let mut created: Vec<usize> = Vec::new();
         for e in models_e.iter().filter(|e| e.root) {
@@ -656,7 +717,10 @@ impl Scene {
             };
             let root = dk::hrc(d)?;
             let prefix = e.name.split_once('-').map_or("", |p| p.0).to_string();
-            let anim = files.get(&format!("{}.ani", e.name)).ok().and_then(|d| dk::ani(d).ok());
+            let anim = files
+                .get(&format!("{}.ani", e.name))
+                .ok()
+                .and_then(|d| dk::ani(d).ok());
             let ctx = Ctx {
                 prefix: &prefix,
                 index: &index,
@@ -706,8 +770,16 @@ impl Scene {
                 outer: l.falloff[1],
                 inv_outer: 1.0 / l.falloff[1],
                 flags,
-                anim_color: [c.get(&22).cloned(), c.get(&23).cloned(), c.get(&24).cloned()],
-                anim_pos: [c.get(&148).cloned(), c.get(&149).cloned(), c.get(&150).cloned()],
+                anim_color: [
+                    c.get(&22).cloned(),
+                    c.get(&23).cloned(),
+                    c.get(&24).cloned(),
+                ],
+                anim_pos: [
+                    c.get(&148).cloned(),
+                    c.get(&149).cloned(),
+                    c.get(&150).cloned(),
+                ],
                 follow: None,
                 follow_name: follow,
             };
@@ -718,7 +790,10 @@ impl Scene {
             .models
             .iter()
             .enumerate()
-            .filter_map(|(i, m)| m.element.map(|e| (key(dsc::unversioned(&models_e[e].name)), i)))
+            .filter_map(|(i, m)| {
+                m.element
+                    .map(|e| (key(dsc::unversioned(&models_e[e].name)), i))
+            })
             .collect();
         for l in &mut scene.lights {
             l.follow = l.follow_name.as_ref().and_then(|n| by_key.get(n).copied());
@@ -751,7 +826,9 @@ impl Scene {
             if c != 0 {
                 continue;
             }
-            let model = models_e.get(m).and_then(|e| by_key.get(&key(dsc::unversioned(&e.name))).copied());
+            let model = models_e
+                .get(m)
+                .and_then(|e| by_key.get(&key(dsc::unversioned(&e.name))).copied());
             match kind {
                 1111 => scene.camera.pos_model = model,
                 1116 => scene.camera.int_model = model,
@@ -763,8 +840,12 @@ impl Scene {
             if kind != 112 {
                 continue;
             }
-            let a = models_e.get(m).and_then(|e| by_key.get(&key(dsc::unversioned(&e.name))).copied());
-            let b = models_e.get(s).and_then(|e| by_key.get(&key(dsc::unversioned(&e.name))).copied());
+            let a = models_e
+                .get(m)
+                .and_then(|e| by_key.get(&key(dsc::unversioned(&e.name))).copied());
+            let b = models_e
+                .get(s)
+                .and_then(|e| by_key.get(&key(dsc::unversioned(&e.name))).copied());
             if let (Some(a), Some(b)) = (a, b)
                 && scene.models[b].spline.is_some()
                 && scene.models[a].anim.path.is_some()
@@ -791,14 +872,23 @@ struct Ctx<'a> {
 
 impl Loader<'_> {
     /// si_Model init (0x4497e0) for a model and, depth first, its children.
-    fn model(&mut self, m: &dk::Model, ctx: &Ctx, created: &mut Vec<usize>) -> Result<usize, Error> {
-        let element = ctx.index.get(&key(&format!("{}-{}", ctx.prefix, m.name))).copied();
+    fn model(
+        &mut self,
+        m: &dk::Model,
+        ctx: &Ctx,
+        created: &mut Vec<usize>,
+    ) -> Result<usize, Error> {
+        let element = ctx
+            .index
+            .get(&key(&format!("{}-{}", ctx.prefix, m.name)))
+            .copied();
         // Materials: inline ones, then named ones by relation 300.
         let mut mats = Vec::new();
         let mut uv_texture = None;
         let mut add = |me: &mut Self, mat: &dk::Material, el: Option<&str>| -> Result<(), Error> {
             let (i, new) = me.material(mat, el)?;
-            if new && let Some(t) = me.scene.materials[i].texture
+            if new
+                && let Some(t) = me.scene.materials[i].texture
                 && me.scene.textures[t].animated()
             {
                 uv_texture = Some(t);
@@ -867,8 +957,15 @@ impl Loader<'_> {
             && let Some(se) = ctx.shapes_e.get(s)
         {
             let keys = dk::shp(self.files.get(&format!("{}.shp", se.name))?)?;
-            shapes = keys.iter().map(|k| build_mesh(k, &mats, self.scene)).collect();
-            if let Some(r) = ctx.db.relation("SHAPES", "ANIMATION").iter().find(|r| r.0 == s)
+            shapes = keys
+                .iter()
+                .map(|k| build_mesh(k, &mats, self.scene))
+                .collect();
+            if let Some(r) = ctx
+                .db
+                .relation("SHAPES", "ANIMATION")
+                .iter()
+                .find(|r| r.0 == s)
                 && let Some(Some(a)) = ctx.anims.get(r.1)
             {
                 shape_curve = curves(a, 0).get(&8).cloned();
@@ -885,7 +982,11 @@ impl Loader<'_> {
             anim.scale = [c.get(&1).cloned(), c.get(&2).cloned(), c.get(&3).cloned()];
             anim.rot = [c.get(&4).cloned(), c.get(&5).cloned(), c.get(&6).cloned()];
             anim.path = c.get(&7).cloned();
-            anim.pos = [c.get(&139).cloned(), c.get(&140).cloned(), c.get(&141).cloned()];
+            anim.pos = [
+                c.get(&139).cloned(),
+                c.get(&140).cloned(),
+                c.get(&141).cloned(),
+            ];
         }
         anim.shape = shape_curve;
         let model = Model {
@@ -981,7 +1082,11 @@ fn planar_basis(m: &Mesh) -> [[f32; 3]; 4] {
     ];
     let norm = |x: [f32; 3]| {
         let l = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
-        if l.to_bits() < 0x38d1_b718 { [0.0; 3] } else { [x[0] / l, x[1] / l, x[2] / l] }
+        if l.to_bits() < 0x38d1_b718 {
+            [0.0; 3]
+        } else {
+            [x[0] / l, x[1] / l, x[2] / l]
+        }
     };
     [norm(a), norm(n), norm(b), p0]
 }
@@ -993,8 +1098,16 @@ pub fn srt_rows(rot: [f32; 3], scale: [f32; 3]) -> [[f32; 3]; 3] {
     let (sb, cb) = (rot[1] * d).sin_cos();
     let (sc, cc) = (rot[2] * d).sin_cos();
     [
-        [scale[0] * cb * cc, (sa * sb * cc + ca * sc) * scale[0], (-ca * sb * cc + sa * sc) * scale[0]],
-        [-cb * sc * scale[1], (ca * cc - sa * sb * sc) * scale[1], (sa * cc + ca * sb * sc) * scale[1]],
+        [
+            scale[0] * cb * cc,
+            (sa * sb * cc + ca * sc) * scale[0],
+            (-ca * sb * cc + sa * sc) * scale[0],
+        ],
+        [
+            -cb * sc * scale[1],
+            (ca * cc - sa * sb * sc) * scale[1],
+            (sa * cc + ca * sb * sc) * scale[1],
+        ],
         [sb * scale[2], -sa * cb * scale[2], ca * cb * scale[2]],
     ]
 }
@@ -1042,11 +1155,16 @@ impl Scene {
         let mut w = [[0.0f32; 3]; 4];
         for r in 0..3 {
             for c in 0..3 {
-                w[r][c] = local[r][0] * parent[0][c] + local[r][1] * parent[1][c] + local[r][2] * parent[2][c];
+                w[r][c] = local[r][0] * parent[0][c]
+                    + local[r][1] * parent[1][c]
+                    + local[r][2] * parent[2][c];
             }
         }
         for c in 0..3 {
-            w[3][c] = m.trans[0] * parent[0][c] + m.trans[1] * parent[1][c] + m.trans[2] * parent[2][c] + parent[3][c];
+            w[3][c] = m.trans[0] * parent[0][c]
+                + m.trans[1] * parent[1][c]
+                + m.trans[2] * parent[2][c]
+                + parent[3][c];
         }
         m.world = w;
         if let Some(tx) = m.uv_texture {
@@ -1103,7 +1221,11 @@ impl Scene {
         }
         let norm = |x: [f32; 3]| {
             let l = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
-            if l.to_bits() < 0x38d1_b718 { [0.0; 3] } else { [x[0] / l, x[1] / l, x[2] / l] }
+            if l.to_bits() < 0x38d1_b718 {
+                [0.0; 3]
+            } else {
+                [x[0] / l, x[1] / l, x[2] / l]
+            }
         };
         let f = norm([c.at[0] - c.eye[0], c.at[1] - c.eye[1], c.at[2] - c.eye[2]]);
         let r = norm([f[2], 0.0, -f[0]]);

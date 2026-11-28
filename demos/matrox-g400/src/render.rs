@@ -65,7 +65,8 @@ impl View {
         }
         for c in 0..3 {
             let t = w[3][0] * b[c][0] + w[3][1] * b[c][1] + w[3][2] * b[c][2];
-            self.m[3][c] = t - (b[c][1] * self.eye[1] + b[c][0] * self.eye[0] + b[c][2] * self.eye[2]);
+            self.m[3][c] =
+                t - (b[c][1] * self.eye[1] + b[c][0] * self.eye[0] + b[c][2] * self.eye[2]);
         }
     }
 
@@ -130,7 +131,11 @@ pub fn visible(b: &Batch, idx: &[u16], cull: Option<bool>) -> Vec<u16> {
             let (p0, p1, p2) = (b.v[a].pos, b.v[bb].pos, b.v[c].pos);
             let cross = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
             // DAT_004b9ec0: the sign bit kept is the inverse of the mode's.
-            let keep = if normal { cross.to_bits() >> 31 == 1 } else { cross.to_bits() >> 31 == 0 };
+            let keep = if normal {
+                cross.to_bits() >> 31 == 1
+            } else {
+                cross.to_bits() >> 31 == 0
+            };
             if !keep {
                 continue;
             }
@@ -189,18 +194,28 @@ pub fn draw_model(
             let l = &scene.lights[li];
             let lp = View::to_local(&m.world, l.pos);
             let c = mesh.center;
-            let d = ((c[1] - lp[1]).powi(2) + (c[0] - lp[0]).powi(2) + (c[2] - lp[2]).powi(2)).sqrt();
+            let d =
+                ((c[1] - lp[1]).powi(2) + (c[0] - lp[0]).powi(2) + (c[2] - lp[2]).powi(2)).sqrt();
             if d - mesh.radius - l.outer < 0.0 {
-                near.push(LocalLight { pos: lp, color: l.color, inv_outer: l.inv_outer });
+                near.push(LocalLight {
+                    pos: lp,
+                    color: l.color,
+                    inv_outer: l.inv_outer,
+                });
             }
         }
     }
     let bump_light = m.bump_light.filter(|_| scene.config.bumpmapping);
     let bumpy = bump_light.is_some()
-        && mesh.groups.iter().any(|(s, i)| !i.is_empty() && scene.materials[m.materials[*s]].flags & scene::BUMP != 0);
+        && mesh.groups.iter().any(|(s, i)| {
+            !i.is_empty() && scene.materials[m.materials[*s]].flags & scene::BUMP != 0
+        });
     // Transform (0x44e5d0) or, for bump models, transform with a second, planar uv set
     // facing the light (0x44e8c0).
-    let mut b = Batch { v: Vec::with_capacity(mesh.vertices.len()), flags: Vec::with_capacity(mesh.vertices.len()) };
+    let mut b = Batch {
+        v: Vec::with_capacity(mesh.vertices.len()),
+        flags: Vec::with_capacity(mesh.vertices.len()),
+    };
     let (mut ku, mut kv, mut kd) = (0.0, 0.0, 0.0);
     let basis = m.bump_basis;
     if bumpy && let Some(li) = bump_light {
@@ -221,7 +236,13 @@ pub fn draw_model(
     }
     for v in &mesh.vertices {
         let (pos, f) = view.project(v.p);
-        let mut tl = Vertex { pos, normal: [0.0; 3], diffuse: v.color, specular: 0, uv: [[0.0; 2]; d3d::STAGES] };
+        let mut tl = Vertex {
+            pos,
+            normal: [0.0; 3],
+            diffuse: v.color,
+            specular: 0,
+            uv: [[0.0; 2]; d3d::STAGES],
+        };
         tl.uv[0] = [m.uv[0] + v.uv[0], m.uv[1] + v.uv[1]];
         if bumpy {
             let o = basis[3];
@@ -249,7 +270,11 @@ pub fn draw_model(
             continue;
         }
         let mat = &scene.materials[m.materials[*slot]];
-        let cull = if bumpy || !cpu_cull || mat.flags & scene::TWO_SIDED != 0 { None } else { Some(normal) };
+        let cull = if bumpy || !cpu_cull || mat.flags & scene::TWO_SIDED != 0 {
+            None
+        } else {
+            Some(normal)
+        };
         let list = visible(&b, idx, cull);
         if !bumpy {
             for &i in &list {
@@ -270,7 +295,14 @@ pub fn draw_model(
         any = true;
         let tex = |t: Option<usize>| t.map(|t| gpu.tex[t]);
         if bumpy {
-            bump_stages(dev, gpu, scene, mat, Some(m.bump_light) == Some(scene.bumpchest), scene.time);
+            bump_stages(
+                dev,
+                gpu,
+                scene,
+                mat,
+                Some(m.bump_light) == Some(scene.bumpchest),
+                scene.time,
+            );
             dev.draw(d3d::TRIANGLELIST, 0x244, Source::Data(&b.v), Some(&list));
             // 0x44e260
             dev.set_texture_stage_state(0, d3d::COLOROP, 5);
@@ -318,7 +350,14 @@ pub fn draw_model(
 
 /// The bump stages (0x44e000): base texture, then the bump map lighting the environment
 /// picture by luminance, the environment picture brightened four times.
-fn bump_stages(dev: &mut Device, gpu: &Gpu, scene: &Scene, mat: &scene::Material, chest: bool, t: f32) {
+fn bump_stages(
+    dev: &mut Device,
+    gpu: &Gpu,
+    scene: &Scene,
+    mat: &scene::Material,
+    chest: bool,
+    t: f32,
+) {
     let (Some(base), Some(bump), Some(env)) = (mat.texture, mat.bump, mat.envmap) else {
         return;
     };
@@ -369,8 +408,18 @@ pub fn background(dev: &mut Device, view: &View) {
     dev.set_texture(0, None);
     dev.set_render_state(d3d::ZFUNC, 8);
     let v = |x: f32, y: f32| Vertex::screen(x, y, 0.999, 0.001).color(0xff00_0000);
-    let q = [v(0.0, 0.0), v(view.w, 0.0), v(view.w, view.h), v(0.0, view.h)];
-    dev.draw(d3d::TRIANGLELIST, 0x1c4, Source::Data(&q), Some(&[0, 1, 2, 0, 2, 3]));
+    let q = [
+        v(0.0, 0.0),
+        v(view.w, 0.0),
+        v(view.w, view.h),
+        v(0.0, view.h),
+    ];
+    dev.draw(
+        d3d::TRIANGLELIST,
+        0x1c4,
+        Source::Data(&q),
+        Some(&[0, 1, 2, 0, 2, 3]),
+    );
 }
 
 /// Shape animation (0x449550): positions between two shape keys, written into the mesh.
@@ -385,7 +434,9 @@ pub fn shape(mesh: &mut scene::Mesh, shapes: &[scene::Mesh], x: f32) {
     let t = x - (f % n) as f32;
     let g = 1.0 - t;
     for (i, v) in mesh.vertices.iter_mut().enumerate() {
-        let (Some(pa), Some(pb)) = (a.vertices.get(i), b.vertices.get(i)) else { break };
+        let (Some(pa), Some(pb)) = (a.vertices.get(i), b.vertices.get(i)) else {
+            break;
+        };
         for k in 0..3 {
             v.p[k] = g * pa.p[k] + t * pb.p[k];
         }

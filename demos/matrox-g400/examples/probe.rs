@@ -17,16 +17,24 @@ fn main() -> Result<(), Error> {
             "cam" => dk::cam(d).map(|c| format!("{c:?}")),
             "ani" => dk::ani(d).map(|a| format!("{} {} curves", a.kind, a.curves.len())),
             "dsc" => dsc::Scene::read(&String::from_utf8_lossy(d)).map(|s| {
-                format!("{} chapters {} relation lists", s.chapters.len(), s.relations.len())
+                format!(
+                    "{} chapters {} relation lists",
+                    s.chapters.len(),
+                    s.relations.len()
+                )
             }),
-            "pic" | "iff" | "tga" => image::read(&name, d).map(|i| format!("{}x{}", i.width, i.height)),
+            "pic" | "iff" | "tga" => {
+                image::read(&name, d).map(|i| format!("{}x{}", i.width, i.height))
+            }
             _ => continue,
         };
         let e = counts.entry(ext).or_default();
         match r {
             Ok(s) => {
                 e.0 += 1;
-                if std::env::var_os("VERBOSE").is_some() || matches!(name.rsplit('.').next(), Some("lig" | "cam")) {
+                if std::env::var_os("VERBOSE").is_some()
+                    || matches!(name.rsplit('.').next(), Some("lig" | "cam"))
+                {
                     println!("{name}: {s}");
                 }
             }

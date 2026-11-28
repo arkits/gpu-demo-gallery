@@ -67,7 +67,11 @@ fn norm(v: [f32; 3]) -> Option<[f32; 3]> {
     if l < 1e-4 {
         return None;
     }
-    Some(if (l - 1.0).abs() > 1e-4 { v.map(|c| c / l) } else { v })
+    Some(if (l - 1.0).abs() > 1e-4 {
+        v.map(|c| c / l)
+    } else {
+        v
+    })
 }
 
 /// The values si_Particle gives each system.
@@ -91,21 +95,177 @@ struct Setup {
 }
 
 const SETUPS: [Setup; 9] = [
-    Setup { kind: 1, max: 120, gravity: 0.05, force2: None, pos: [-2.88, 1.5, -7.0], spread: 180.0, rate: 3.0, speed: 0.0, speed_var: 0.0, radius: 0.1, life: 6.0, life_var: 0.5, turn: -0.785_398_2, on: true, dest: 2, file: "fairyhalo1.tga" },
-    Setup { kind: 2, max: 50, gravity: 0.05, force2: None, pos: [-2.88, 1.5, -7.0], spread: 180.0, rate: 1.0, speed: 0.0, speed_var: 0.0, radius: 0.1, life: 6.0, life_var: 0.5, turn: -0.785_398_2, on: true, dest: 2, file: "fairyhalo2.tga" },
-    Setup { kind: 3, max: 60, gravity: 0.0, force2: Some(([0.707_106_77, 0.0, -0.707_106_77], 0.1)), pos: [9.94, 4.68, -7.72], spread: 30.0, rate: 3.0, speed: 0.3, speed_var: 0.2, radius: 0.2, life: 16.0, life_var: 1.0, turn: -0.785_398_2, on: true, dest: 4, file: "smoke.tga" },
-    Setup { kind: 4, max: 15, gravity: 1.0, force2: None, pos: [-2.88, -0.14, -13.7], spread: 60.0, rate: 8.0, speed: 0.6, speed_var: 0.2, radius: 0.2, life: 1.0, life_var: 0.25, turn: -0.785_398_2, on: true, dest: 4, file: "water.tga" },
-    Setup { kind: 5, max: 150, gravity: 6.0, force2: None, pos: [-2.88, -0.14, -13.7], spread: 100.0, rate: 60.0, speed: 2.0, speed_var: 0.2, radius: 0.2, life: 0.8, life_var: 0.1, turn: -0.471_238_94, on: true, dest: 4, file: "splash.tga" },
-    Setup { kind: 6, max: 300, gravity: 0.0, force2: None, pos: [10.32, 0.33, -7.7], spread: 25.0, rate: 120.0, speed: 0.5, speed_var: 0.1, radius: 0.8, life: 1.8, life_var: 0.3, turn: -0.785_398_2, on: true, dest: 2, file: "fire.tga" },
-    Setup { kind: 7, max: 100, gravity: 1.1, force2: None, pos: [8.2, -0.3, 7.1], spread: 25.0, rate: 100.0, speed: 2.5, speed_var: 0.4, radius: 0.5, life: 4.0, life_var: 0.1, turn: -0.785_398_2, on: false, dest: 2, file: "mushroom.tga" },
-    Setup { kind: 8, max: 30, gravity: 3.0, force2: None, pos: [-10.0, 1.5, 0.0], spread: 180.0, rate: 50.0, speed: 0.2, speed_var: 0.0, radius: 0.05, life: 0.2, life_var: 0.0, turn: -0.785_398_2, on: true, dest: 2, file: "magic.tga" },
-    Setup { kind: 9, max: 200, gravity: 0.05, force2: None, pos: [-10.0, 1.5, 0.0], spread: 180.0, rate: 100.0, speed: 0.0, speed_var: 0.0, radius: 0.1, life: 1.5, life_var: 0.2, turn: -0.785_398_2, on: true, dest: 2, file: "magic2.tga" },
+    Setup {
+        kind: 1,
+        max: 120,
+        gravity: 0.05,
+        force2: None,
+        pos: [-2.88, 1.5, -7.0],
+        spread: 180.0,
+        rate: 3.0,
+        speed: 0.0,
+        speed_var: 0.0,
+        radius: 0.1,
+        life: 6.0,
+        life_var: 0.5,
+        turn: -0.785_398_2,
+        on: true,
+        dest: 2,
+        file: "fairyhalo1.tga",
+    },
+    Setup {
+        kind: 2,
+        max: 50,
+        gravity: 0.05,
+        force2: None,
+        pos: [-2.88, 1.5, -7.0],
+        spread: 180.0,
+        rate: 1.0,
+        speed: 0.0,
+        speed_var: 0.0,
+        radius: 0.1,
+        life: 6.0,
+        life_var: 0.5,
+        turn: -0.785_398_2,
+        on: true,
+        dest: 2,
+        file: "fairyhalo2.tga",
+    },
+    Setup {
+        kind: 3,
+        max: 60,
+        gravity: 0.0,
+        force2: Some(([0.707_106_77, 0.0, -0.707_106_77], 0.1)),
+        pos: [9.94, 4.68, -7.72],
+        spread: 30.0,
+        rate: 3.0,
+        speed: 0.3,
+        speed_var: 0.2,
+        radius: 0.2,
+        life: 16.0,
+        life_var: 1.0,
+        turn: -0.785_398_2,
+        on: true,
+        dest: 4,
+        file: "smoke.tga",
+    },
+    Setup {
+        kind: 4,
+        max: 15,
+        gravity: 1.0,
+        force2: None,
+        pos: [-2.88, -0.14, -13.7],
+        spread: 60.0,
+        rate: 8.0,
+        speed: 0.6,
+        speed_var: 0.2,
+        radius: 0.2,
+        life: 1.0,
+        life_var: 0.25,
+        turn: -0.785_398_2,
+        on: true,
+        dest: 4,
+        file: "water.tga",
+    },
+    Setup {
+        kind: 5,
+        max: 150,
+        gravity: 6.0,
+        force2: None,
+        pos: [-2.88, -0.14, -13.7],
+        spread: 100.0,
+        rate: 60.0,
+        speed: 2.0,
+        speed_var: 0.2,
+        radius: 0.2,
+        life: 0.8,
+        life_var: 0.1,
+        turn: -0.471_238_94,
+        on: true,
+        dest: 4,
+        file: "splash.tga",
+    },
+    Setup {
+        kind: 6,
+        max: 300,
+        gravity: 0.0,
+        force2: None,
+        pos: [10.32, 0.33, -7.7],
+        spread: 25.0,
+        rate: 120.0,
+        speed: 0.5,
+        speed_var: 0.1,
+        radius: 0.8,
+        life: 1.8,
+        life_var: 0.3,
+        turn: -0.785_398_2,
+        on: true,
+        dest: 2,
+        file: "fire.tga",
+    },
+    Setup {
+        kind: 7,
+        max: 100,
+        gravity: 1.1,
+        force2: None,
+        pos: [8.2, -0.3, 7.1],
+        spread: 25.0,
+        rate: 100.0,
+        speed: 2.5,
+        speed_var: 0.4,
+        radius: 0.5,
+        life: 4.0,
+        life_var: 0.1,
+        turn: -0.785_398_2,
+        on: false,
+        dest: 2,
+        file: "mushroom.tga",
+    },
+    Setup {
+        kind: 8,
+        max: 30,
+        gravity: 3.0,
+        force2: None,
+        pos: [-10.0, 1.5, 0.0],
+        spread: 180.0,
+        rate: 50.0,
+        speed: 0.2,
+        speed_var: 0.0,
+        radius: 0.05,
+        life: 0.2,
+        life_var: 0.0,
+        turn: -0.785_398_2,
+        on: true,
+        dest: 2,
+        file: "magic.tga",
+    },
+    Setup {
+        kind: 9,
+        max: 200,
+        gravity: 0.05,
+        force2: None,
+        pos: [-10.0, 1.5, 0.0],
+        spread: 180.0,
+        rate: 100.0,
+        speed: 0.0,
+        speed_var: 0.0,
+        radius: 0.1,
+        life: 1.5,
+        life_var: 0.2,
+        turn: -0.785_398_2,
+        on: true,
+        dest: 2,
+        file: "magic2.tga",
+    },
 ];
 
 impl System {
     fn new(s: &Setup) -> Self {
         let max = s.max.clamp(10, 500);
-        let (c, sn) = (f64::from(s.turn).cos() as f32, f64::from(s.turn).sin() as f32);
+        let (c, sn) = (
+            f64::from(s.turn).cos() as f32,
+            f64::from(s.turn).sin() as f32,
+        );
         // Identity turned by 0x439e60 (rows 1 and 2 mix).
         let r1 = [0.0, c, sn];
         let r2 = [0.0, -sn, c];
@@ -294,7 +454,11 @@ impl System {
         let (r, g, b);
         match self.kind {
             1 => {
-                let base = if c < 0.5 { 255 } else { ftol((1.0 - c) * 510.0) } as f32;
+                let base = if c < 0.5 {
+                    255
+                } else {
+                    ftol((1.0 - c) * 510.0)
+                } as f32;
                 let v20 = rng.unit() * base * 0.4;
                 let b2 = base * 0.35;
                 r = ftol(rng.unit() * b2 + v20);
@@ -313,7 +477,11 @@ impl System {
                 b = ftol(rng.unit() * v20 + v10);
             }
             3 => {
-                let f = if c < 0.25 { c * 1000.0 } else { (1.0 - c) * 340.0 };
+                let f = if c < 0.25 {
+                    c * 1000.0
+                } else {
+                    (1.0 - c) * 340.0
+                };
                 let v = ftol((rng.unit() * 0.2 + 0.8) * f * 0.7);
                 (r, g, b) = (v, v, v);
             }
@@ -355,7 +523,11 @@ impl System {
             }
             8 => (r, g, b) = (0x46, 0x46, 0x78),
             _ => {
-                let base = if c < 0.5 { 255 } else { ftol((1.0 - c) * 510.0) } as f32;
+                let base = if c < 0.5 {
+                    255
+                } else {
+                    ftol((1.0 - c) * 510.0)
+                } as f32;
                 let v = ftol(rng.unit() * base * 0.4);
                 r = v;
                 g = v;
@@ -406,7 +578,8 @@ impl Particles {
         let old = self.systems[1].pos;
         self.systems[0].pos = at;
         self.systems[1].pos = at;
-        let d = ((at[0] - old[0]).powi(2) + (at[1] - old[1]).powi(2) + (at[2] - old[2]).powi(2)).sqrt();
+        let d =
+            ((at[0] - old[0]).powi(2) + (at[1] - old[1]).powi(2) + (at[2] - old[2]).powi(2)).sqrt();
         let set = |s: &mut System, r: f32| s.rate = if r < 0.01 { 0.0 } else { r };
         if d < 0.05 {
             set(&mut self.systems[0], d * 600.0);

@@ -17,10 +17,10 @@ cd "$(dirname "$0")/.."
 G400_DATA=${G400_DATA:-$PWD/data}
 export G400_DATA
 OUT=target/devtest
-PORT=8132
+PORT=8147
 mkdir -p "$OUT"
 # Seconds and keys of the moments that `compare` looks at.
-STILLS="2: 20: 30.4: 60: 140: 180:"
+STILLS="5: 28: 63: 112: 0:menu"
 
 need_data() {
   [ -d "$G400_DATA" ] || { echo "demo not found: $G400_DATA" >&2; exit 1; }

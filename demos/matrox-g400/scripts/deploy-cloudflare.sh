@@ -16,7 +16,8 @@ sh scripts/pack.sh target/package/matrox-g400.xz
 rm -rf "$site"
 mkdir -p "$site/local"
 cp -R dist/pkg dist/index.html "$site/"
-cp target/package/assets.json target/package/*.part target/package/*.flac "$site/local/"
+for f in $(python3 -c "import json;print(' '.join(json.load(open('target/package/assets.json'))['files']))"); do cp "target/package/$f" "$site/local/"; done
+cp target/package/assets.json target/package/*.flac "$site/local/"
 # Without this, Pages answers unknown paths with index.html.
 echo '<!doctype html><title>Not found</title><p>Not found.' > "$site/404.html"
 cat > "$site/_headers" <<'H'

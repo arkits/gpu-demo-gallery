@@ -19,7 +19,10 @@ fn main() -> Result<(), Error> {
         dev.finish(&gpu, &mut enc, &target.create_view(&Default::default()));
         gpu.queue.submit([enc.finish()]);
         let rgba = gpu.read(&target);
-        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let rgb: Vec<u8> = rgba
+            .chunks_exact(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
         let out = format!("{}/{t}.png", args[1]);
         let mut png = png::Encoder::new(std::fs::File::create(&out)?, size.0, size.1);
         png.set_color(png::ColorType::Rgb);

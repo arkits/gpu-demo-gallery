@@ -7,9 +7,8 @@ import sys
 archive = Path(sys.argv[1])
 limit = 24 * 1024 * 1024
 size = archive.stat().st_size
-files = [archive.name]
-if size > limit:
-    files = []
+files = []
+if True:
     with archive.open("rb") as source:
         for index in range((size + limit - 1) // limit):
             part = archive.with_name(f"{archive.stem}-{index:02}.part")

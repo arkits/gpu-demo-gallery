@@ -84,7 +84,9 @@ pub fn key_magenta(i: Image) -> Image {
 /// uncompressed, run-length or mixed. Also whether it has an alpha channel.
 pub fn pic(d: &[u8]) -> Result<(Image, bool), Error> {
     let be16 = |o: usize| -> Result<u16, Error> {
-        Ok(u16::from_be_bytes(d.get(o..o + 2).ok_or("cut short")?.try_into()?))
+        Ok(u16::from_be_bytes(
+            d.get(o..o + 2).ok_or("cut short")?.try_into()?,
+        ))
     };
     if d.get(88..92) != Some(b"PICT") {
         return Err("not a picture".into());

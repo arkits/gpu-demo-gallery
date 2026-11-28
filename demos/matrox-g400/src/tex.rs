@@ -12,7 +12,12 @@ fn reduce(class: Class, p: [u8; 4]) -> [u8; 4] {
     let [r, g, b, a] = p;
     match class {
         Class::Picture => [r & 0xf8, g & 0xfc, b & 0xf8, 255],
-        Class::Opaque => [r & 0xf8, g & 0xf8, b & 0xf8, if a & 0x80 != 0 { 255 } else { 0 }],
+        Class::Opaque => [
+            r & 0xf8,
+            g & 0xf8,
+            b & 0xf8,
+            if a & 0x80 != 0 { 255 } else { 0 },
+        ],
         Class::Alpha => [r & 0xf0, g & 0xf0, b & 0xf0, a & 0xf0],
         Class::Bump => p,
     }
@@ -68,7 +73,11 @@ pub fn levels(image: &Image, class: Class) -> Vec<Image> {
     let mut out = Vec::new();
     let mut shift = 0;
     loop {
-        let l = if shift == 0 { base.clone() } else { level(&base, shift).map(|p| reduce(class, p)) };
+        let l = if shift == 0 {
+            base.clone()
+        } else {
+            level(&base, shift).map(|p| reduce(class, p))
+        };
         let done = l.width == 1 && l.height == 1;
         out.push(l.map(|p| widen(class, p)));
         if done {
@@ -105,10 +114,19 @@ pub fn upload_bump(gpu: &Gpu, dev: &mut Device, w: u32, h: u32, d: &[[i8; 2]]) -
                 }
                 let sh = 2 * shift;
                 let (u, v) = ((su >> sh) as i8, (sv >> sh) as i8);
-                rgba.extend([(i32::from(u) + 128) as u8, (i32::from(v) + 128) as u8, 255, 255]);
+                rgba.extend([
+                    (i32::from(u) + 128) as u8,
+                    (i32::from(v) + 128) as u8,
+                    255,
+                    255,
+                ]);
             }
         }
-        levels.push(Image { width: lw, height: lh, rgba });
+        levels.push(Image {
+            width: lw,
+            height: lh,
+            rgba,
+        });
         if lw == 1 && lh == 1 {
             break;
         }
