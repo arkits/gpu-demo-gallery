@@ -16,3 +16,10 @@ pub mod args;
 pub mod camera;
 pub mod demo;
 pub mod scene;
+pub mod random;
+pub mod state;
+mod player;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+pub use player::Player;

@@ -37,7 +37,7 @@ impl Files {
     }
 
     /// Paths of the presets, sorted as `FindFirstFile` lists them on NTFS
-    /// (case-insensitive order).
+    /// (names compared upper-cased).
     pub fn presets(&self) -> Vec<String> {
         let mut v: Vec<String> = self
             .0
@@ -45,7 +45,7 @@ impl Files {
             .filter(|k| k.starts_with("presets/") && k.ends_with(".roc"))
             .cloned()
             .collect();
-        v.sort();
+        v.sort_by_key(|k| k.to_ascii_uppercase());
         v
     }
 

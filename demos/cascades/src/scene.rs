@@ -17,7 +17,9 @@ pub fn maya(rotation: [f32; 3], scale: [f32; 3], translation: [f32; 3]) -> Mat4 
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub seeds: [u32; 64],
-    pub blob_rot: [[f32; 3]; 3],
+    /// blobNoiseCoordXform1..3: translations (presets' MTX); the rotations are
+    /// rock.nma's.
+    pub blob_trans: [[f32; 3]; 3],
     pub bkg_rot: [[f32; 3]; 3],
     pub bkg_trans: [[f32; 3]; 3],
     /// 1-based lichen numbers and planar texture scales.
@@ -36,7 +38,7 @@ impl Scene {
     pub fn from_preset(p: &Preset, grid: u32) -> Self {
         Self {
             seeds: p.seeds,
-            blob_rot: p.blob_rot,
+            blob_trans: p.blob_rot,
             bkg_rot: p.bkg_rot,
             bkg_trans: p.bkg_trans,
             lichen: p.lichen,
@@ -88,8 +90,10 @@ impl Scene {
         self.prewarp.clone().map(|x| maya(x.rotation, x.scale, x.translation))
     }
 
+    /// blobNoiseCoordXform1: rotation 73 -21 34 degrees (rock.nma).
     pub fn blob_xform1(&self) -> Mat4 {
-        maya(self.blob_rot[0], [1.0; 3], [0.0; 3])
+        let r = [73.0f32, -21.0, 34.0].map(f32::to_radians);
+        maya(r, [1.0; 3], self.blob_trans[0])
     }
 
     pub fn bkg_xforms(&self) -> [Mat4; 3] {

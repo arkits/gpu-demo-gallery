@@ -17,9 +17,13 @@ fn main() -> Result<(), Error> {
     let gpu = pollster::block_on(Gpu::from_adapter(&adapter))?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut demo = Demo::new(&gpu, &files, format)?;
-    let name = demo.presets().iter().find(|p| p.contains(preset.as_str())).cloned().ok_or("no such preset")?;
-    demo.load_preset(&files, &name)?;
-    demo.build_limit = 16;
+    demo.build_limit = Some(16);
+    demo.show_overlays = false;
+    demo.step(&files, 0.0)?;
+    if preset != "random" {
+        let name = demo.presets().iter().find(|p| p.contains(preset.as_str())).cloned().ok_or("no such preset")?;
+        demo.load_preset(&files, &name)?;
+    }
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -31,8 +35,10 @@ fn main() -> Result<(), Error> {
         view_formats: &[],
     });
     let view = target.create_view(&Default::default());
-    for _ in 0..frames {
-        demo.step(1.0 / 60.0);
+    for i in 0..frames {
+        if i > 0 {
+            demo.step(&files, f64::from(i) / 60.0)?;
+        }
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         demo.draw(&gpu, &files, &mut enc, &view, (w, h))?;
         gpu.queue.submit([enc.finish()]);

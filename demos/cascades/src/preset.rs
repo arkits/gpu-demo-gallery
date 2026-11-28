@@ -20,7 +20,7 @@ pub struct Emitter {
 pub struct Preset {
     pub version: u32,
     pub seeds: [u32; 64],
-    /// blobNoiseCoordXform1..3 rotations.
+    /// blobNoiseCoordXform1..3 translations (0x426f10 writes +0xf4).
     pub blob_rot: [[f32; 3]; 3],
     /// bkgNoiseCoordXform1..3 rotations and translations.
     pub bkg_rot: [[f32; 3]; 3],

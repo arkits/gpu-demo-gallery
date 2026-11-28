@@ -5,7 +5,6 @@ use glam::Vec3;
 
 use crate::Error;
 use crate::args::Args;
-use crate::camera::Camera;
 use crate::data::Files;
 use crate::gpu::{Gpu, Samplers};
 use crate::image;
@@ -15,12 +14,16 @@ use crate::render::{FrameIn, Lichens, Overlay, OverlayKind, Renderer, Sliders};
 use crate::rock::{Rock, RockCB};
 use crate::scene::Scene;
 use crate::slices::Slices;
+use crate::state::{Event, State};
+use crate::{random, rng};
 
 pub struct Demo {
     pub args: Args,
     scene_nma: Node,
     pub scene: Scene,
-    pub camera: Camera,
+    pub st: State,
+    /// Entropy for the seeds the original took from the performance counter.
+    entropy: u64,
     slices: Slices,
     samplers: Samplers,
     rock: Rock,
@@ -30,13 +33,13 @@ pub struct Demo {
     pub sliders: Sliders,
     lights_dirty: bool,
     field_dirty: bool,
-    /// Animated (pausable) and real time, seconds.
-    pub anim_time: f64,
-    pub real_time: f64,
-    pub brightness: f32,
     files_presets: Vec<String>,
-    /// Frames left to keep building at full speed (tests).
-    pub build_limit: i32,
+    /// Slices built a frame, if set (tests).
+    pub build_limit: Option<i32>,
+    /// Draw the help pictures and logo.
+    pub show_overlays: bool,
+    sounds: Vec<&'static str>,
+    levels: [f32; 5],
 }
 
 fn find_slider(sliders: &Node, name: &str) -> f32 {
@@ -140,11 +143,12 @@ impl Demo {
         let first = presets.first().ok_or("no presets")?.clone();
         let p = Preset::read(files.get(&first)?)?;
         let scene = Scene::from_preset(&p, grid as u32);
-        let mut d = Self {
+        let d = Self {
             args,
             scene_nma,
             scene,
-            camera: Camera::default(),
+            st: State::new(),
+            entropy: 0x9e3779b97f4a7c15,
             slices: Slices::new(grid, ring, depth),
             samplers,
             rock,
@@ -154,14 +158,96 @@ impl Demo {
             sliders,
             lights_dirty: true,
             field_dirty: true,
-            anim_time: 0.0,
-            real_time: 0.0,
-            brightness: 1.0,
             files_presets: presets,
-            build_limit: 3,
+            build_limit: None,
+            show_overlays: true,
+            sounds: Vec::new(),
+            levels: [0.0; 5],
         };
-        d.load_preset(files, &first)?;
         Ok(d)
+    }
+
+    /// Mixes in outside randomness (the original seeded from the clock and the
+    /// performance counter).
+    pub fn seed(&mut self, e: u64) {
+        self.entropy ^= e.wrapping_mul(0x9e3779b97f4a7c15);
+    }
+
+    fn entropy16(&mut self) -> u32 {
+        self.entropy ^= self.entropy << 13;
+        self.entropy ^= self.entropy >> 7;
+        self.entropy ^= self.entropy << 17;
+        (self.entropy >> 20) as u32 & 0x7fff
+    }
+
+    /// 0x426b50 ('g'): new rock, new seeds, noise transforms.
+    pub fn new_geometry(&mut self) {
+        let grid = self.slices.grid as u32;
+        let (field, octave, prewarp) = random::geometry(grid, &mut self.st.rand);
+        let t = self.entropy16();
+        self.st.rand.srand(t);
+        let mut seeds = [0u32; 64];
+        for s in &mut seeds {
+            let _ = self.st.rand.next();
+            let q = self.entropy16();
+            *s = rng::scramble(q & 0x7fff ^ (q >> 15) & 0x7fff);
+        }
+        let _ = rng::table(&seeds, &mut self.st.rand);
+        self.scene.blob_trans = random::blob_translations(&mut self.st.rand);
+        let (rot, trans) = random::bkg_xforms(&mut self.st.rand);
+        self.scene.bkg_rot = rot;
+        self.scene.bkg_trans = trans;
+        self.scene.seeds = seeds;
+        self.scene.field = field;
+        self.scene.octave = octave;
+        self.scene.prewarp = prewarp;
+        self.rock_reset();
+    }
+
+    /// 0x404530's tail: the rock is rebuilt from scratch.
+    fn rock_reset(&mut self) {
+        self.slices.reset();
+        self.field_dirty = true;
+        self.st.emitter_timer = 5.0;
+    }
+
+    /// 0x425010 ('t'): three lichens for a random motif.
+    pub fn new_textures(&mut self) {
+        let old = self.scene.lichen[0];
+        let (l, p) = random::textures(&self.args, old, None, &mut self.st.rand);
+        self.scene.lichen = l;
+        self.scene.planar = p;
+    }
+
+    /// 0x4239e0 ('l'): three random lights.
+    pub fn new_lights(&mut self, vivid: bool) {
+        let (c, d) = random::lights(vivid, &mut self.st.rand);
+        self.scene.light_col = c;
+        self.scene.light_dir = d;
+        self.scene.light_angle = 0.0;
+        self.lights_dirty = true;
+    }
+
+    /// 0x427e10: a preset, numbered or at random (0x427d10).
+    pub fn preset(&mut self, files: &Files, which: Option<i32>, stop: bool) -> Result<(), Error> {
+        let name = match which {
+            Some(n) => format!("presets/{n:08}.roc"),
+            None => {
+                let n = self.files_presets.len() as i32;
+                if n == 0 {
+                    return Ok(());
+                }
+                let k = self.st.rand.next() % n;
+                self.files_presets[k as usize].clone()
+            }
+        };
+        if !files.has(&name) {
+            return Ok(());
+        }
+        if stop {
+            self.st.autopilot_off(true);
+        }
+        self.load_preset(files, &name)
     }
 
     pub fn presets(&self) -> &[String] {
@@ -172,14 +258,18 @@ impl Demo {
         let p = Preset::read(files.get(name)?)?;
         let grid = self.slices.grid as u32;
         self.scene = Scene::from_preset(&p, grid);
-        self.camera.distance = p.cam[0];
-        self.camera.yaw = p.cam[1];
-        self.camera.pitch = p.cam[2];
-        self.camera.look_at = Vec3::new(p.cam[3], p.cam[4], p.cam[5]);
-        self.camera.spin = [0.0; 2];
-        self.slices.reset();
-        self.field_dirty = true;
+        let c = &mut self.st.camera;
+        c.distance = p.cam[0];
+        c.yaw = p.cam[1];
+        c.pitch = p.cam[2];
+        c.look_at = Vec3::new(p.cam[3], p.cam[4], p.cam[5]);
+        c.spin = [0.0; 2];
+        self.st.look_target = c.look_at;
+        self.rock_reset();
         self.lights_dirty = true;
+        if self.st.auto {
+            self.st.resume_blend();
+        }
         Ok(())
     }
 
@@ -226,15 +316,48 @@ impl Demo {
         Ok(())
     }
 
-    pub fn step(&mut self, dt: f64) {
-        self.anim_time += dt;
-        self.real_time += dt;
+    /// One frame of behaviour at wall-clock `now` seconds (0x41e4b0).
+    pub fn step(&mut self, files: &Files, now: f64) -> Result<(), Error> {
+        if self.st.frame == 0 {
+            if self.args.start_preset < 0 {
+                self.new_geometry();
+                self.new_textures();
+                self.new_lights(false);
+            } else {
+                self.preset(files, Some(self.args.start_preset), true)?;
+            }
+        }
+        if self.st.frame == 4 && !self.st.auto {
+            self.st.autopilot_on();
+        }
+        self.st.time(now);
+        self.st.camera();
+        for e in std::mem::take(&mut self.st.events) {
+            match e {
+                Event::NewGeometry => self.new_geometry(),
+                Event::NewTextures => self.new_textures(),
+                Event::NewLights { vivid } => self.new_lights(vivid),
+                Event::Preset(w) => {
+                    let stop = w.is_some();
+                    self.preset(files, w, stop)?
+                }
+                Event::LightAnimation => self.scene.light_anim = !self.scene.light_anim,
+                _ => {}
+            }
+        }
+        if self.scene.light_anim {
+            self.scene.light_angle = (f64::from(self.st.adt as f32) * 0.6000000238418579
+                + f64::from(self.scene.light_angle)) as f32;
+            self.lights_dirty = true;
+        }
+        self.st.frame += 1;
+        Ok(())
     }
 
     fn rock_cb(&self) -> RockCB {
         let (g, d) = (self.slices.grid as f32, self.slices.depth as f32);
         let h = self.slices.height;
-        let eye = self.camera.eye();
+        let eye = self.st.camera.eye();
         let m = |a: [glam::Mat4; 4]| a.map(|m| m.to_cols_array());
         RockCB {
             voxel_dim: [g, d, g, 0.0],
@@ -244,9 +367,9 @@ impl Demo {
             uvw_to_ws_y: [h, 1.0 / h, 0.0, 0.0],
             octave: m(self.scene.octave_mats()),
             prewarp: m(self.scene.prewarp_mats()),
-            time: [self.anim_time as f32, self.real_time as f32, 0.0, 0.0],
+            time: [self.st.shader_time as f32, self.st.real as f32, 0.0, 0.0],
             eye: [eye.x, eye.y, eye.z, 0.0],
-            look_at: [self.camera.look_at.x, self.camera.look_at.y, self.camera.look_at.z, 0.0],
+            look_at: [self.st.camera.look_at.x, self.st.camera.look_at.y, self.st.camera.look_at.z, 0.0],
         }
     }
 
@@ -265,30 +388,41 @@ impl Demo {
             self.rock.set_field(gpu, &self.scene.field);
             self.field_dirty = false;
         }
-        let work = self.slices.update(self.camera.look_at.y, self.build_limit, self.args.cull_floaters, &self.scene.field);
+        let limit = self.build_limit.unwrap_or(if self.st.brightness == 0.0 {
+            16
+        } else if self.st.slow {
+            1
+        } else {
+            3
+        });
+        let work = if self.st.freeze {
+            Default::default()
+        } else {
+            self.slices.update(self.st.camera.look_at.y, limit, self.args.cull_floaters, &self.scene.field)
+        };
         self.rock.build(gpu, enc, &work);
         let (bump, disp) = self.scene.bump_disp(&self.args);
         let aspect = size.0 as f32 / size.1.max(1) as f32;
-        let eye = self.camera.eye();
-        let overlays: Vec<(OverlayKind, Overlay)> = Vec::new();
+        let eye = self.st.camera.eye();
+        let overlays = self.overlays(size);
         let f = FrameIn {
             sliders: self.sliders,
             lights: self.scene.lights(),
             lights_changed: std::mem::take(&mut self.lights_dirty),
-            view: self.camera.view(),
-            proj: self.camera.proj(aspect),
+            view: self.st.camera.view(),
+            proj: self.st.camera.proj(aspect),
             eye: eye.to_array(),
             blob_xform1: self.scene.blob_xform1(),
             bkg_xform: self.scene.bkg_xforms(),
-            anim_time: self.anim_time as f32,
-            real_time: self.real_time as f32,
+            anim_time: self.st.shader_time as f32,
+            real_time: self.st.real as f32,
             planar: self.scene.planar,
             bump,
             disp,
             mip_bias: self.args.mip_bias,
-            brightness: self.brightness,
+            brightness: self.st.brightness,
             glow_str: 1.0,
-            draw_rock: self.brightness > 0.0,
+            draw_rock: self.st.brightness > 0.0,
             rainbow_color: [1.0; 4],
             rainbow_dir: [0.0, 1.0, 0.0],
             overlays: &overlays,
@@ -296,5 +430,70 @@ impl Demo {
         self.renderer.frame(gpu, &self.samplers, &self.rock, enc, out, size, &f);
         let _ = &self.scene_nma;
         Ok(())
+    }
+
+    /// The logo and "press F1" (menu.nma; opacity falls after ten idle
+    /// minutes, 0x41d090), and the help and about pictures at one texel per
+    /// pixel, centred (decal2D_1to1pix).
+    fn overlays(&mut self, size: (u32, u32)) -> Vec<(OverlayKind, Overlay)> {
+        let (help, about) = self.st.overlays();
+        if !self.show_overlays {
+            return Vec::new();
+        }
+        let idle = (self.st.real - self.st.last_pointer).max(0.0) as f32;
+        let logo = (600.0 - idle).max(0.0);
+        let mut v = Vec::new();
+        let quad = |scale: [f32; 2], offset: [f32; 2]| {
+            [offset[0] - scale[0], offset[1] - scale[1], offset[0] + scale[0], offset[1] + scale[1]]
+        };
+        if self.args.logo {
+            let rect = quad([0.16, 0.20], [0.875, -0.555]);
+            v.push((OverlayKind::Logo, Overlay { rect, misc: [logo, 1.0, self.st.shader_time as f32, 0.0] }));
+        }
+        let f1 = if self.args.help_button { logo } else { 0.0 };
+        if f1 > 0.0 {
+            let rect = quad([0.16, 0.20], [0.875, -0.555]);
+            v.push((OverlayKind::PressF1, Overlay { rect, misc: [f1, 0.0, self.st.shader_time as f32, 0.0] }));
+        }
+        for (k, o) in [(OverlayKind::Help, help), (OverlayKind::About, about)] {
+            if o <= 0.0 {
+                continue;
+            }
+            let Some((w, h)) = self.renderer.overlay_size(k) else { continue };
+            let mut sx = w as f32 / size.0 as f32;
+            let mut sy = h as f32 / size.1 as f32;
+            if sy > 1.0 {
+                sx /= sy;
+                sy = 1.0;
+            }
+            v.push((k, Overlay { rect: [-sx, -sy, sx, sy], misc: [o, 0.0, 0.0, 0.0] }));
+        }
+        v
+    }
+
+    pub fn key(&mut self, k: &str) {
+        self.st.key(k);
+    }
+
+    /// One-shot sounds started since the last call.
+    pub fn take_sounds(&mut self) -> Vec<&'static str> {
+        std::mem::take(&mut self.sounds)
+    }
+
+    /// The looping sounds and their volumes (0x45afa0 loads them; bkg1 plays
+    /// at full volume, the others follow the water and the bugs).
+    pub fn sound_levels(&self) -> Vec<(&'static str, f32)> {
+        vec![
+            ("audio/bkg1.ogg", 1.0),
+            ("audio/waterfall.ogg", self.levels[0]),
+            ("audio/waterfallsplashes.ogg", self.levels[1]),
+            ("audio/flycluster.ogg", self.levels[2]),
+            ("audio/flybed3.ogg", self.levels[3]),
+            ("audio/insectflap.ogg", self.levels[4]),
+        ]
+    }
+
+    pub fn pointer(&mut self, x: f32, y: f32, buttons: u8) {
+        self.st.pointer(x, y, buttons);
     }
 }
