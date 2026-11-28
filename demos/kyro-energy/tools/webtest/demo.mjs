@@ -14,18 +14,17 @@ export async function actions({ page, check, report, shot }) {
   const dry = async () => Number((await report()).match(/dry (\d+)/)[1]);
   await page.keyboard.press("t");
   check((await dry()) === 102, `t wets the glass by 2: ${await report()}`);
-  // The buttons repeat while held, as the original's keys do.
-  const wetter = page.locator("#modes button", { hasText: "Wetter" });
-  await wetter.click();
-  check((await dry()) === 104, `a click on Wetter steps once: ${await report()}`);
-  await wetter.hover();
-  await page.mouse.down();
-  await page.waitForTimeout(1200);
-  await page.mouse.up();
+  // The slider follows the keys and sets the value.
+  const slider = page.locator("#sliders input");
+  const set = (v) => slider.evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event("input")); }, v);
+  await page.waitForTimeout(100);
+  check(Number(await slider.inputValue()) === 102, `the slider follows t: ${await slider.inputValue()}`);
+  await set("200");
+  check((await dry()) === 200, `the slider sets the shine: ${await report()}`);
+  await set("0");
+  check((await dry()) === 0, `down to none: ${await report()}`);
+  await set("154");
   const held = await dry();
-  check(held >= 140, `holding Wetter keeps going: ${held}`);
-  await page.waitForTimeout(300);
-  check((await dry()) === held, `and stops on release: ${await report()}`);
   // Pressing down again a key already down is how Playwright sends the repeats.
   for (let i = 0; i < 20; i++) await page.keyboard.down("g");
   await page.keyboard.up("g");
