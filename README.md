@@ -36,6 +36,7 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 | Surf | 1998 | 3dfx Voodoo / ATB | [Play](https://surf-port.pages.dev) | [Code](demos/surf) |
 | 60Hz / 30Hz / 15Hz | 1998 | 3dfx Voodoo / ATB | [Play](https://sixty-hertz-port.pages.dev) | [Code](demos/sixty-hertz) |
 | Bubble | 1999 | NVIDIA GeForce 256 | [Play](https://bubble-port.pages.dev) | [Code](demos/bubble) |
+| G400 Tech Demo | 1999 | Matrox Millennium G400 | [Play](https://matrox-g400-port.pages.dev) | [Code](demos/matrox-g400) |
 | Lightning | 2000 | NVIDIA GeForce 256 | [Play](https://lightning-port.pages.dev) | [Code](demos/lightning) |
 | Grove | 2000 | NVIDIA GeForce 256 | [Play](https://grove-port.pages.dev) | [Code](demos/grove) |
 | Principles of Shading | 2000 | NVIDIA GeForce2 | [Play](https://principles-of-shading-port.pages.dev) | [Code](demos/principles-of-shading) |

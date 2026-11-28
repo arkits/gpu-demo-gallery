@@ -79,6 +79,7 @@ shot still-life 10 ''
 shot kyro-energy 10 ''
 shot parhelia-reef 30 ''
 shot radeons-ark 40 ''
+shot matrox-g400 63 ''
 # Sushi ports: CHAPTER SECONDS.
 shot chimp 1 20
 shot crowd 1 20
