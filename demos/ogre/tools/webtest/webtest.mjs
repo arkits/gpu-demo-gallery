@@ -76,7 +76,7 @@ const commands = {
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits a phone");
   },
   async still() {
-    for (const [name, query] of [["a", "time=15"], ["b", "time=12&yaw=0.4&pitch=-0.1"], ["c", "time=20&yaw=-0.6&key=s"], ["d", "time=39&key=w"]]) {
+    for (const [name, query] of [["a", "time=15"], ["b", "time=12&yaw=0.4&pitch=-0.1"], ["c", "time=20&yaw=-0.6&key=s"], ["d", "time=39&key=w"], ["e", "time=25&key=v"]]) {
       await page.goto(`${url}?${query}`);
       await page.waitForFunction(() => document.documentElement.dataset.done, null, { timeout: 90000 });
       await page.waitForTimeout(150);

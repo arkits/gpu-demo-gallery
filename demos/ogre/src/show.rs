@@ -237,6 +237,30 @@ pub enum Style {
     Points,
 }
 
+/// How the picture meets the window (`V`). Not the program's: it always
+/// stretches its square view to the window, the way `Stretch` does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fit {
+    /// True proportions, the view widened or heightened to fill the
+    /// window, never showing less than the program's square.
+    Fill,
+    /// The program's square view, true proportions, bars beside or
+    /// above it.
+    Box,
+    /// The program's view stretched to the window [V].
+    Stretch,
+}
+
+impl Fit {
+    pub fn next(self) -> Self {
+        match self {
+            Fit::Fill => Fit::Box,
+            Fit::Box => Fit::Stretch,
+            Fit::Stretch => Fit::Fill,
+        }
+    }
+}
+
 /// What the music does, for the native and web shells.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Music {
@@ -260,6 +284,7 @@ pub struct Frame {
     pub eye: (Quat, Vec3),
     pub light: (Quat, Vec3),
     pub style: Style,
+    pub fit: Fit,
     pub bump: [f32; 2],
     pub specular: f32,
     pub menu: Menu,
@@ -283,6 +308,7 @@ pub struct Show {
     /// Looking through the shadow camera (`s`).
     from_light: bool,
     style: Style,
+    pub fit: Fit,
     mouse: Mouse,
     menu: Menu,
     /// The boss's bump scale and specular colour, from the sliders.
@@ -320,6 +346,7 @@ impl Show {
             steer: Steer::Orbit,
             from_light: false,
             style: Style::Shaded,
+            fit: Fit::Fill,
             mouse: Mouse::default(),
             menu,
             bump: [1.0, 1.0],
@@ -402,6 +429,7 @@ impl Show {
             eye,
             light: self.light.place(),
             style: self.style,
+            fit: self.fit,
             bump: self.bump,
             specular: self.specular,
             menu: self.menu.clone(),
@@ -495,6 +523,7 @@ impl Show {
                     .set_radio("display", (self.style == Style::Wireframe) as usize);
             }
             "r" => self.reset(),
+            "v" | "V" => self.fit = self.fit.next(),
             _ => return false,
         }
         true

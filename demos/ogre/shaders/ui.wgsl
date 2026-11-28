@@ -24,3 +24,16 @@ fn ui_f(v: Ui) -> @location(0) vec4f {
     let t = textureSample(ui_tex, ui_sampler, v.texture);
     return vec4f(t.xyz * v.color, t.w);
 }
+
+/// The program's grey background inside a boxed view (`Fit::Box`); the
+/// bars beside it keep the black they were cleared to.
+@vertex
+fn fill_v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fill_f() -> @location(0) vec4f {
+    return vec4f(0.5, 0.5, 0.5, 1.0);
+}

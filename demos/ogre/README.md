@@ -24,6 +24,7 @@ scripts/dev.sh package   # macOS app and Windows executable
 | Space, O, F (held) | Pause, slow motion, four times faster |
 | A, W, M, R | Music, wireframe, sliders, reset |
 | L, s, c, C | Move the light, look from it, back to the camera, fly camera |
+| V | Picture fit: fill the window in true proportions (default), the original square view boxed, or stretched as the original did |
 | Enter | Full screen |
 
 See [engine notes](docs/ENGINE.md) and [development](docs/DEVELOPMENT.md).

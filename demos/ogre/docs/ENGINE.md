@@ -63,6 +63,11 @@ second field is a nested `MaxTransform`. The scene's last list is its menus.
   view of 0.7 rad and aspect 1 without `useScreenAspectRatio`, which is
   the only case in which the program sets the aspect from the window
   (`FUN_00412bb8`), so the picture is stretched to the 4:3 window [V].
+  The port keeps that as the `V` key's third fit. By default it uses the
+  window's aspect instead, keeping the 0.7 rad height on wide windows and
+  0.7 rad width on tall ones, so at least the program's view always shows;
+  the second fit draws the program's square view unstretched with black
+  bars. The menu still spans the whole window, as in the program.
   camera1's near plane is dynamic; the port uses 1 [I].
 
 ## Drawing

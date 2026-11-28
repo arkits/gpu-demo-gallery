@@ -11,7 +11,7 @@ use crate::dds;
 use crate::geom::{Mesh, Vertex};
 use crate::gpu::Gpu;
 use crate::model::{Cull, Model, Shape};
-use crate::show::{Cast, Frame, Show, Style};
+use crate::show::{Cast, Fit, Frame, Show, Style};
 use crate::tga;
 
 /// Matches `Globals` in `shaders/ogre.wgsl`.
@@ -55,9 +55,42 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// Both cameras file a field of view of 0.7 radians and an aspect ratio of
 /// 1 without `useScreenAspectRatio`, so the program never widens them to
-/// the window (`FUN_00412bb8`): the picture is stretched to it [V].
+/// the window (`FUN_00412bb8`): the picture is stretched to it [V]. The
+/// port keeps that as `Fit::Stretch` and by default fits the view instead.
 const FIELD_OF_VIEW: f32 = 0.7;
 const ASPECT: f32 = 1.0;
+
+/// The viewer's projection and the part of the window it is drawn to.
+fn fitted(fit: Fit, (w, h): (u32, u32)) -> (Mat4, [f32; 4]) {
+    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+    let whole = [0.0, 0.0, w, h];
+    match fit {
+        Fit::Stretch => (perspective(FIELD_OF_VIEW, ASPECT, NEAR, FAR), whole),
+        Fit::Fill => {
+            let aspect = w / h;
+            // Wider than square: the program's height, more beside it.
+            // Taller: its width, more above and below.
+            let fov = if aspect >= 1.0 {
+                FIELD_OF_VIEW
+            } else {
+                2.0 * ((FIELD_OF_VIEW * 0.5).tan() / aspect).atan()
+            };
+            (perspective(fov, aspect, NEAR, FAR), whole)
+        }
+        Fit::Box => {
+            let side = w.min(h);
+            (
+                perspective(FIELD_OF_VIEW, ASPECT, NEAR, FAR),
+                [
+                    ((w - side) * 0.5).floor(),
+                    ((h - side) * 0.5).floor(),
+                    side,
+                    side,
+                ],
+            )
+        }
+    }
+}
 /// camera1: far 2000; its near plane follows the scene (`dynamicNear`),
 /// taken as 1 here [I]. shadowCamera: 10 to 1000.
 const NEAR: f32 = 1.0;
@@ -157,6 +190,7 @@ pub struct Scene {
     depth: Option<(u32, u32, wgpu::TextureView)>,
     ui_pipeline: wgpu::RenderPipeline,
     ui_groups: HashMap<String, wgpu::BindGroup>,
+    fill_pipeline: wgpu::RenderPipeline,
     /// The animation state last uploaded.
     shown: Option<(f64, bool)>,
 }
@@ -633,6 +667,39 @@ impl Scene {
             multiview_mask: None,
             cache: None,
         });
+        let fill_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("fill"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor::default()),
+            ),
+            vertex: wgpu::VertexState {
+                module: &ui_shader,
+                entry_point: Some("fill_v"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &ui_shader,
+                entry_point: Some("fill_f"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::COLOR,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let mut ui_groups = HashMap::new();
         let menu = &model.menu;
         for name in menu.textures() {
@@ -672,6 +739,7 @@ impl Scene {
             depth: None,
             ui_pipeline,
             ui_groups,
+            fill_pipeline,
             shown: None,
         })
     }
@@ -693,7 +761,7 @@ impl Scene {
     }
 
     /// Moves everything to the frame's moment and fills the uniforms.
-    fn update(&mut self, gpu: &Gpu, frame: &Frame) {
+    fn update(&mut self, gpu: &Gpu, frame: &Frame, proj: Mat4) {
         let sample = self.model.sample(frame.local, frame.again);
         if self.shown != Some((frame.local, frame.again)) {
             self.shown = Some((frame.local, frame.again));
@@ -703,7 +771,6 @@ impl Scene {
                     .write_buffer(&m.vertices, 0, bytemuck::cast_slice(&m.mesh.vertices(f)));
             }
         }
-        let proj = perspective(FIELD_OF_VIEW, ASPECT, NEAR, FAR);
         let light_proj = perspective(FIELD_OF_VIEW, ASPECT, SHADOW_NEAR, SHADOW_FAR);
         let view_proj = proj * view(frame.eye);
         let light_view_proj = light_proj * view(frame.light);
@@ -793,7 +860,8 @@ impl Scene {
         target: &wgpu::TextureView,
         size: (u32, u32),
     ) {
-        self.update(gpu, frame);
+        let (proj, viewport) = fitted(frame.fit, size);
+        self.update(gpu, frame, proj);
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadowPass"),
@@ -857,7 +925,11 @@ impl Scene {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(CLEAR),
+                    load: wgpu::LoadOp::Clear(if frame.fit == Fit::Box {
+                        wgpu::Color::BLACK
+                    } else {
+                        CLEAR
+                    }),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -878,6 +950,12 @@ impl Scene {
             Style::Wireframe => 1,
             Style::Points => 2,
         };
+        let [x, y, w, h] = viewport;
+        pass.set_viewport(x, y, w, h, 0.0, 1.0);
+        if frame.fit == Fit::Box {
+            pass.set_pipeline(&self.fill_pipeline);
+            pass.draw(0..3, 0..1);
+        }
         pass.set_bind_group(0, &self.global_group, &[]);
         for d in &self.draws {
             let s = &self.model.shapes[d.shape];
@@ -901,6 +979,9 @@ impl Scene {
                 _ => pass.draw(0..m.vertex_count, 0..1),
             }
         }
+        // The menu keeps the whole window.
+        let (sw, sh) = (size.0.max(1) as f32, size.1.max(1) as f32);
+        pass.set_viewport(0.0, 0.0, sw, sh, 0.0, 1.0);
         pass.set_pipeline(&self.ui_pipeline);
         pass.set_vertex_buffer(0, ui_buffer.slice(..));
         for (i, (texture, _)) in quads.iter().enumerate() {
@@ -937,5 +1018,34 @@ impl Scene {
                 )
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// x and y scales of a projection.
+    fn scales(fit: Fit, size: (u32, u32)) -> (f32, f32, [f32; 4]) {
+        let (p, v) = fitted(fit, size);
+        (p.x_axis.x, p.y_axis.y, v)
+    }
+
+    #[test]
+    fn fits() {
+        let f = 1.0 / (FIELD_OF_VIEW * 0.5).tan();
+        // The original: square view, stretched over the whole window.
+        let (x, y, v) = scales(Fit::Stretch, (1024, 768));
+        assert_eq!((x, y, v), (f, f, [0.0, 0.0, 1024.0, 768.0]));
+        // Wide: the program's height kept, the width follows the window.
+        let (x, y, _) = scales(Fit::Fill, (1280, 720));
+        assert!((y - f).abs() < 1e-6 && (x - f * 720.0 / 1280.0).abs() < 1e-6);
+        // Tall: the program's width kept.
+        let (x, y, _) = scales(Fit::Fill, (480, 800));
+        assert!((x - f).abs() < 1e-5 && (y - f * 480.0 / 800.0).abs() < 1e-5);
+        // Boxed: a centred square.
+        let (_, _, v) = scales(Fit::Box, (1280, 720));
+        assert_eq!(v, [280.0, 0.0, 720.0, 720.0]);
+        assert_eq!(Fit::Fill.next().next().next(), Fit::Fill);
     }
 }
