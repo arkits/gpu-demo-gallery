@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Matrox G400 Tech Demo</title>
+<title>ATI Rage Dawning</title>
 <link rel="icon" href="data:,">
 <style>
   :root { color-scheme: dark; --ground: #070a0c; --ink: #e2e8e6; --dim: #9aa8a5; --line: #4a5c5c; --accent: #7cc4b0; --on: #04140f; --panel: #0a1012c0; }
@@ -34,22 +34,22 @@
 </style>
 <!-- Cloudflare Pages adds its analytics script to an explicit body. -->
 <body>
-<canvas id="view" tabindex="0" aria-label="A fairy flies through a forest at dusk"></canvas>
+<canvas id="view" tabindex="0" aria-label="A flight through a canyon at dawn, a crater city, a guarded tunnel and a room where a Rage 128 card is unveiled"></canvas>
 <div id="modes" hidden><button id="mute" aria-pressed="false" hidden>Mute</button></div>
 <div id="sliders" hidden></div>
 <main id="start">
-  <h1>Matrox G400 Tech Demo</h1>
+  <h1>ATI Rage Dawning</h1>
   <button id="play" class="primary" hidden>Start</button>
   <label id="choose">Choose the demo's folder <input id="folder" type="file" webkitdirectory></label>
-  <p id="need">Needs the installed demo's folder (<code>data5.pdi</code>, <code>matrox.cfg</code> and the Softimage database: <code>.dsc</code>, <code>.ani</code>, <code>.mtr</code>, <code>.txt</code>, <code>.lig</code>, <code>.cam</code>, <code>.shp</code>). It stays on this computer.</p>
-  <p>A two-minute flight after a fairy through a forest clearing at dusk: a well, a log cabin with a smoking chimney, a waterfall and its stream, glowing mushrooms, butterflies, and a stone table that reads matrox. The water reflects the scene and ripples with environment-mapped bump mapping, the stones and chest are bump mapped, the fairy's light colours the trees as she passes, and the table casts stencil shadows.</p>
-  <p>Menu: click <em>start DEMO mode</em>. In the show, <kbd>Esc</kbd> back to the menu &nbsp; <kbd>m</kbd> mute &nbsp; <kbd>Enter</kbd> full screen</p>
-  <p>Matrox G400 Tech Demo, Digital Illusions for Matrox, 1999.</p>
+  <p id="need">Needs the demo's folder (<code>Dawning.ras</code>; <code>cleofin1-6s.wav</code> beside it is used for the music if present). It stays on this computer.</p>
+  <p>A four-and-a-half-minute flight: dawn over a desert canyon, a glowing entity racing past rockslides and a waterfall into a lake city in a crater, then down a tunnel where a guardian of liquid metal takes shape, and into a room of lasers where a Rage 128 card is unveiled. Lit per vertex by moving lights, with mirrored worlds under the water, phong-mapped metal, lens glows and animated water.</p>
+  <p><kbd>l</kbd> logo on or off &nbsp; <kbd>r</kbd> restart &nbsp; <kbd>m</kbd> mute &nbsp; <kbd>Enter</kbd> full screen</p>
+  <p>ATI Rage Dawning, Futuremark for ATI, 1998, on Remedy's Prism engine.</p>
   <progress id="progress" hidden></progress>
   <p id="status" role="status"></p>
 </main>
 <script type="module">
-  import init, { WebFiles, WebPlayer, buttons, sliders } from "./pkg/matrox_g400.js";
+  import init, { WebFiles, WebPlayer, buttons, sliders } from "./pkg/ati_dawning.js";
   const $ = (id) => document.getElementById(id);
   const canvas = $("view");
   const status = (text, error) => {
@@ -90,7 +90,7 @@
         if (this.paused) this.context.suspend(); else if (!document.hidden) this.context.resume();
         return;
       }
-      const name = text.replace(/[-*]/g, "");
+      const name = text.replace(/^-|\*$/g, "");
       this.playing[name]?.node?.stop();
       delete this.playing[name];
       if (text.startsWith("-")) return;

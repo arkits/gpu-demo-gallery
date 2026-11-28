@@ -77,6 +77,35 @@ pub fn node_transform(a: &Anim, node: usize, frame: f32) -> (M3, [f32; 3]) {
     (swap_m(&r), scale(swap(p), a.scale))
 }
 
+/// A morph's place and its targets' weights this frame, both keys blended.
+pub fn morph(a: &Anim, morph: usize, frame: f32) -> (M3, [f32; 3], Vec<(usize, f32)>) {
+    let (i, j, f) = frame_pos(a, frame);
+    let keys = &a.vft.morph_keys[morph];
+    let m = |k: usize| {
+        let v = a.vft.matrices[keys[k].matrix as usize];
+        [[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]]
+    };
+    let (mi, mj) = (m(i), m(j));
+    let mut r = [[0.0; 3]; 3];
+    for x in 0..3 {
+        for y in 0..3 {
+            r[x][y] = mi[x][y] * (1.0 - f) + mj[x][y] * f;
+        }
+    }
+    let p = add(
+        scale(a.vft.positions[keys[i].position as usize], 1.0 - f),
+        scale(a.vft.positions[keys[j].position as usize], f),
+    );
+    let mut w = Vec::new();
+    for (k, kf) in [(i, 1.0 - f), (j, f)] {
+        let key = &keys[k];
+        for t in 0..(key.count as usize).min(4) {
+            w.push((key.targets[t] as usize, key.weights[t] * kf));
+        }
+    }
+    (swap_m(&r), scale(swap(p), a.scale), w)
+}
+
 /// A camera's place from its VUE track (0x439c20, 0x43a280): rows right, up, forward
 /// and the eye.
 pub fn camera(a: &Anim, frame: f32) -> (M3, [f32; 3]) {
@@ -203,123 +232,92 @@ pub struct Frame<'a> {
 
 const FVF: u32 = d3d::FVF_XYZ | d3d::FVF_DIFFUSE | d3d::FVF_SPECULAR | 0x200;
 
+struct Lists {
+    opaque: Vec<Vec<Vertex>>,
+    opaque_keys: Vec<(usize, usize)>,
+    sorted: Vec<Tri>,
+}
+
 /// Every visible part's polygons, lit and mapped, into the device.
 pub fn draw(f: &Frame, dev: &mut Device) {
     let ch = f.chapter;
-    let fog_start = ch.front + (ch.back - ch.front) * ch.fog_coeff;
-    let mut opaque: Vec<Vec<Vertex>> = Vec::new();
-    let mut opaque_keys: Vec<(usize, usize)> = Vec::new();
-    let mut sorted: Vec<Tri> = Vec::new();
+    let mut lists = Lists { opaque: Vec::new(), opaque_keys: Vec::new(), sorted: Vec::new() };
     for (oi, (o, st)) in ch.objects.iter().zip(f.states).enumerate() {
-        if !st.visible || o.hidden {
+        if !st.visible {
             continue;
         }
         let Some(a) = st.anim(o) else { continue };
+        let place = |pi: usize| -> Option<(M3, [f32; 3])> {
+            let node = a.nodes.get(pi).copied().flatten().filter(|&n| n < 0x1000)?;
+            let (r, t) = node_transform(a, node, st.frame);
+            Some((if o.orthonormal { orthonormal(r) } else { r }, t))
+        };
+        if let Some(sk) = &o.skin {
+            // The skeleton's parts are bones; its skin is what is seen (0x42feb0).
+            let bones: Vec<Option<(M3, [f32; 3])>> = (0..o.parts.len()).map(place).collect();
+            let so = &ch.objects[sk.object];
+            let sp = &so.parts[sk.part];
+            let mut pos = vec![[0.0f32; 3]; sp.local.len()];
+            for &(v, bp, w, local) in &sk.weights {
+                if let Some((r, t)) = bones[bp] {
+                    pos[v as usize] = add(pos[v as usize], scale(add(mul(local, &r), t), w));
+                }
+            }
+            let world: Vec<[f32; 3]> = sp.source.iter().map(|&v| pos[v as usize]).collect();
+            let normal: Vec<[f32; 3]> = sk
+                .normals
+                .iter()
+                .map(|list| {
+                    let mut n = [0.0; 3];
+                    for &(bp, w, nl) in list {
+                        if let Some((r, _)) = bones[bp] {
+                            n = add(n, scale(mul(nl, &r), w));
+                        }
+                    }
+                    norm(n)
+                })
+                .collect();
+            emit(f, &mut lists, sk.object, sp, &world, &normal, st, [0.0; 2], true);
+            continue;
+        }
+        if o.hidden {
+            continue;
+        }
         for (pi, part) in o.parts.iter().enumerate() {
             if !st.part_visible[pi] {
                 continue;
             }
-            let Some(node) = a.nodes.get(pi).copied().flatten() else { continue };
-            if node >= 0x1000 {
+            if let Some(node) = a.nodes.get(pi).copied().flatten()
+                && node >= 0x1000
+            {
+                // Vertex morphing (0x439020): the targets' shapes mixed by weight.
+                let (r, t, weights) = morph(a, node - 0x1000, st.frame);
+                let mut local = vec![[0.0f32; 3]; part.local.len()];
+                for (mesh, w) in weights {
+                    if let Some(src) = o.morph_local.get(mesh) {
+                        for (v, l) in local.iter_mut().zip(src) {
+                            *v = add(*v, scale(*l, w));
+                        }
+                    }
+                }
+                let faces: Vec<[usize; 3]> =
+                    part.source.chunks_exact(3).map(|c| [c[0] as usize, c[1] as usize, c[2] as usize]).collect();
+                let n = crate::scene::normals(&local, &faces, &o.meshes[part.mesh].smoothing);
+                let world: Vec<[f32; 3]> = part.source.iter().map(|&v| add(mul(local[v as usize], &r), t)).collect();
+                let normal: Vec<[f32; 3]> = n.iter().flatten().map(|n| norm(mul(*n, &r))).collect();
+                emit(f, &mut lists, oi, part, &world, &normal, st, st.uv_offset[pi], false);
                 continue;
             }
-            let (r, mut t) = node_transform(a, node, st.frame);
+            let Some((r, mut t)) = place(pi) else { continue };
             if o.world {
                 t = add(t, f.view.eye);
             }
-            // Lights that reach this part (the object's light collisions).
-            let n = part.pos.len();
-            let mut world = Vec::with_capacity(n);
-            let mut normal = Vec::with_capacity(n);
-            for k in 0..n {
-                world.push(add(mul(part.pos[k], &r), t));
-                normal.push(norm(mul(part.normal[k], &r)));
-            }
-            for fi in 0..part.face_material.len() {
-                let mi = part.face_material[fi];
-                if mi == u16::MAX || part.face_hidden[fi] {
-                    continue;
-                }
-                let m = &o.materials[mi as usize];
-                if m.p.hide_object {
-                    continue;
-                }
-                let mut tri = [Vertex::default(); 3];
-                for c in 0..3 {
-                    let k = fi * 3 + c;
-                    let (p, nrm) = (world[k], normal[k]);
-                    let mut col = [1.0f32; 4];
-                    if m.p.gouraud && m.p.primary != Primary::None {
-                        let mut s = ch.ambient;
-                        for l in f.lights.iter().filter(|l| l.on) {
-                            let d = sub(l.pos, p);
-                            let d2 = dot(d, d);
-                            if d2 >= l.falloff2 {
-                                continue;
-                            }
-                            let ndl = dot(nrm, d);
-                            if ndl <= 0.0 {
-                                continue;
-                            }
-                            let att = if d2 > l.hotspot2 {
-                                1.0 - (d2 - l.hotspot2) / (l.falloff2 - l.hotspot2)
-                            } else {
-                                1.0
-                            };
-                            let i = (l.brightness * ndl / d2.sqrt() * att).min(1.0);
-                            for ch in 0..3 {
-                                s[ch] += l.color[ch] * i;
-                            }
-                        }
-                        col = [s[0], s[1], s[2], 1.0];
-                    }
-                    if m.p.primary == Primary::Solid {
-                        let sc = m.p.color.map(|v| v as f32 / 255.0);
-                        for ch in 0..3 {
-                            col[ch] *= sc[ch];
-                        }
-                    }
-                    col[3] = if m.p.vertex_alpha { st.alpha } else { 1.0 };
-                    let fog = if m.p.fog() && ch.fogging {
-                        let d = dot(sub(p, f.view.eye), sub(p, f.view.eye)).sqrt();
-                        ((d - fog_start) / (ch.back - fog_start)).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let uv = part.uv[k];
-                    let off = st.uv_offset[pi];
-                    let mut v = Vertex::at(glam_v(p));
-                    v.diffuse = pack(col);
-                    v.specular = pack([0.0, 0.0, 0.0, 1.0 - fog]);
-                    v.uv[0] = [uv[0] + off[0], uv[1] + off[1]];
-                    v.uv[1] = match m.p.secondary {
-                        Secondary::None => [0.0; 2],
-                        Secondary::Environment => [(nrm[0] + 1.0) * 0.5, 0.5 - nrm[1] * 0.5],
-                        Secondary::Phong => {
-                            let nv = [dot(nrm, f.view.rows[0]), dot(nrm, f.view.rows[1])];
-                            [(nv[0] + 1.0) * 0.5, 0.5 - nv[1] * 0.5]
-                        }
-                    };
-                    tri[c] = v;
-                }
-                let key = (oi, mi as usize);
-                if m.p.blend == Blend::None {
-                    let at = match opaque_keys.iter().position(|k| *k == key) {
-                        Some(i) => i,
-                        None => {
-                            opaque_keys.push(key);
-                            opaque.push(Vec::new());
-                            opaque.len() - 1
-                        }
-                    };
-                    opaque[at].extend(tri);
-                } else {
-                    let c = scale(add(add(world[fi * 3], world[fi * 3 + 1]), world[fi * 3 + 2]), 1.0 / 3.0);
-                    sorted.push(Tri { depth: f.view.to_view(c)[2], material: key, v: tri });
-                }
-            }
+            let world: Vec<[f32; 3]> = part.pos.iter().map(|p| add(mul(*p, &r), t)).collect();
+            let normal: Vec<[f32; 3]> = part.normal.iter().map(|n| norm(mul(*n, &r))).collect();
+            emit(f, &mut lists, oi, part, &world, &normal, st, st.uv_offset[pi], false);
         }
     }
+    let Lists { opaque, opaque_keys, mut sorted } = lists;
     for (key, verts) in opaque_keys.iter().zip(&opaque) {
         set_material(f, dev, *key);
         dev.draw(d3d::TRIANGLELIST, FVF, Source::Data(verts), None);
@@ -335,6 +333,115 @@ pub fn draw(f: &Frame, dev: &mut Device) {
         }
         set_material(f, dev, key);
         dev.draw(d3d::TRIANGLELIST, FVF, Source::Data(&verts), None);
+    }
+}
+
+/// Gram-Schmidt on the rows (CrossMode orthonormalized).
+pub fn orthonormal(m: M3) -> M3 {
+    let x = norm(m[0]);
+    let y = norm(sub(m[1], scale(x, dot(x, m[1]))));
+    let z = cross(x, y);
+    let z = if dot(z, m[2]) < 0.0 { scale(z, -1.0) } else { z };
+    [x, y, z]
+}
+
+/// One part's faces, lit, fogged and mapped (P_VirtualObject::effects), into the
+/// opaque batches or the sort buffer.
+fn emit(
+    f: &Frame,
+    lists: &mut Lists,
+    oi: usize,
+    part: &crate::scene::Part,
+    world: &[[f32; 3]],
+    normal: &[[f32; 3]],
+    st: &State,
+    off: [f32; 2],
+    skinned: bool,
+) {
+    let ch = f.chapter;
+    let o = &ch.objects[oi];
+    let fog_start = ch.front + (ch.back - ch.front) * ch.fog_coeff;
+    for fi in 0..part.face_material.len() {
+        let mi = part.face_material[fi];
+        if mi == u16::MAX || part.face_hidden[fi] {
+            continue;
+        }
+        let m = &o.materials[mi as usize];
+        if m.p.hide_object && !skinned {
+            continue;
+        }
+        let mut tri = [Vertex::default(); 3];
+        for c in 0..3 {
+            let k = fi * 3 + c;
+            let (p, nrm) = (world[k], normal[k]);
+            let mut col = [1.0f32; 4];
+            if m.p.gouraud && m.p.primary != Primary::None {
+                let mut s = ch.ambient;
+                for l in f.lights.iter().filter(|l| l.on) {
+                    let d = sub(l.pos, p);
+                    let d2 = dot(d, d);
+                    if d2 >= l.falloff2 {
+                        continue;
+                    }
+                    let ndl = dot(nrm, d);
+                    if ndl <= 0.0 {
+                        continue;
+                    }
+                    let att = if d2 > l.hotspot2 {
+                        1.0 - (d2 - l.hotspot2) / (l.falloff2 - l.hotspot2)
+                    } else {
+                        1.0
+                    };
+                    let i = (l.brightness * ndl / d2.sqrt() * att).min(1.0);
+                    for ch in 0..3 {
+                        s[ch] += l.color[ch] * i;
+                    }
+                }
+                col = [s[0], s[1], s[2], 1.0];
+            }
+            if m.p.primary == Primary::Solid {
+                let sc = m.p.color.map(|v| v as f32 / 255.0);
+                for ch in 0..3 {
+                    col[ch] *= sc[ch];
+                }
+            }
+            col[3] = if m.p.vertex_alpha { st.alpha } else { 1.0 };
+            let fog = if m.p.fog() && ch.fogging {
+                let d = dot(sub(p, f.view.eye), sub(p, f.view.eye)).sqrt();
+                ((d - fog_start) / (ch.back - fog_start)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let uv = part.uv[k];
+            let mut v = Vertex::at(glam_v(p));
+            v.diffuse = pack(col);
+            v.specular = pack([0.0, 0.0, 0.0, 1.0 - fog]);
+            v.uv[0] = [uv[0] + off[0], uv[1] + off[1]];
+            v.uv[1] = match m.p.secondary {
+                Secondary::None => [0.0; 2],
+                Secondary::Environment => [(nrm[0] + 1.0) * 0.5, 0.5 - nrm[1] * 0.5],
+                Secondary::Phong => {
+                    let nv = [dot(nrm, f.view.rows[0]), dot(nrm, f.view.rows[1])];
+                    [(nv[0] + 1.0) * 0.5, 0.5 - nv[1] * 0.5]
+                }
+            };
+            tri[c] = v;
+        }
+        let key = (oi, mi as usize);
+        if m.p.blend == Blend::None && !m.p.vertex_alpha {
+            let at = match lists.opaque_keys.iter().position(|k| *k == key) {
+                Some(i) => i,
+                None => {
+                    lists.opaque_keys.push(key);
+                    lists.opaque.push(Vec::new());
+                    lists.opaque.len() - 1
+                }
+            };
+            lists.opaque[at].extend(tri);
+        } else {
+            let c = scale(add(add(world[fi * 3], world[fi * 3 + 1]), world[fi * 3 + 2]), 1.0 / 3.0);
+            lists.sorted.push(Tri { depth: f.view.to_view(c)[2], material: key, v: tri });
+        }
     }
 }
 

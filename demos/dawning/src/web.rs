@@ -38,7 +38,7 @@ impl WebFiles {
     }
     pub fn sound(&self, name: &str) -> Option<Vec<u8>> {
         let get = |ext: &str| self.0.get(&format!("{name}.{ext}")).ok();
-        get("wav").or_else(|| get("flac")).map(<[u8]>::to_vec)
+        get("wav").map(crate::audio::pcm_wav).or_else(|| get("flac").map(<[u8]>::to_vec))
     }
 }
 

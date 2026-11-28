@@ -9,15 +9,15 @@ cd "$(dirname "$0")/.."
 WRANGLER="npx --yes wrangler@4.168.0"
 prepare=
 if [ "${1:-}" = --prepare ]; then prepare=1; shift; fi
-project=${1:-matrox-g400-port}
+project=${1:-dawning-port}
 site=dist/cloudflare
 sh scripts/build-web.sh >/dev/null
-sh scripts/pack.sh target/package/matrox-g400.xz
+sh scripts/pack.sh target/package/ati-dawning.xz
 rm -rf "$site"
 mkdir -p "$site/local"
 cp -R dist/pkg dist/index.html "$site/"
 for f in $(python3 -c "import json;print(' '.join(json.load(open('target/package/assets.json'))['files']))"); do cp "target/package/$f" "$site/local/"; done
-cp target/package/assets.json target/package/*.flac "$site/local/"
+cp target/package/assets.json target/package/*.part "$site/local/"
 # Without this, Pages answers unknown paths with index.html.
 echo '<!doctype html><title>Not found</title><p>Not found.' > "$site/404.html"
 cat > "$site/_headers" <<'H'

@@ -189,9 +189,24 @@ pub struct Part {
     pub uv: Vec<[f32; 2]>,
     pub face_material: Vec<u16>,
     pub face_hidden: Vec<bool>,
-    /// The 3DS vertex index of each corner, for morphing.
+    /// The 3DS vertex index of each corner, for morphing and skinning.
     pub source: Vec<u16>,
+    /// Each 3DS vertex in the part's frame.
+    pub local: Vec<[f32; 3]>,
     pub mesh: usize,
+}
+
+/// A skeleton's skin (0x42f420, 0x42feb0): the skin object's mesh, moved by the
+/// skeleton's parts as bones. Per weight: vertex, bone part, weight, and where the
+/// vertex sat in the bone's frame when bound.
+#[derive(Debug, Clone)]
+pub struct Skin {
+    pub object: usize,
+    pub part: usize,
+    pub weights: Vec<(u16, usize, f32, [f32; 3])>,
+    /// The skin's normals in each weight's bone frame, per corner: (bone part, weight,
+    /// normal) lists.
+    pub normals: Vec<Vec<(usize, f32, [f32; 3])>>,
 }
 
 /// One [animation] of an object.
@@ -217,6 +232,13 @@ pub struct Object {
     pub anims: Vec<Option<Anim>>,
     pub hidden: bool,
     pub meshes: Vec<Mesh3ds>,
+    /// CrossMode orthonormalized: interpolated matrices are made orthonormal again.
+    pub orthonormal: bool,
+    /// Every mesh of the 3DS file in its own frame, for morphing (0x438ca0 moves them
+    /// all).
+    pub morph_local: Vec<Vec<[f32; 3]>>,
+    pub skin: Option<Skin>,
+    pub skd: Option<formats::Skd>,
 }
 
 // ---------------------------------------------------------------- the chapter
@@ -426,6 +448,7 @@ fn chapter(files: &Files, b: &Block, textures: &mut Textures) -> Result<Chapter,
             objects.push(object(files, &dir, ob, textures, &mut anim_textures)?);
         }
     }
+    link_skins(&mut objects);
     Ok(Chapter {
         name: b.title().to_string(),
         dir,
@@ -452,7 +475,7 @@ fn chapter(files: &Files, b: &Block, textures: &mut Textures) -> Result<Chapter,
 
 /// Normals as P_VirtualObject::calculateNormals makes them from the smoothing groups:
 /// normalized face normals summed over faces sharing a group at a vertex.
-fn normals(verts: &[[f32; 3]], faces: &[[usize; 3]], groups: &[u32]) -> Vec<[[f32; 3]; 3]> {
+pub fn normals(verts: &[[f32; 3]], faces: &[[usize; 3]], groups: &[u32]) -> Vec<[[f32; 3]; 3]> {
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let cross = |a: [f32; 3], b: [f32; 3]| {
         [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -585,7 +608,7 @@ fn object(
         let faces: Vec<[usize; 3]> =
             m.faces.iter().map(|f| [f[0] as usize, f[2] as usize, f[1] as usize]).collect();
         let n = normals(&local, &faces, &m.smoothing);
-        let mut p = Part { name: m.name.clone(), mesh: mi, ..Default::default() };
+        let mut p = Part { name: m.name.clone(), mesh: mi, local: local.clone(), ..Default::default() };
         for (fi, f) in faces.iter().enumerate() {
             for k in 0..3 {
                 p.pos.push(local[f[k]]);
@@ -609,6 +632,25 @@ fn object(
             })
             .collect();
     }
+    let morph_local: Vec<Vec<[f32; 3]>> = if anims.iter().flatten().any(|a| !a.vft.morphs.is_empty()) {
+        meshes
+            .iter()
+            .map(|m| {
+                let t = if translate { m.matrix[3] } else { [0.0; 3] };
+                let r = if transform {
+                    invert3([m.matrix[0], m.matrix[1], m.matrix[2]])
+                } else {
+                    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+                };
+                m.verts
+                    .iter()
+                    .map(|v| swap(mul3([(v[0] - t[0]) * scale, (v[1] - t[1]) * scale, (v[2] - t[2]) * scale], &r)))
+                    .collect()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut o = Object {
         name: name.clone(),
         world: name.starts_with("world_"),
@@ -618,6 +660,13 @@ fn object(
         anims,
         hidden: false,
         meshes,
+        orthonormal: geo.text("crossmode", "normalized").eq_ignore_ascii_case("orthonormalized"),
+        morph_local,
+        skin: None,
+        skd: match geo.get("skindata") {
+            Some(f) if !f.is_empty() => Some(formats::read_skd(files.get(&join(dir, f))?)?),
+            _ => None,
+        },
     };
     if let Some(mb) = b.child("materials") {
         materials(files, dir, mb, &mut o, textures, anim_textures)?;
@@ -801,4 +850,64 @@ fn printf(pat: &str, n: usize) -> String {
     let width: usize = digits.trim_start_matches('0').parse().unwrap_or(0);
     let after = &rest[digits.len() + 1..];
     format!("{}{:0width$}{}", &pat[..i], n, after, width = width)
+}
+
+/// Binds each "skeleton_X" to "skin_X" (0x405080, 0x42feb0) at both objects' first
+/// animation frame.
+fn link_skins(objects: &mut [Object]) {
+    for si in 0..objects.len() {
+        let Some(rest) = objects[si].name.strip_prefix("skeleton_").map(str::to_string) else { continue };
+        let Some(ki) = objects.iter().position(|o| o.name == format!("skin_{rest}")) else { continue };
+        let Some(skd) = objects[ki].skd.clone() else { continue };
+        let skin = &objects[ki];
+        let sk = &objects[si];
+        let Some(part) = skin.parts.iter().position(|p| skd.skins.iter().any(|n| n.eq_ignore_ascii_case(&p.name))) else {
+            continue;
+        };
+        let (Some(sa), Some(ka)) = (skin.anims.iter().flatten().next(), sk.anims.iter().flatten().next()) else { continue };
+        let Some(Some(snode)) = sa.nodes.get(part).copied() else { continue };
+        let (rs, ts) = crate::prism::node_transform(sa, snode, 0.0);
+        let sp = &skin.parts[part];
+        let world: Vec<[f32; 3]> = sp
+            .local
+            .iter()
+            .enumerate()
+            .map(|(v, l)| {
+                let o = skd.offsets.get(v).map_or([0.0; 3], |o| crate::prism::swap(*o).map(|c| c * skin.scale));
+                let w = crate::prism::mul(*l, &rs);
+                [w[0] + ts[0] + o[0], w[1] + ts[1] + o[1], w[2] + ts[2] + o[2]]
+            })
+            .collect();
+        let bone_part: Vec<Option<usize>> = skd
+            .bones
+            .iter()
+            .map(|b| sk.parts.iter().position(|p| p.name.eq_ignore_ascii_case(b)))
+            .collect();
+        let bind = |bp: usize| -> Option<(crate::prism::M3, [f32; 3])> {
+            let node = ka.nodes.get(bp).copied().flatten()?;
+            let (r, t) = crate::prism::node_transform(ka, node, 0.0);
+            let r = if sk.orthonormal { crate::prism::orthonormal(r) } else { r };
+            Some((r, t))
+        };
+        let mut weights = Vec::new();
+        let mut per_vertex: Vec<Vec<(usize, f32, crate::prism::M3)>> = vec![Vec::new(); world.len()];
+        for &(v, b, w) in &skd.records {
+            let (Some(Some(bp)), Some(pos)) = (bone_part.get(b as usize), world.get(v as usize)) else { continue };
+            let Some((r, t)) = bind(*bp) else { continue };
+            let inv = invert3(r);
+            let d = [pos[0] - t[0], pos[1] - t[1], pos[2] - t[2]];
+            weights.push((v, *bp, w, crate::prism::mul(d, &inv)));
+            per_vertex[v as usize].push((*bp, w, inv));
+        }
+        let normals = sp
+            .normal
+            .iter()
+            .enumerate()
+            .map(|(k, n)| {
+                let n = crate::prism::mul(*n, &rs);
+                per_vertex[sp.source[k] as usize].iter().map(|(bp, w, inv)| (*bp, *w, crate::prism::mul(n, inv))).collect()
+            })
+            .collect();
+        objects[si].skin = Some(Skin { object: ki, part, weights, normals });
+    }
 }

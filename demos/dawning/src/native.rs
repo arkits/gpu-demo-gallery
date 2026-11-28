@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use matrox_g400::data::Files;
-use matrox_g400::{Error, Player};
+use ati_dawning::data::Files;
+use ati_dawning::{Error, Player};
 use rodio::buffer::SamplesBuffer;
 use rodio::{MixerDeviceSink, Source};
 use winit::application::ApplicationHandler;
@@ -48,16 +48,16 @@ fn remembered() -> Option<PathBuf> {
     } else {
         var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))?
     };
-    Some(base.join("matrox-g400").join("data-path.txt"))
+    Some(base.join("ati-dawning").join("data-path.txt"))
 }
 
-/// Finds the demo: argument, `G400_DATA`, `data` beside or above the program, the
+/// Finds the demo: argument, `DAWNING_DATA`, `data` beside or above the program, the
 /// last choice, then a dialog.
 fn find(o: &Options) -> Result<Option<Files>, Error> {
     let given = o
         .path
         .clone()
-        .or_else(|| std::env::var_os("G400_DATA").map(Into::into));
+        .or_else(|| std::env::var_os("DAWNING_DATA").map(Into::into));
     if let Some(p) = given {
         return Files::from_path(&p).map(Some);
     }
@@ -75,7 +75,7 @@ fn find(o: &Options) -> Result<Option<Files>, Error> {
     if o.smoke.is_some() {
         return Ok(None);
     }
-    let dialog = rfd::FileDialog::new().set_title("Choose the Matrox G400 Tech Demo folder");
+    let dialog = rfd::FileDialog::new().set_title("Choose the ATI Rage Dawning folder");
     let Some(picked) = dialog.pick_folder() else {
         return Ok(None);
     };
@@ -135,9 +135,9 @@ fn wav(d: &[u8]) -> Option<SamplesBuffer> {
         let (name, size) = (d.get(at..at + 4)?, int(at + 4)? as usize);
         let body = at + 8;
         match name {
-            b"fmt " => format = Some((int(body)?, int(body + 4)?, int(body + 12)? >> 16)),
+            b"fmt " => format = Some((int(body)?, int(body + 4)?, int(body + 12)? >> 16, body)),
             b"data" => {
-                let (kind, rate, bits) = format?;
+                let (kind, rate, bits, fmt) = format?;
                 let end = body.checked_add(size)?.min(d.len());
                 let samples: Vec<f32> = match (kind & 0xffff, bits) {
                     (1, 16) => d[body..end]
@@ -148,6 +148,8 @@ fn wav(d: &[u8]) -> Option<SamplesBuffer> {
                         .iter()
                         .map(|b| (f32::from(*b) - 128.0) / 128.0)
                         .collect(),
+                    // Dawning.ras keeps its music as Microsoft ADPCM.
+                    (2, 4) => ati_dawning::audio::ms_adpcm(&d[body..end], (kind >> 16) as usize, (int(fmt + 12)? & 0xffff) as usize)?,
                     _ => return None,
                 };
                 let channels = NonZero::new((kind >> 16) as u16)?;
@@ -242,7 +244,7 @@ impl Shell {
     fn open(&mut self, el: &ActiveEventLoop) -> Result<(), Error> {
         let shown = self.options.smoke.is_none();
         let attrs = Window::default_attributes()
-            .with_title("Matrox G400 Tech Demo")
+            .with_title("ATI Rage Dawning")
             .with_visible(shown)
             .with_active(shown)
             .with_inner_size(LogicalSize::new(1024, 768));

@@ -8,9 +8,10 @@ use crate::prism::{self, Light, State, View};
 use crate::scene::{Chapter, Event, Scene};
 
 pub const FILES: &[&str] = &[];
-pub const KINDS: &[&str] = &[".ras", ".wav"];
+pub const KINDS: &[&str] = &[".ras"];
 pub const REQUIRED: &[&str] = &["atiscript.txt"];
-pub const SOUNDS: &[&str] = &["cleofin1-6s.wav", "cleofin1-6s.flac"];
+/// The music stays in the pack as the archive has it; nothing goes beside it.
+pub const SOUNDS: &[&str] = &[];
 pub const BUTTONS: &[(&str, &str)] = &[];
 pub const SLIDERS: &[(&str, f32, f32)] = &[];
 
@@ -37,6 +38,8 @@ pub struct Demo {
     tex: Vec<TextureId>,
     white: TextureId,
     logo_tex: Option<TextureId>,
+    /// gfx/glow000-003 with their .pcx alpha: the FlareReflection glows (0x420ac0).
+    glow_tex: Vec<TextureId>,
     run: Run,
     logo_on: bool,
     pub time: f64,
@@ -66,8 +69,15 @@ impl Demo {
                 None => img,
             })
             .map(|img| dev.texture(gpu, &img, false));
+        let mut glow_tex = Vec::new();
+        for i in 0..4 {
+            let img = crate::image::read("glow.tga", files.get(&format!("gfx/glow{i:03}.tga"))?)?;
+            let a = crate::image::read("glow.pcx", files.get(&format!("gfx/glow{i:03}.pcx"))?)?;
+            glow_tex.push(dev.texture(gpu, &img.with_alpha(&a), false));
+        }
         let run = Run::start(&scene, 0);
         Ok(Self {
+            glow_tex,
             scene,
             tex,
             white,
@@ -77,7 +87,7 @@ impl Demo {
             time: 0.0,
             still: false,
             finished: false,
-            cues: vec!["music".into()],
+            cues: vec!["cleofin1-6s".into()],
             stats: (0, 0),
         })
     }
@@ -98,7 +108,7 @@ impl Demo {
                 self.run.logo = logo;
             } else {
                 self.finished = true;
-                self.cues.push("stop".into());
+                self.cues.push("-cleofin1-6s".into());
             }
         }
     }
@@ -129,7 +139,7 @@ impl Demo {
                 self.run = Run::start(&self.scene, 0);
                 self.time = 0.0;
                 self.finished = false;
-                self.cues.push("music".into());
+                self.cues.push("cleofin1-6s".into());
                 true
             }
             _ => false,
@@ -196,7 +206,47 @@ impl Demo {
             time: self.run.time,
         };
         prism::draw(&frame, dev);
+        self.flares(dev, &view, &lights);
         self.overlays(dev, (x0, y0, vw as f32, vh as f32));
+    }
+
+    /// FlareReflection lights (0x4212f0): a glow billboard at the light, as wide as the
+    /// light's FlareReflectionScale, its picture cycling through four at 25 a second.
+    fn flares(&self, dev: &mut Device, view: &View, lights: &[Light]) {
+        let frame = (self.run.time * 25.0) as usize % 4;
+        for l in lights.iter().filter(|l| l.on && l.flare) {
+            if view.to_view(l.pos)[2] < 0.0 {
+                continue;
+            }
+            let h = l.flare_scale * 0.5;
+            let (r, u) = (view.rows[0], view.rows[1]);
+            let corner = |sx: f32, sy: f32, uv: [f32; 2]| {
+                let p = [0, 1, 2].map(|c| l.pos[c] + r[c] * sx * h + u[c] * sy * h);
+                let mut v = Vertex::at(glam::Vec3::new(p[0], p[1], p[2]));
+                v.uv[0] = uv;
+                v
+            };
+            let verts = [corner(-1.0, 1.0, [0.0, 0.0]), corner(1.0, 1.0, [1.0, 0.0]), corner(-1.0, -1.0, [0.0, 1.0]), corner(1.0, -1.0, [1.0, 1.0])];
+            dev.set_texture(0, Some(self.glow_tex[frame]));
+            dev.set_texture(1, None);
+            dev.set_texture_stage_state(0, d3d::COLOROP, d3d::SELECTARG1);
+            dev.set_texture_stage_state(0, d3d::COLORARG1, d3d::TA_TEXTURE);
+            dev.set_texture_stage_state(0, d3d::ALPHAOP, d3d::SELECTARG1);
+            dev.set_texture_stage_state(0, d3d::ALPHAARG1, d3d::TA_TEXTURE);
+            dev.set_texture_stage_state(0, d3d::MAGFILTER, 2);
+            dev.set_texture_stage_state(0, d3d::MINFILTER, 2);
+            dev.set_texture_stage_state(0, d3d::MIPFILTER, 0);
+            dev.set_texture_stage_state(1, d3d::COLOROP, d3d::DISABLE);
+            dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+            dev.set_render_state(d3d::SRCBLEND, 5);
+            dev.set_render_state(d3d::DESTBLEND, 6);
+            dev.set_render_state(d3d::ZENABLE, 1);
+            dev.set_render_state(d3d::ZWRITEENABLE, 0);
+            dev.set_render_state(d3d::FOGENABLE, 0);
+            dev.set_render_state(d3d::CULLMODE, 1);
+            let fvf = d3d::FVF_XYZ | d3d::FVF_DIFFUSE | 0x100;
+            dev.draw(d3d::TRIANGLESTRIP, fvf, Source::Data(&verts), None);
+        }
     }
 
     /// The flash, the transition and the logo over the picture.
@@ -252,9 +302,10 @@ impl Demo {
         if self.run.logo && self.logo_on
             && let Some(t) = self.logo_tex
         {
-            // onscreenlogo.tga at its own size in the lower right corner.
-            let (lw, lh) = (128.0, 64.0);
-            quad(dev, [SCREEN.0 - lw - 8.0, SCREEN.1 - lh - 8.0, SCREEN.0 - 8.0, SCREEN.1 - 8.0], [1.0; 4], Some(t), false);
+            // onscreenlogo.tga at its own size, flush in the lower right corner of the
+            // 640x480 logo view (0x411600).
+            let (lw, lh) = (128.0, 128.0);
+            quad(dev, [SCREEN.0 - lw, SCREEN.1 - lh, SCREEN.0, SCREEN.1], [1.0; 4], Some(t), false);
         }
         // transitions.txt: 1 black to normal, 2 white to normal, 3 and 4 with the music,
         // 5 normal to black, 6 to white, 7 and 8 with the music.

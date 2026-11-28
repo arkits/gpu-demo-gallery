@@ -1,6 +1,6 @@
 #!/bin/sh
 # Development and testing in one place. Nothing here opens a window except
-# `run` and `open`. Needs the demo's files in data/, or G400_DATA.
+# `run` and `open`. Needs the demo's files in data/, or DAWNING_DATA.
 #
 #   scripts/dev.sh run [args]        build and open the native player in front
 #   scripts/dev.sh open              build and open the macOS app
@@ -14,18 +14,18 @@
 #   scripts/dev.sh all               check, smoke, webtest, compare
 set -eu
 cd "$(dirname "$0")/.."
-G400_DATA=${G400_DATA:-$PWD/data}
-export G400_DATA
+DAWNING_DATA=${DAWNING_DATA:-$PWD/data}
+export DAWNING_DATA
 OUT=target/devtest
-PORT=8147
+PORT=8151
 mkdir -p "$OUT"
 # Seconds and keys of the moments that `compare` looks at.
-STILLS="5: 28: 63: 112: 0:menu"
+STILLS="5: 40: 105: 175: 240:"
 
 need_data() {
-  [ -d "$G400_DATA" ] || { echo "demo not found: $G400_DATA" >&2; exit 1; }
+  [ -d "$DAWNING_DATA" ] || { echo "demo not found: $DAWNING_DATA" >&2; exit 1; }
 }
-shot() { cargo run -q --release --example shot -- "$G400_DATA" "$@"; }
+shot() { cargo run -q --release --example shot -- "$DAWNING_DATA" "$@"; }
 # Installs the browser driver under target/, not globally; uses installed Chrome.
 driver() {
   if [ ! -d target/tools/webtest/node_modules/playwright-core ]; then
@@ -56,15 +56,15 @@ browser() {
 }
 build_web() {
   sh scripts/build-web.sh >"$OUT/build-web.log" 2>&1 || { cat "$OUT/build-web.log"; exit 1; }
-  sh scripts/pack.sh target/package/matrox-g400.xz >"$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
+  sh scripts/pack.sh target/package/ati-dawning.xz >"$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 }
 
 command=${1:-help}
 [ $# -eq 0 ] || shift
 case $command in
-run) need_data; exec cargo run -q --release -- "$@" "$G400_DATA" ;;
+run) need_data; exec cargo run -q --release -- "$@" "$DAWNING_DATA" ;;
 open) sh scripts/package-macos.sh >"$OUT/package.log" 2>&1 || { cat "$OUT/package.log"; exit 1; }
-  open "dist/MatroxG400.app" ;;
+  open "dist/AtiDawning.app" ;;
 web) need_data; build_web; exec python3 scripts/serve.py "${1:-8080}" ;;
 check)
   need_data
@@ -76,8 +76,8 @@ check)
 shot) need_data; shot "$1" "${2:-}" "${3:-$OUT/shot.png}" ;;
 smoke)
   need_data
-  cargo build -q --release --bin matrox-g400
-  target/release/matrox-g400 --smoke "${1:-5}" "$G400_DATA" | tee "$OUT/smoke.log"
+  cargo build -q --release --bin ati-dawning
+  target/release/ati-dawning --smoke "${1:-5}" "$DAWNING_DATA" | tee "$OUT/smoke.log"
   # A hidden window cannot present, so frames are drawn offscreen.
   grep -q '^frames [1-9][0-9]' "$OUT/smoke.log"
   ;;

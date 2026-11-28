@@ -354,7 +354,8 @@ pub fn read_vft(d: &[u8]) -> Result<Vft, Error> {
             let u = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
             keys.push(MorphKey {
                 count: b[0],
-                targets: [u(1), u(5), u(9), u(13)],
+                // +1 holds the loader's pointers; the mesh indices follow at +0x11.
+                targets: [u(0x11), u(0x15), u(0x19), u(0x1d)],
                 weights: [0x21, 0x25, 0x29, 0x2d].map(|o| f32::from_bits(u(o))),
                 matrix: u(0x31),
                 position: u(0x35),
@@ -391,4 +392,64 @@ pub fn read_vft(d: &[u8]) -> Result<Vft, Error> {
         colors,
         camera,
     })
+}
+
+// ---------------------------------------------------------------- SKD (0x434a10)
+
+/// guard.skd: which bones move each vertex of the skin, and how much.
+#[derive(Debug, Default, Clone)]
+pub struct Skd {
+    pub skins: Vec<String>,
+    pub bones: Vec<String>,
+    /// Vertex, bone, weight: one-bone vertices, then first and further weights.
+    pub records: Vec<(u16, u8, f32)>,
+    /// Per vertex, added to its place before binding.
+    pub offsets: Vec<[f32; 3]>,
+}
+
+pub fn read_skd(d: &[u8]) -> Result<Skd, Error> {
+    if !d.starts_with(b"Vertex Animation Data\0") {
+        return Err("not skin data".into());
+    }
+    let mut r = Rd::new(d);
+    r.p = 0x1a;
+    let (n1, ni, na, ns, nb) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+    let tag = |r: &mut Rd, t: &[u8]| -> Result<(), Error> {
+        if r.take(t.len())? != t {
+            return Err("skin data is damaged".into());
+        }
+        Ok(())
+    };
+    let name = |r: &mut Rd| -> Result<String, Error> {
+        let b = r.take(24)?;
+        Ok(b[..b.iter().position(|&c| c == 0).unwrap_or(24)].iter().map(|&c| c as char).collect())
+    };
+    tag(&mut r, b"Skin Object Names:\0")?;
+    let skins = (0..ns).map(|_| name(&mut r)).collect::<Result<_, _>>()?;
+    tag(&mut r, b"Bone Object Names:\0")?;
+    let bones = (0..nb).map(|_| name(&mut r)).collect::<Result<_, _>>()?;
+    let mut records = Vec::new();
+    for (t, n) in [
+        (&b"Vertices with only one bone:\0"[..], n1),
+        (b"Vertices with init weight:\0", ni),
+        (b"Vertices with additional weight:\0", na),
+    ] {
+        if n == 0 {
+            continue;
+        }
+        tag(&mut r, t)?;
+        for _ in 0..n {
+            let v = r.u16()?;
+            let b = r.take(1)?[0];
+            records.push((v, b, r.f32()?));
+        }
+    }
+    let mut offsets = Vec::new();
+    if r.p < d.len() {
+        tag(&mut r, b"Vertex Offsets:\0")?;
+        for _ in 0..n1 + ni {
+            offsets.push(r.vec3()?);
+        }
+    }
+    Ok(Skd { skins, bones, records, offsets })
 }

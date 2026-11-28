@@ -10,6 +10,6 @@ fi
 cargo build --release --lib --target wasm32-unknown-unknown
 mkdir -p dist
 "$bindgen" --target web --no-typescript --out-dir dist/pkg \
-  target/wasm32-unknown-unknown/release/matrox_g400.wasm
+  target/wasm32-unknown-unknown/release/ati_dawning.wasm
 cp web/index.html dist/
 ls -l dist/pkg/*.wasm
