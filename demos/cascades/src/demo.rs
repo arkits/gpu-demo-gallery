@@ -14,6 +14,7 @@ use crate::render::{FrameIn, Lichens, Overlay, OverlayKind, Renderer, Sliders};
 use crate::rock::{Rock, RockCB};
 use crate::scene::Scene;
 use crate::slices::Slices;
+use crate::water::{Water, WaterIn};
 use crate::state::{Event, State};
 use crate::{random, rng};
 
@@ -28,6 +29,16 @@ pub struct Demo {
     samplers: Samplers,
     rock: Rock,
     renderer: Renderer,
+    water: Water,
+    /// When each waterfall began (demo+0x25a8), animated seconds.
+    emitters: Vec<f64>,
+    start_xz: [f32; 2],
+    water_clear: bool,
+    wet_clear: bool,
+    water_load: Option<Vec<[f32; 12]>>,
+    click: Option<(Vec3, Vec3)>,
+    ctrl_click: bool,
+    aspect: f32,
     lichen_cache: HashMap<i32, [wgpu::Texture; 3]>,
     lichens_shown: Option<[i32; 3]>,
     pub sliders: Sliders,
@@ -83,7 +94,8 @@ impl Demo {
             dimension: Some(wgpu::TextureViewDimension::Cube),
             ..Default::default()
         });
-        // rockWetnessVelTexA: half the volume, RGBA8, as a buffer of words.
+        // rockWetnessVelTexA: half the volume's size, one byte of wetness per
+        // texel held in a word (see rock.wgsl).
         let wet_size = (grid as u64 / 2) * (grid as u64 / 2) * (depth as u64 / 2) * 4;
         let wet = gpu.buffer("rockWetnessVelTexA", wet_size, wgpu::BufferUsages::STORAGE);
         let overlays = vec![
@@ -139,6 +151,8 @@ impl Demo {
             ambient_occlusion_exp: s("ambient_occlusion_exp"),
             pad: [0.0; 3],
         };
+        let water_nma = nma::read_text(files.get("models/particlewater.nma")?)?;
+        let water = Water::new(gpu, &samplers, &rock, &water_nma, &renderer.lights_buf, &renderer.spec_view, files, crate::render::SAMPLES, wet)?;
         let presets = files.presets();
         let first = presets.first().ok_or("no presets")?.clone();
         let p = Preset::read(files.get(&first)?)?;
@@ -153,6 +167,15 @@ impl Demo {
             samplers,
             rock,
             renderer,
+            water,
+            emitters: Vec::new(),
+            start_xz: [1.0, 1.0],
+            water_clear: true,
+            wet_clear: true,
+            water_load: None,
+            click: None,
+            ctrl_click: false,
+            aspect: 4.0 / 3.0,
             lichen_cache: HashMap::new(),
             lichens_shown: None,
             sliders,
@@ -204,11 +227,15 @@ impl Demo {
         self.rock_reset();
     }
 
-    /// 0x404530's tail: the rock is rebuilt from scratch.
+    /// 0x404530's tail: the rock is rebuilt from scratch, the waterfalls and
+    /// the wetness go (0x426b50, 0x427e10: demo+0x2b2a, 0x2b2b).
     fn rock_reset(&mut self) {
         self.slices.reset();
         self.field_dirty = true;
         self.st.emitter_timer = 5.0;
+        self.water_clear = true;
+        self.wet_clear = true;
+        self.emitters.clear();
     }
 
     /// 0x425010 ('t'): three lichens for a random motif.
@@ -258,6 +285,11 @@ impl Demo {
         let p = Preset::read(files.get(name)?)?;
         let grid = self.slices.grid as u32;
         self.scene = Scene::from_preset(&p, grid);
+        if !p.emitters.is_empty() {
+            let seed = self.st.rand.next() as f32 / 32767.0;
+            let t = self.st.anim as f32;
+            self.water_load = Some(crate::water::load_emitters(&p.emitters, t, self.water.lifetime(), seed));
+        }
         let c = &mut self.st.camera;
         c.distance = p.cam[0];
         c.yaw = p.cam[1];
@@ -266,6 +298,14 @@ impl Demo {
         c.spin = [0.0; 2];
         self.st.look_target = c.look_at;
         self.rock_reset();
+        // One waterfall per run of emitters sharing a rate (0x4172a0).
+        let mut last = None;
+        for e in &p.emitters {
+            if last != Some(e.pos[3]) {
+                self.emitters.push(self.st.anim);
+                last = Some(e.pos[3]);
+            }
+        }
         self.lights_dirty = true;
         if self.st.auto {
             self.st.resume_blend();
@@ -342,6 +382,10 @@ impl Demo {
                     self.preset(files, w, stop)?
                 }
                 Event::LightAnimation => self.scene.light_anim = !self.scene.light_anim,
+                Event::ClearWaterfalls => {
+                    self.water_clear = true;
+                    self.emitters.clear();
+                }
                 _ => {}
             }
         }
@@ -401,8 +445,11 @@ impl Demo {
             self.slices.update(self.st.camera.look_at.y, limit, self.args.cull_floaters, &self.scene.field)
         };
         self.rock.build(gpu, enc, &work);
-        let (bump, disp) = self.scene.bump_disp(&self.args);
         let aspect = size.0 as f32 / size.1.max(1) as f32;
+        self.aspect = aspect;
+        let win = self.water_frame(aspect);
+        self.water.step(gpu, enc, &win);
+        let (bump, disp) = self.scene.bump_disp(&self.args);
         let eye = self.st.camera.eye();
         let overlays = self.overlays(size);
         let f = FrameIn {
@@ -414,7 +461,7 @@ impl Demo {
             eye: eye.to_array(),
             blob_xform1: self.scene.blob_xform1(),
             bkg_xform: self.scene.bkg_xforms(),
-            anim_time: self.st.shader_time as f32,
+            anim_time: self.st.anim as f32,
             real_time: self.st.real as f32,
             planar: self.scene.planar,
             bump,
@@ -427,7 +474,7 @@ impl Demo {
             rainbow_dir: [0.0, 1.0, 0.0],
             overlays: &overlays,
         };
-        self.renderer.frame(gpu, &self.samplers, &self.rock, enc, out, size, &f);
+        self.renderer.frame(gpu, &self.samplers, &self.rock, Some(&self.water), enc, out, size, &f);
         let _ = &self.scene_nma;
         Ok(())
     }
@@ -475,6 +522,55 @@ impl Demo {
         self.st.key(k);
     }
 
+    /// 0x415c40 and 0x4157f0: waterfalls expire after EmitterLifetime; more
+    /// of them share the emission; the autopilot starts one now and then.
+    fn water_frame(&mut self, aspect: f32) -> WaterIn {
+        let now = self.st.anim;
+        let life = f64::from(self.water.lifetime());
+        self.emitters.retain(|t| (now - t) as f32 <= life as f32);
+        let emit_scale = 2.5 / (self.emitters.len() as f32 + 1.5);
+        let random_seed = self.st.rand.next() as f32 / 32767.0;
+        let mut auto = false;
+        if self.st.auto {
+            self.st.emitter_timer -= self.st.adt as f32;
+            if self.st.emitter_timer < 0.0 && self.emitters.len() < 3 {
+                auto = true;
+                self.st.emitter_timer = self.water.lifetime() / 2.5;
+                let n = (self.start_xz[0].hypot(self.start_xz[1])).max(1e-6);
+                let mut v = [-self.start_xz[0] / n, -self.start_xz[1] / n];
+                let a = self.st.rand.unit() as f32;
+                let b = self.st.rand.unit() as f32;
+                v[0] += (a - 0.5) * 0.49;
+                v[1] += (b - 0.5) * 0.49;
+                let l = v[0].hypot(v[1]).max(1e-6);
+                self.start_xz = [v[0] / l * 2.0, v[1] / l * 2.0];
+                self.emitters.push(now);
+            }
+        }
+        let click = self.click.take();
+        if click.is_some() {
+            self.emitters.push(now);
+            self.sounds.push("audio/addemitter.wav");
+        }
+        let view = self.st.camera.view();
+        let proj = self.st.camera.proj(aspect);
+        WaterIn {
+            time: [self.st.anim as f32, self.st.real as f32, self.st.adt as f32, 0.0],
+            random_seed,
+            click,
+            auto,
+            start_xz: self.start_xz,
+            emit_scale,
+            view_proj: proj * view,
+            view,
+            eye: self.st.camera.eye(),
+            clear: std::mem::take(&mut self.water_clear),
+            clear_wetness: std::mem::take(&mut self.wet_clear),
+            load: self.water_load.take(),
+            wet: !self.st.freeze,
+        }
+    }
+
     /// One-shot sounds started since the last call.
     pub fn take_sounds(&mut self) -> Vec<&'static str> {
         std::mem::take(&mut self.sounds)
@@ -493,7 +589,19 @@ impl Demo {
         ]
     }
 
-    pub fn pointer(&mut self, x: f32, y: f32, buttons: u8) {
+    /// Pointer at fractions of the window; Ctrl with a left press plants a
+    /// waterfall where the ray meets the rock (0x40e840).
+    pub fn pointer(&mut self, x: f32, y: f32, buttons: u8, ctrl: bool) {
+        let left_down = buttons & 1 != 0 && !self.ctrl_click;
+        if ctrl && left_down && self.emitters.len() < 6 && self.st.help <= 0.0 && self.st.about <= 0.0 {
+            let vp = self.st.camera.proj(self.aspect) * self.st.camera.view();
+            let inv = vp.inverse();
+            let ndc = glam::Vec2::new(x * 2.0 - 1.0, 1.0 - y * 2.0);
+            let near = inv.project_point3(ndc.extend(0.0));
+            let far = inv.project_point3(ndc.extend(1.0));
+            self.click = Some((self.st.camera.eye(), (far - near).normalize()));
+        }
+        self.ctrl_click = buttons & 1 != 0;
         self.st.pointer(x, y, buttons);
     }
 }

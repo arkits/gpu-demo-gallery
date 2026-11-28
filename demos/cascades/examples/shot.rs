@@ -18,6 +18,7 @@ fn main() -> Result<(), Error> {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut demo = Demo::new(&gpu, &files, format)?;
     demo.build_limit = Some(16);
+    demo.st.manual = std::env::var_os("AUTO").is_none();
     demo.show_overlays = false;
     demo.step(&files, 0.0)?;
     if preset != "random" {

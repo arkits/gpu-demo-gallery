@@ -332,7 +332,7 @@ impl Shell {
         let part = |v: f64, n: u32| v / f64::from(n.max(1));
         let (x, y) = (part(self.cursor.x, s.width), part(self.cursor.y, s.height));
         if let Some(p) = &mut self.player {
-            p.demo.pointer(x as f32, y as f32, self.buttons);
+            p.demo.pointer(x as f32, y as f32, self.buttons, self.modifiers.control_key());
         }
     }
 }

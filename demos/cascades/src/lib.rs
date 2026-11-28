@@ -18,6 +18,7 @@ pub mod demo;
 pub mod scene;
 pub mod random;
 pub mod state;
+pub mod water;
 mod player;
 #[cfg(target_arch = "wasm32")]
 mod web;

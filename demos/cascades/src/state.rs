@@ -92,6 +92,8 @@ pub struct State {
     pub bug_cam: bool,
     pub bugs_on: bool,
     pub events: Vec<Event>,
+    /// Never start the autopilot (tests).
+    pub manual: bool,
 }
 
 impl State {
@@ -142,6 +144,7 @@ impl State {
             bug_cam: false,
             bugs_on: true,
             events: Vec::new(),
+            manual: false,
         }
     }
 
@@ -157,6 +160,9 @@ impl State {
 
     /// 0x411c00(true, _): autopilot on.
     pub fn autopilot_on(&mut self) {
+        if self.manual {
+            return;
+        }
         self.set_bug_cam(false, false);
         if self.auto {
             return;

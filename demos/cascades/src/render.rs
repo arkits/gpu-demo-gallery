@@ -11,7 +11,7 @@ use crate::rock::{COLOR_FORMAT, DEPTH_FORMAT, Rock, VERTEX};
 
 pub const SAMPLES: u32 = 4;
 const GLOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const RAINBOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+use crate::water::RAINBOW_FORMAT;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default, Debug)]
@@ -158,6 +158,7 @@ pub struct Renderer {
     overlay_bufs: Vec<wgpu::Buffer>,
     pub diffuse_cube: wgpu::Texture,
     pub spec_cube: wgpu::Texture,
+    pub spec_view: wgpu::TextureView,
     sky_pipe: wgpu::RenderPipeline,
     sky_bg: wgpu::BindGroup,
     cube_pipes: [wgpu::RenderPipeline; 2],
@@ -497,7 +498,9 @@ impl Renderer {
             layout: &zfirst_pipe.get_bind_group_layout(0),
             entries: &[wgpu::BindGroupEntry { binding: 3, resource: rock_draw_buf.as_entire_binding() }],
         });
+        let spec_view = cube_view(&spec_cube);
         Ok(Self {
+            spec_view,
             ov_bg0,
             zfirst_bg,
             sliders_buf,
@@ -630,6 +633,7 @@ impl Renderer {
         gpu: &Gpu,
         s: &Samplers,
         rock: &Rock,
+        water: Option<&crate::water::Water>,
         enc: &mut wgpu::CommandEncoder,
         out: &wgpu::TextureView,
         size: (u32, u32),
@@ -742,34 +746,41 @@ impl Renderer {
                 }
             }
         }
-        // Resolve (the original's samplers read the multisampled targets
-        // through a resolve).
+        // ClearRainbowPass and ParticleWaterDrawPass (colour and rainbow map),
+        // resolving both: the original's samplers read the multisampled targets
+        // through a resolve.
         {
             let cv = view(&t.color_ms);
             let rv = view(&t.color);
-            let _p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("resolve"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &cv,
-                    depth_slice: None,
-                    resolve_target: Some(&rv),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })],
-                ..Default::default()
-            });
+            let dv = view(&t.depth_ms);
             let rmv = view(&t.rainbow_ms);
             let rrv = view(&t.rainbow);
-            drop(_p);
-            let _q = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ClearRainbowPass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &rmv,
-                    depth_slice: None,
-                    resolve_target: Some(&rrv),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                })],
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ParticleWaterDrawPass"),
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &cv,
+                        depth_slice: None,
+                        resolve_target: Some(&rv),
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &rmv,
+                        depth_slice: None,
+                        resolve_target: Some(&rrv),
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    }),
+                ],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &dv,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
                 ..Default::default()
             });
+            if let Some(w) = water {
+                w.draw(&mut p);
+            }
         }
         let pass = |enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, p: &wgpu::RenderPipeline, bg: &wgpu::BindGroup| {
             let mut r = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
