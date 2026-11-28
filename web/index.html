@@ -2,8 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GPU demos, 1998 to 2006</title>
-<meta name="description" content="Graphics card demos by 3dfx, NVIDIA and ATI from 1998 to 2006, running in the browser.">
+<title>GPU demos, 1997 to 2006</title>
+<meta name="description" content="Graphics card demos by 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA from 1997 to 2006, running in the browser.">
 <link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;800&family=Martian+Mono:wght@300;500&display=swap">
@@ -20,6 +20,9 @@
   .filter { display: flex; align-items: center; gap: 8px; padding: 0 9px; border: 1px solid var(--line); background: var(--black); }
   .filter span { color: var(--signal); text-transform: uppercase; letter-spacing: .08em; }
   .filter select { min-width: 0; min-height: 34px; border: 0; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+  .filter input { width: 20ch; min-width: 0; min-height: 34px; border: 0; background: transparent; color: var(--ink); font: inherit; outline: none; }
+  .filter input::placeholder { color: var(--dim); opacity: .7; }
+  .filter input::-webkit-search-cancel-button { filter: invert(.8); cursor: pointer; }
   .filter:focus-within { border-color: var(--signal); }
   .results { display: flex; align-items: center; gap: 12px; color: var(--dim); white-space: nowrap; }
   .clear { background: transparent; border: 0; color: var(--signal); font: inherit; cursor: pointer; min-height: 32px; padding: 0 3px; text-decoration: underline; text-underline-offset: 3px; }
@@ -72,11 +75,14 @@
     .actions a { min-height: 44px; }
   }
   @media (max-width: 540px) {
-    :root { scroll-padding-top: 120px; }
+    :root { scroll-padding-top: 190px; }
     .toolbar { column-gap: 8px; }
     .filters { flex: 1 0 100%; min-width: 0; }
     .filter { flex: 1; min-width: 0; flex-direction: column; align-items: stretch; gap: 0; padding-top: 5px; }
-    .filter select { min-height: 35px; }
+    .filter select, .filter input { min-height: 35px; }
+    .filters { flex-wrap: wrap; }
+    .filter.search { flex-basis: 100%; }
+    .filter input { width: 100%; }
     .results { gap: 7px; }
     main[data-filtered] .card { height: 56svh; min-height: 330px; }
   }
@@ -92,19 +98,134 @@
 </header>
 <section class="toolbar" aria-label="Gallery controls">
   <div class="filters" hidden>
+    <label class="filter search"><span>Search</span><input id="search" type="search" placeholder="Name, card, effect" autocomplete="off" spellcheck="false"></label>
     <label class="filter"><span>Vendor</span><select id="vendor"><option value="">All</option></select></label>
     <label class="filter"><span>Year</span><select id="year"><option value="">All</option></select></label>
     <label class="filter"><span>Sort</span><select id="sort" aria-label="Sort by release year"><option value="oldest">Oldest</option><option value="newest">Newest</option></select></label>
   </div>
   <div class="results" hidden>
-    <output id="count" for="vendor year" aria-live="polite"></output>
+    <output id="count" for="search vendor year" aria-live="polite"></output>
     <button class="clear" type="button" aria-label="Clear filters" hidden>Clear</button>
   </div>
   <a class="gallery-source" href="https://github.com/arkits/gpu-demo-gallery">Gallery GitHub <span aria-hidden="true">↗</span></a>
 </section>
 <main>
 <div class="row">
-  <article class="card" style="--c:#6fd08c;--at:52% 50%">
+  <article class="card" style="--c:#7fc4ff;--at:50% 50%">
+    <img src="img/demoroom.jpg" alt="">
+    <div class="text">
+      <h2>Demoroom</h2>
+      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
+      <div class="more"><div>
+        <p>An Egyptian room lit by a projector you steer: slides and a film multiplied over the walls.</p>
+        <div class="actions">
+          <a class="demo" href="https://demoroom-port.pages.dev/" aria-label="Play Demoroom">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/demoroom" aria-label="Demoroom on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#66b8ff;--at:50% 50%;animation-delay:0.08s">
+    <img src="img/atb-tv.jpg" alt="">
+    <div class="text">
+      <h2>ATB-TV</h2>
+      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
+      <div class="more"><div>
+        <p>A television on a marble stand turns while its 73-frame movie plays on the curved screen.</p>
+        <div class="actions">
+          <a class="demo" href="https://atb-tv-port.pages.dev/" aria-label="Play ATB-TV">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/atb-tv" aria-label="ATB-TV on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#f0a35e;--at:50% 50%;animation-delay:0.16s">
+    <img src="img/flip.jpg" alt="">
+    <div class="text">
+      <h2>Flip</h2>
+      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
+      <div class="more"><div>
+        <p>Anubis, an AT-AT, a dragon, a chrome martini glass and more, turned with the arrow keys.</p>
+        <div class="actions">
+          <a class="demo" href="https://flip-port.pages.dev/" aria-label="Play Flip">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/flip" aria-label="Flip on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#4fc3f7;--at:50% 50%;animation-delay:0.24s">
+    <img src="img/grand-bleu.jpg" alt="">
+    <div class="text">
+      <h2>Grand Bleu</h2>
+      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
+      <div class="more"><div>
+        <p>The dolphins, sharks, rays, turtles and fish of an underwater demo, each swimming its own animation.</p>
+        <div class="actions">
+          <a class="demo" href="https://grand-bleu-port.pages.dev/" aria-label="Play Grand Bleu">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/grand-bleu" aria-label="Grand Bleu on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#ff6b6b;--at:50% 50%;animation-delay:0.32s">
+    <img src="img/racing.jpg" alt="">
+    <div class="text">
+      <h2>Racing</h2>
+      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
+      <div class="more"><div>
+        <p>Indy cars lapping a track along the lanes kept in the demo, with five camera views.</p>
+        <div class="actions">
+          <a class="demo" href="https://racing-port.pages.dev/" aria-label="Play Racing">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/racing" aria-label="Racing on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+</div>
+<div class="row">
+  <article class="card" style="--c:#ffd166;--at:50% 50%">
+    <img src="img/valley-of-ra.jpg" alt="">
+    <div class="text">
+      <h2>Valley of Ra</h2>
+      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
+      <div class="more"><div>
+        <p>Anubis and Nefertiti trade punches and kicks before a pyramid, playing the demo's own move tables.</p>
+        <div class="actions">
+          <a class="demo" href="https://valley-of-ra-port.pages.dev/" aria-label="Play Valley of Ra">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/valley-of-ra" aria-label="Valley of Ra on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#b388ff;--at:50% 50%;animation-delay:0.08s">
+    <img src="img/wizards-tower.jpg" alt="">
+    <div class="text">
+      <h2>Wizards Tower</h2>
+      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
+      <div class="more"><div>
+        <p>A walk through five rooms of a wizard's tower, each triangle lit by its own light map.</p>
+        <div class="actions">
+          <a class="demo" href="https://wizards-tower-port.pages.dev/" aria-label="Play Wizards Tower">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/wizards-tower" aria-label="Wizards Tower on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#5fa8e8;--at:50% 50%;animation-delay:0.16s">
+    <img src="img/s3d-victory.jpg" alt="">
+    <div class="text">
+      <h2>S3D Victory</h2>
+      <div class="by"><span class="year">1997</span> · <span class="vendor">ELSA</span>, Victory 3DX (S3 ViRGE)</div>
+      <div class="more"><div>
+        <p>The letters of ELSA and VICTORY 3DX fly in, spin and circle a starship, run by the demo's own script interpreter.</p>
+        <div class="actions">
+          <a class="demo" href="https://s3d-victory-port.pages.dev/" aria-label="Play S3D Victory">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/s3d-victory" aria-label="S3D Victory on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#6fd08c;--at:52% 50%;animation-delay:0.24s">
     <img src="img/borg.jpg" alt="">
     <div class="text">
       <h2>Borg</h2>
@@ -118,7 +239,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#e39a5b;--at:50% 50%;animation-delay:0.08s">
+  <article class="card" style="--c:#e39a5b;--at:50% 50%;animation-delay:0.32s">
     <img src="img/donut.jpg" alt="">
     <div class="text">
       <h2>Donut</h2>
@@ -128,6 +249,36 @@
         <div class="actions">
           <a class="demo" href="https://donut-port.pages.dev/" aria-label="Play Donut">Play</a>
           <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/donut" aria-label="Donut on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+</div>
+<div class="row">
+  <article class="card" style="--c:#3f9fd0;--at:50% 50%">
+    <img src="img/surf.jpg" alt="">
+    <div class="text">
+      <h2>Surf</h2>
+      <div class="by"><span class="year">1998</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
+      <div class="more"><div>
+        <p>Standing in a B-spline sea whose control points ripple from four wandering wave sources.</p>
+        <div class="actions">
+          <a class="demo" href="https://surf-port.pages.dev/" aria-label="Play Surf">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/surf" aria-label="Surf on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#89c2ff;--at:50% 50%;animation-delay:0.08s">
+    <img src="img/sixty-hertz.jpg" alt="">
+    <div class="text">
+      <h2>60Hz / 30Hz / 15Hz</h2>
+      <div class="by"><span class="year">1998</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
+      <div class="more"><div>
+        <p>The same scene side by side, updated at different frame rates. Watch the bouncing ball.</p>
+        <div class="actions">
+          <a class="demo" href="https://sixty-hertz-port.pages.dev/" aria-label="Play 60Hz / 30Hz / 15Hz">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/sixty-hertz" aria-label="60Hz / 30Hz / 15Hz on GitHub">GitHub <span aria-hidden="true">↗</span></a>
         </div>
       </div></div>
     </div>
@@ -232,9 +383,51 @@
       </div></div>
     </div>
   </article>
+  <article class="card" style="--c:#dca46f;--at:50% 59%;animation-delay:0.32s">
+    <img src="img/toy-soldier.jpg" alt="">
+    <div class="text">
+      <h2>Toy Soldier</h2>
+      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce2</div>
+      <div class="more"><div>
+        <p>A tabletop regiment marches in formation until a wind-up robot scatters the soldiers.</p>
+        <div class="actions">
+          <a class="demo" href="https://toy-soldier-port.pages.dev/" aria-label="Play Toy Soldier">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/toy-soldier" aria-label="Toy Soldier on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
 </div>
 <div class="row">
-  <article class="card" style="--c:#7ac2db;--at:44% 61%">
+  <article class="card" style="--c:#e5c78a;--at:51% 41%">
+    <img src="img/crystal-ball.jpg" alt="">
+    <div class="text">
+      <h2>Crystal Ball</h2>
+      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce 256</div>
+      <div class="more"><div>
+        <p>A glass globe on a griffin stand. Fly inside to a castle in the snow, and swap it for the other.</p>
+        <div class="actions">
+          <a class="demo" href="https://crystal-ball-port.pages.dev/" aria-label="Play Crystal Ball">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/crystal-ball" aria-label="Crystal Ball on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#4fb3c9;--at:50% 50%;animation-delay:0.08s">
+    <img src="img/radeons-ark.jpg" alt="">
+    <div class="text">
+      <h2>Radeon's Ark</h2>
+      <div class="by"><span class="year">2000</span> · <span class="vendor">ATI</span>, Radeon</div>
+      <div class="more"><div>
+        <p>A four-minute flight with Noelle through an ark of animals: reflecting floors, chrome, rippling pools and an aquarium under moving caustics.</p>
+        <div class="actions">
+          <a class="demo" href="https://radeons-ark-port.pages.dev/" aria-label="Play Radeon's Ark">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeons-ark" aria-label="Radeon's Ark on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#7ac2db;--at:44% 61%;animation-delay:0.16s">
     <img src="img/dolphin.jpg" alt="">
     <div class="text">
       <h2>ATI Dolphin</h2>
@@ -248,7 +441,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#94c180;--at:50% 50%">
+  <article class="card" style="--c:#94c180;--at:50% 50%;animation-delay:0.24s">
     <img src="img/nature.jpg" alt="">
     <div class="text">
       <h2>ATI Nature</h2>
@@ -262,7 +455,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#d59375;--at:58% 43%">
+  <article class="card" style="--c:#d59375;--at:58% 43%;animation-delay:0.32s">
     <img src="img/rachel.jpg" alt="">
     <div class="text">
       <h2>ATI Rachel</h2>
@@ -276,6 +469,8 @@
       </div></div>
     </div>
   </article>
+</div>
+<div class="row">
   <article class="card" style="--c:#c67cb4;--at:50% 50%">
     <img src="img/island1.jpg" alt="">
     <div class="text">
@@ -290,9 +485,7 @@
       </div></div>
     </div>
   </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#80c0bc;--at:52% 51%">
+  <article class="card" style="--c:#80c0bc;--at:52% 51%;animation-delay:0.08s">
     <img src="img/island2.jpg" alt="">
     <div class="text">
       <h2>ATI Island 2</h2>
@@ -306,7 +499,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#cab175;--at:54% 52%">
+  <article class="card" style="--c:#cab175;--at:54% 52%;animation-delay:0.16s">
     <img src="img/island3.jpg" alt="">
     <div class="text">
       <h2>ATI Island 3</h2>
@@ -320,7 +513,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#e2a561;--at:53% 51%">
+  <article class="card" style="--c:#e2a561;--at:53% 51%;animation-delay:0.24s">
     <img src="img/treasure-chest.jpg" alt="">
     <div class="text">
       <h2>ATI Treasure Chest</h2>
@@ -334,37 +527,7 @@
       </div></div>
     </div>
   </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#dca46f;--at:50% 59%">
-    <img src="img/toy-soldier.jpg" alt="">
-    <div class="text">
-      <h2>Toy Soldier</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce2</div>
-      <div class="more"><div>
-        <p>A tabletop regiment marches in formation until a wind-up robot scatters the soldiers.</p>
-        <div class="actions">
-          <a class="demo" href="https://toy-soldier-port.pages.dev/" aria-label="Play Toy Soldier">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/toy-soldier" aria-label="Toy Soldier on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#e5c78a;--at:51% 41%;animation-delay:0.08s">
-    <img src="img/crystal-ball.jpg" alt="">
-    <div class="text">
-      <h2>Crystal Ball</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce 256</div>
-      <div class="more"><div>
-        <p>A glass globe on a griffin stand. Fly inside to a castle in the snow, and swap it for the other.</p>
-        <div class="actions">
-          <a class="demo" href="https://crystal-ball-port.pages.dev/" aria-label="Play Crystal Ball">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/crystal-ball" aria-label="Crystal Ball on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#8dac4f;--at:50% 47%">
+  <article class="card" style="--c:#8dac4f;--at:50% 47%;animation-delay:0.32s">
     <img src="img/chameleon.jpg" alt="">
     <div class="text">
       <h2>Chameleon</h2>
@@ -378,6 +541,8 @@
       </div></div>
     </div>
   </article>
+</div>
+<div class="row">
   <article class="card" style="--c:#c39072;--at:51% 30%">
     <img src="img/zoltar.jpg" alt="">
     <div class="text">
@@ -392,9 +557,35 @@
       </div></div>
     </div>
   </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#e9825b;--at:51% 66%">
+  <article class="card" style="--c:#ff9a3c;--at:50% 50%;animation-delay:0.08s">
+    <img src="img/kyro-toon.jpg" alt="">
+    <div class="text">
+      <h2>KyroToon</h2>
+      <div class="by"><span class="year">2001</span> · <span class="vendor">STMicroelectronics</span>, Kyro II</div>
+      <div class="more"><div>
+        <p>A cartoon figure walks among orange arches and bouncing balls, shaded in flat tones with black outlines and stencil shadows.</p>
+        <div class="actions">
+          <a class="demo" href="https://kyro-toon-port.pages.dev/" aria-label="Play KyroToon">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/kyro-toon" aria-label="KyroToon on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#d8c49a;--at:50% 50%;animation-delay:0.16s">
+    <img src="img/still-life.jpg" alt="">
+    <div class="text">
+      <h2>Still Life</h2>
+      <div class="by"><span class="year">2001</span> · <span class="vendor">STMicroelectronics</span>, Kyro II</div>
+      <div class="more"><div>
+        <p>Fruit, a bowl and a lamp under a moving spotlight, with a window that redraws the scene as a pencil sketch.</p>
+        <div class="actions">
+          <a class="demo" href="https://still-life-port.pages.dev/" aria-label="Play Still Life">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/still-life" aria-label="Still Life on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#e9825b;--at:51% 66%;animation-delay:0.24s">
     <img src="img/bugs.jpg" alt="">
     <div class="text">
       <h2>Bugs</h2>
@@ -408,7 +599,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#c7ab92;--at:51% 44%">
+  <article class="card" style="--c:#c7ab92;--at:51% 44%;animation-delay:0.32s">
     <img src="img/wolfman.jpg" alt="">
     <div class="text">
       <h2>Wolfman</h2>
@@ -422,6 +613,8 @@
       </div></div>
     </div>
   </article>
+</div>
+<div class="row">
   <article class="card" style="--c:#75c4bb;--at:52% 51%">
     <img src="img/squid.jpg" alt="">
     <div class="text">
@@ -436,7 +629,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#a3c984;--at:50% 58%">
+  <article class="card" style="--c:#a3c984;--at:50% 58%;animation-delay:0.08s">
     <img src="img/tidepool.jpg" alt="">
     <div class="text">
       <h2>Tidepool</h2>
@@ -450,7 +643,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#ff7a2e;--at:20% 30%;animation-delay:0.32s">
+  <article class="card" style="--c:#ff7a2e;--at:20% 30%;animation-delay:0.16s">
     <img src="img/car-paint.jpg" alt="">
     <div class="text">
       <h2>Car Paint</h2>
@@ -464,9 +657,7 @@
       </div></div>
     </div>
   </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#8fa4e8;--at:52% 40%">
+  <article class="card" style="--c:#8fa4e8;--at:52% 40%;animation-delay:0.24s">
     <img src="img/npr-hatching.jpg" alt="">
     <div class="text">
       <h2>NPR Hatching</h2>
@@ -480,7 +671,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#f0c27a;--at:62% 40%;animation-delay:0.08s">
+  <article class="card" style="--c:#f0c27a;--at:62% 40%;animation-delay:0.32s">
     <img src="img/natural-light.jpg" alt="">
     <div class="text">
       <h2>Natural Light</h2>
@@ -494,7 +685,9 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#d98f52;--at:40% 40%;animation-delay:0.16s">
+</div>
+<div class="row">
+  <article class="card" style="--c:#d98f52;--at:40% 40%">
     <img src="img/bear.jpg" alt="">
     <div class="text">
       <h2>Bear</h2>
@@ -508,7 +701,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#b9d36a;--at:60% 34%;animation-delay:0.32s">
+  <article class="card" style="--c:#b9d36a;--at:60% 34%;animation-delay:0.08s">
     <img src="img/dawn.jpg" alt="">
     <div class="text">
       <h2>Dawn</h2>
@@ -522,6 +715,50 @@
       </div></div>
     </div>
   </article>
+  <article class="card" style="--c:#6fc7e0;--at:50% 50%;animation-delay:0.16s">
+    <img src="img/kyro-energy.jpg" alt="">
+    <div class="text">
+      <h2>Kyro Energy</h2>
+      <div class="by"><span class="year">2002</span> · <span class="vendor">STMicroelectronics</span>, Kyro II</div>
+      <div class="more"><div>
+        <p>A cold bottle on a marble table, its label beaded with condensation that is drawn into a bump map every step.</p>
+        <div class="actions">
+          <a class="demo" href="https://kyro-energy-port.pages.dev/" aria-label="Play Kyro Energy">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/kyro-energy" aria-label="Kyro Energy on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#f2a65a;--at:50% 50%;animation-delay:0.24s">
+    <img src="img/light-scattering.jpg" alt="">
+    <div class="text">
+      <h2>Light Scattering</h2>
+      <div class="by"><span class="year">2002</span> · <span class="vendor">ATI</span>, Radeon 8500</div>
+      <div class="more"><div>
+        <p>Hills and sky coloured by Rayleigh and Mie scattering from dawn to dusk, with the original's sliders.</p>
+        <div class="actions">
+          <a class="demo" href="https://light-scattering-port.pages.dev/" aria-label="Play Light Scattering">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/light-scattering" aria-label="Light Scattering on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#3fc1b0;--at:50% 50%;animation-delay:0.32s">
+    <img src="img/parhelia-reef.jpg" alt="">
+    <div class="text">
+      <h2>Parhelia Reef</h2>
+      <div class="by"><span class="year">2002</span> · <span class="vendor">Matrox</span>, Parhelia-512</div>
+      <div class="more"><div>
+        <p>A 95-second tour of a coral reef with schools of fish, rays, a shark and an angler in its cave, under moving caustics.</p>
+        <div class="actions">
+          <a class="demo" href="https://parhelia-reef-port.pages.dev/" aria-label="Play Parhelia Reef">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/parhelia-reef" aria-label="Parhelia Reef on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+</div>
+<div class="row">
   <article class="card" style="--c:#86b04a;--at:50% 40%">
     <img src="img/timbury.jpg" alt="">
     <div class="text">
@@ -536,7 +773,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#e8c34a;--at:52% 50%;animation-delay:0.24s">
+  <article class="card" style="--c:#e8c34a;--at:52% 50%;animation-delay:0.08s">
     <img src="img/pipe-dream.jpg" alt="">
     <div class="text">
       <h2>Pipe Dream</h2>
@@ -546,6 +783,48 @@
         <div class="actions">
           <a class="demo" href="https://pipedream-port.pages.dev/" aria-label="Play Pipe Dream">Play</a>
           <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/pipedream" aria-label="Pipe Dream on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#c9a15a;--at:50% 45%;animation-delay:0.16s">
+    <img src="img/chimp.jpg" alt="">
+    <div class="text">
+      <h2>Chimp</h2>
+      <div class="by"><span class="year">2003</span> · <span class="vendor">ATI</span>, Radeon 9800</div>
+      <div class="more"><div>
+        <p>A chimpanzee by a jungle stream, with fur of shells and fins, changing expressions and water that reflects and refracts.</p>
+        <div class="actions">
+          <a class="demo" href="https://chimp-port.pages.dev/" aria-label="Play Chimp">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/chimp" aria-label="Chimp on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#e86fb0;--at:50% 50%;animation-delay:0.24s">
+    <img src="img/blobby-dancer.jpg" alt="">
+    <div class="text">
+      <h2>Blobby Dancer</h2>
+      <div class="by"><span class="year">2003</span> · <span class="vendor">NVIDIA</span>, GeForce FX</div>
+      <div class="more"><div>
+        <p>A hundred blobs on springs melt into one dancing body on a mirrored floor and change material every few seconds.</p>
+        <div class="actions">
+          <a class="demo" href="https://blobby-dancer-port.pages.dev/" aria-label="Play Blobby Dancer">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/blobby-dancer" aria-label="Blobby Dancer on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#e0a050;--at:50% 50%;animation-delay:0.32s">
+    <img src="img/gas-station.jpg" alt="">
+    <div class="text">
+      <h2>Last Chance Gas</h2>
+      <div class="by"><span class="year">2003</span> · <span class="vendor">NVIDIA</span>, GeForce FX</div>
+      <div class="more"><div>
+        <p>A desert gas station from dawn to dusk, with shadows that soften with the sun, a Preetham sky and an HDR glow.</p>
+        <div class="actions">
+          <a class="demo" href="https://gas-station-port.pages.dev/" aria-label="Play Last Chance Gas">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/gas-station" aria-label="Last Chance Gas on GitHub">GitHub <span aria-hidden="true">↗</span></a>
         </div>
       </div></div>
     </div>
@@ -566,7 +845,35 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#dfb480;--at:68% 55%;animation-delay:0.08s">
+  <article class="card" style="--c:#c48a5a;--at:50% 50%;animation-delay:0.08s">
+    <img src="img/crowd.jpg" alt="">
+    <div class="text">
+      <h2>Crowd</h2>
+      <div class="by"><span class="year">2004</span> · <span class="vendor">ATI</span>, Radeon X800</div>
+      <div class="more"><div>
+        <p>An army of skinned, instanced soldiers charges out of canyon caves past trenches and barbed wire.</p>
+        <div class="actions">
+          <a class="demo" href="https://crowd-port.pages.dev/" aria-label="Play Crowd">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/crowd" aria-label="Crowd on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#e9c9a0;--at:50% 50%;animation-delay:0.16s">
+    <img src="img/subsurface-scattering.jpg" alt="">
+    <div class="text">
+      <h2>Subsurface Scattering</h2>
+      <div class="by"><span class="year">2004</span> · <span class="vendor">ATI</span>, Radeon X800</div>
+      <div class="more"><div>
+        <p>A marble statue in a domed temple at sunset, lit by precomputed radiance transfer that scatters light inside the stone.</p>
+        <div class="actions">
+          <a class="demo" href="https://subsurface-scattering-port.pages.dev/" aria-label="Play Subsurface Scattering">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/subsurface-scattering" aria-label="Subsurface Scattering on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#dfb480;--at:68% 55%;animation-delay:0.24s">
     <img src="img/dangerous-curves.jpg" alt="">
     <div class="text">
       <h2>Dangerous Curves</h2>
@@ -580,7 +887,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#9eb9db;--at:62% 44%;animation-delay:0.16s">
+  <article class="card" style="--c:#9eb9db;--at:62% 44%;animation-delay:0.32s">
     <img src="img/the-assassin.jpg" alt="">
     <div class="text">
       <h2>The Assassin</h2>
@@ -594,7 +901,37 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#83cac0;--at:49% 47%">
+</div>
+<div class="row">
+  <article class="card" style="--c:#c98a5e;--at:50% 50%">
+    <img src="img/mad-mod-mike.jpg" alt="">
+    <div class="text">
+      <h2>Mad Mod Mike</h2>
+      <div class="by"><span class="year">2005</span> · <span class="vendor">NVIDIA</span>, GeForce 7</div>
+      <div class="more"><div>
+        <p>A character with morphed expressions and grown hair acts out the storyboard in a bedroom and a workshop, with rocket flames and sparks.</p>
+        <div class="actions">
+          <a class="demo" href="https://mad-mod-mike-port.pages.dev/" aria-label="Play Mad Mod Mike">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/mad-mod-mike" aria-label="Mad Mod Mike on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#7ea7d8;--at:50% 50%;animation-delay:0.08s">
+    <img src="img/toy-shop.jpg" alt="">
+    <div class="text">
+      <h2>Toy Shop</h2>
+      <div class="by"><span class="year">2005</span> · <span class="vendor">ATI</span>, Radeon X1800</div>
+      <div class="more"><div>
+        <p>A rainy night outside a toy shop: rain and ripples simulated on the GPU, streaking window water, wet streets and parallax-mapped walls.</p>
+        <div class="actions">
+          <a class="demo" href="https://toy-shop-port.pages.dev/" aria-label="Play Toy Shop">Play</a>
+          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/toy-shop" aria-label="Toy Shop on GitHub">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div></div>
+    </div>
+  </article>
+  <article class="card" style="--c:#83cac0;--at:49% 47%;animation-delay:0.16s">
     <img src="img/geoforms.jpg" alt="">
     <div class="text">
       <h2>GeoForms</h2>
@@ -608,7 +945,7 @@
       </div></div>
     </div>
   </article>
-  <article class="card" style="--c:#c7b1e6;--at:54% 50%;animation-delay:0.32s">
+  <article class="card" style="--c:#c7b1e6;--at:54% 50%;animation-delay:0.24s">
     <img src="img/box-of-smoke.jpg" alt="">
     <div class="text">
       <h2>Box of Smoke</h2>
@@ -623,147 +960,16 @@
     </div>
   </article>
 </div>
-<div class="row">
-  <article class="card" style="--c:#3f9fd0;--at:50% 50%">
-    <img src="img/surf.jpg" alt="">
-    <div class="text">
-      <h2>Surf</h2>
-      <div class="by"><span class="year">1998</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>Standing in a B-spline sea whose control points ripple from four wandering wave sources.</p>
-        <div class="actions">
-          <a class="demo" href="https://surf-port.pages.dev/" aria-label="Play Surf">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/surf" aria-label="Surf on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#89c2ff;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/sixty-hertz.jpg" alt="">
-    <div class="text">
-      <h2>60Hz / 30Hz / 15Hz</h2>
-      <div class="by"><span class="year">1998</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>The same scene side by side, updated at different frame rates. Watch the bouncing ball.</p>
-        <div class="actions">
-          <a class="demo" href="https://sixty-hertz-port.pages.dev/" aria-label="Play 60Hz / 30Hz / 15Hz">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/sixty-hertz" aria-label="60Hz / 30Hz / 15Hz on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#7fc4ff;--at:50% 50%;animation-delay:0.16s">
-    <img src="img/demoroom.jpg" alt="">
-    <div class="text">
-      <h2>Demoroom</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>An Egyptian room lit by a projector you steer: slides and a film multiplied over the walls.</p>
-        <div class="actions">
-          <a class="demo" href="https://demoroom-port.pages.dev/" aria-label="Play Demoroom">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/demoroom" aria-label="Demoroom on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#66b8ff;--at:50% 50%">
-    <img src="img/atb-tv.jpg" alt="">
-    <div class="text">
-      <h2>ATB-TV</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>A television on a marble stand turns while its 73-frame movie plays on the curved screen.</p>
-        <div class="actions">
-          <a class="demo" href="https://atb-tv-port.pages.dev/" aria-label="Play ATB-TV">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/atb-tv" aria-label="ATB-TV on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#f0a35e;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/flip.jpg" alt="">
-    <div class="text">
-      <h2>Flip</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>Anubis, an AT-AT, a dragon, a chrome martini glass and more, turned with the arrow keys.</p>
-        <div class="actions">
-          <a class="demo" href="https://flip-port.pages.dev/" aria-label="Play Flip">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/flip" aria-label="Flip on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#4fc3f7;--at:50% 50%;animation-delay:0.16s">
-    <img src="img/grand-bleu.jpg" alt="">
-    <div class="text">
-      <h2>Grand Bleu</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>The dolphins, sharks, rays, turtles and fish of an underwater demo, each swimming its own animation.</p>
-        <div class="actions">
-          <a class="demo" href="https://grand-bleu-port.pages.dev/" aria-label="Play Grand Bleu">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/grand-bleu" aria-label="Grand Bleu on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#ff6b6b;--at:50% 50%">
-    <img src="img/racing.jpg" alt="">
-    <div class="text">
-      <h2>Racing</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>Indy cars lapping a track along the lanes kept in the demo, with five camera views.</p>
-        <div class="actions">
-          <a class="demo" href="https://racing-port.pages.dev/" aria-label="Play Racing">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/racing" aria-label="Racing on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#ffd166;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/valley-of-ra.jpg" alt="">
-    <div class="text">
-      <h2>Valley of Ra</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>Anubis and Nefertiti trade punches and kicks before a pyramid, playing the demo's own move tables.</p>
-        <div class="actions">
-          <a class="demo" href="https://valley-of-ra-port.pages.dev/" aria-label="Play Valley of Ra">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/valley-of-ra" aria-label="Valley of Ra on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#b388ff;--at:50% 50%;animation-delay:0.16s">
-    <img src="img/wizards-tower.jpg" alt="">
-    <div class="text">
-      <h2>Wizards Tower</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>A walk through five rooms of a wizard's tower, each triangle lit by its own light map.</p>
-        <div class="actions">
-          <a class="demo" href="https://wizards-tower-port.pages.dev/" aria-label="Play Wizards Tower">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/wizards-tower" aria-label="Wizards Tower on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-  <p class="empty" hidden>No demos match this vendor and year.</p>
+  <p class="empty" hidden>No demos match these filters.</p>
 </main>
-<footer>The demos and their art belong to 3dfx, NVIDIA, ATI and Animusic. The ports are unofficial. Best with sound.</footer>
+<footer>The demos and their art belong to 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics, ELSA and Animusic. The ports are unofficial. Best with sound.</footer>
 <script>
   const toolbar = document.querySelector('.toolbar');
   const gallery = document.querySelector('main');
   const vendor = document.querySelector('#vendor');
   const year = document.querySelector('#year');
   const sort = document.querySelector('#sort');
+  const search = document.querySelector('#search');
   const count = document.querySelector('#count');
   const clear = toolbar.querySelector('.clear');
   const empty = gallery.querySelector('.empty');
@@ -775,6 +981,7 @@
     element,
     vendor: element.querySelector('.vendor').textContent,
     year: element.querySelector('.year').textContent,
+    text: [...element.querySelectorAll('h2, .by, .more p')].map(e => e.textContent).join(' ').replace(/\s+/g, ' ').toLowerCase(),
   }));
 
   for (const select of [vendor, year]) {
@@ -784,12 +991,14 @@
 
   function updateGallery() {
     const galleryOffset = gallery.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom;
-    const filtered = Boolean(vendor.value || year.value);
+    const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const filtered = Boolean(vendor.value || year.value || terms.length);
     let visible = 0;
 
     for (const card of cards) {
       const matches = (!vendor.value || card.vendor === vendor.value) &&
-        (!year.value || card.year === year.value);
+        (!year.value || card.year === year.value) &&
+        terms.every(term => card.text.includes(term));
       card.element.hidden = !matches;
       if (matches) visible++;
     }
@@ -816,13 +1025,24 @@
     updateGallery();
   }
 
+  search.addEventListener('input', updateGallery);
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && search.value) { search.value = ''; updateGallery(); }
+  });
+  addEventListener('keydown', event => {
+    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.target.closest('input, select, textarea')) {
+      event.preventDefault();
+      search.focus();
+    }
+  });
   vendor.addEventListener('change', updateGallery);
   year.addEventListener('change', updateGallery);
   sort.addEventListener('change', sortGallery);
   clear.addEventListener('click', () => {
+    search.value = '';
     vendor.value = '';
     year.value = '';
-    vendor.focus({ preventScroll: true });
+    search.focus({ preventScroll: true });
     updateGallery();
   });
 

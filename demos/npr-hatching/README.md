@@ -22,6 +22,6 @@ The demo's files are ATI's and are not in this repository. Put your `Sushi.ati` 
 | L | Logo |
 | Enter, Esc | Full screen, quit (native) |
 
-The engine is the one in the [Pipe Dream](https://github.com/arkits/pipedream) and
-[Car Paint](https://github.com/arkits/car-paint) ports, whose `SushiDX.exe` is byte for byte
+The engine is the one in the [Pipe Dream](../pipedream) and
+[Car Paint](../car-paint) ports, whose `SushiDX.exe` is byte for byte
 the same; their `docs` describe the parts not listed in [docs/ENGINE.md](docs/ENGINE.md).

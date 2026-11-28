@@ -2,7 +2,7 @@
 
 Notes and format readers for 3dfx's Arcade Tool Box runtime (ATBRT), the 1997 Win95/NT runtime shipped with ATB demos.
 
-This repository is code and documentation only. It does not include 3dfx SDK binaries, demo data, or other third-party content. Keep a local copy of the original ATBRT package outside git if you want to verify checksums or compare against the staged files used for this research.
+This folder is code and documentation only. It does not include 3dfx SDK binaries, demo data, or other third-party content. Keep a local copy of the original ATBRT package outside git if you want to verify checksums or compare against the staged files used for this research.
 
 ## What ATBRT is
 

@@ -68,6 +68,27 @@ shot tidepool 5 0 0 0
 shot zoltar 5 0 0 1
 shot dawn 28 0 0 -
 shot timbury 5 0 0 -
+shot mad-mod-mike 2 4 0 0 -
+shot blobby-dancer 20 ''
+shot light-scattering 30 ''
+shot s3d-victory 6 ''
+shot kyro-toon 10 ''
+shot still-life 10 ''
+shot kyro-energy 10 ''
+shot parhelia-reef 30 ''
+shot radeons-ark 40 ''
+# Sushi ports: CHAPTER SECONDS.
+shot chimp 1 20
+shot crowd 1 20
+shot subsurface-scattering 1 30
+shot toy-shop 1 40
+# Gas Station has no dev.sh; its example takes SECONDS OUT.png and reads data/.
+dir=$(at gas-station)
+if (cd "$dir" && mkdir -p target/devtest && cargo run -q --release --example shot -- 20 target/devtest/gallery.png) >/dev/null 2>&1; then
+  ffmpeg -v error -y -i "$dir/target/devtest/gallery.png" -vf "crop=$crop,scale=1600:-2:flags=lanczos" -frames:v 1 -q:v 4 dist/img/gas-station.jpg
+elif [ ! -f dist/img/gas-station.jpg ]; then
+  echo "skip gas-station: render failed and no existing image" >&2
+fi
 crop=in_w:in_h
 shot surf 4 ''
 shot sixty-hertz 8 4r

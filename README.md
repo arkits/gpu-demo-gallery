@@ -2,7 +2,7 @@
 
 [Open the gallery](https://gpu-demo-gallery.pages.dev)
 
-Playable ports of 44 graphics card demos from 3dfx, NVIDIA and ATI, originally released between 1997 and 2006. The old Glide, OpenGL and Direct3D programs now run in the browser with WebGPU or WebGL2. Each demo also has a native player.
+Playable ports of 59 graphics card demos from 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA, originally released between 1997 and 2006. The old Glide, S3D, OpenGL and Direct3D programs now run in the browser with WebGPU or WebGL2. Each demo also has a native player.
 
 These are ports, not recordings or emulators. They read the original models, textures, shaders and audio, then reproduce the rendering, animation and controls in Rust with [wgpu](https://wgpu.rs/). The individual demo folders document the reverse engineering and any remaining differences from the originals.
 
@@ -30,6 +30,7 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 | Racing | 1997 | 3dfx Voodoo / ATB | [Play](https://racing-port.pages.dev) | [Code](demos/racing) |
 | Valley of Ra | 1997 | 3dfx Voodoo / ATB | [Play](https://valley-of-ra-port.pages.dev) | [Code](demos/valley-of-ra) |
 | Wizards Tower | 1997 | 3dfx Voodoo / ATB | [Play](https://wizards-tower-port.pages.dev) | [Code](demos/wizards-tower) |
+| S3D Victory | 1997 | ELSA Victory 3DX (S3 ViRGE) | [Play](https://s3d-victory-port.pages.dev) | [Code](demos/s3d-victory) |
 | Borg | 1998 | 3dfx Voodoo2 | [Play](https://borg-port.pages.dev) | [Code](demos/borg) |
 | Donut | 1998 | 3dfx Voodoo2 | [Play](https://donut-port.pages.dev) | [Code](demos/donut) |
 | Surf | 1998 | 3dfx Voodoo / ATB | [Play](https://surf-port.pages.dev) | [Code](demos/surf) |
@@ -43,6 +44,7 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 | Small Pond | 2000 | NVIDIA GeForce2 | [Play](https://pond-port.pages.dev) | [Code](demos/pond) |
 | Toy Soldier | 2000 | NVIDIA GeForce2 | [Play](https://toy-soldier-port.pages.dev) | [Code](demos/toy-soldier) |
 | Crystal Ball | 2000 | NVIDIA GeForce 256 | [Play](https://crystal-ball-port.pages.dev) | [Code](demos/crystal-ball) |
+| Radeon's Ark | 2000 | ATI Radeon | [Play](https://radeons-ark-port.pages.dev) | [Code](demos/radeons-ark) |
 | ATI Dolphin | 2001 | ATI Radeon 8500 | [Play](https://radeon-8500-port.pages.dev/dolphin/) | [Code](demos/radeon-8500) |
 | ATI Nature | 2001 | ATI Radeon 8500 | [Play](https://radeon-8500-port.pages.dev/nature/) | [Code](demos/radeon-8500) |
 | ATI Rachel | 2001 | ATI Radeon 8500 | [Play](https://radeon-8500-port.pages.dev/rachel/) | [Code](demos/radeon-8500) |
@@ -52,6 +54,8 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 | ATI Treasure Chest | 2001 | ATI Radeon 8500 | [Play](https://radeon-8500-port.pages.dev/treasure-chest/) | [Code](demos/radeon-8500) |
 | Chameleon | 2001 | NVIDIA GeForce3 | [Play](https://chameleon-port.pages.dev) | [Code](demos/chameleon) |
 | Zoltar | 2001 | NVIDIA GeForce3 | [Play](https://zoltar-port.pages.dev) | [Code](demos/zoltar) |
+| KyroToon | 2001 | STMicroelectronics Kyro II | [Play](https://kyro-toon-port.pages.dev) | [Code](demos/kyro-toon) |
+| Still Life | 2001 | STMicroelectronics Kyro II | [Play](https://still-life-port.pages.dev) | [Code](demos/still-life) |
 | Bugs | 2002 | NVIDIA GeForce4 Ti | [Play](https://bugs-port.pages.dev) | [Code](demos/bugs) |
 | Wolfman | 2002 | NVIDIA GeForce4 Ti | [Play](https://wolfman-port.pages.dev) | [Code](demos/wolfman) |
 | Squid | 2002 | NVIDIA GeForce4 Ti | [Play](https://squid-port.pages.dev) | [Code](demos/squid) |
@@ -61,11 +65,21 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 | Natural Light | 2002 | ATI Radeon 9700 | [Play](https://natural-light-port.pages.dev) | [Code](demos/natural-light) |
 | Bear | 2002 | ATI Radeon 9700 | [Play](https://bear-port.pages.dev) | [Code](demos/bear) |
 | Dawn | 2002 | NVIDIA GeForce FX | [Play](https://dawn-port.pages.dev) | [Code](demos/dawn) |
+| Kyro Energy | 2002 | STMicroelectronics Kyro II | [Play](https://kyro-energy-port.pages.dev) | [Code](demos/kyro-energy) |
+| Light Scattering | 2002 | ATI Radeon 8500 | [Play](https://light-scattering-port.pages.dev) | [Code](demos/light-scattering) |
+| Parhelia Reef | 2002 | Matrox Parhelia-512 | [Play](https://parhelia-reef-port.pages.dev) | [Code](demos/parhelia-reef) |
 | Timbury | 2003 | NVIDIA GeForce FX | [Play](https://timbury-port.pages.dev) | [Code](demos/timbury) |
 | Pipe Dream | 2003 | ATI Radeon 9700 | [Play](https://pipedream-port.pages.dev) | [Code](demos/pipedream) |
+| Chimp | 2003 | ATI Radeon 9800 | [Play](https://chimp-port.pages.dev) | [Code](demos/chimp) |
+| Blobby Dancer | 2003 | NVIDIA GeForce FX | [Play](https://blobby-dancer-port.pages.dev) | [Code](demos/blobby-dancer) |
+| Last Chance Gas | 2003 | NVIDIA GeForce FX | [Play](https://gas-station-port.pages.dev) | [Code](demos/gas-station) |
 | Double Cross v1.4 | 2004 | ATI Radeon X800 | [Play](https://double-cross-port.pages.dev) | [Code](demos/double-cross) |
+| Crowd | 2004 | ATI Radeon X800 | [Play](https://crowd-port.pages.dev) | [Code](demos/crowd) |
+| Subsurface Scattering | 2004 | ATI Radeon X800 | [Play](https://subsurface-scattering-port.pages.dev) | [Code](demos/subsurface-scattering) |
 | Dangerous Curves v1.3 | 2005 | ATI Radeon X850 | [Play](https://dangerous-curves-port.pages.dev) | [Code](demos/dangerous-curves) |
 | The Assassin v1.0 | 2005 | ATI Radeon X1800 | [Play](https://the-assassin-port.pages.dev) | [Code](demos/the-assassin) |
+| Mad Mod Mike | 2005 | NVIDIA GeForce 7 | [Play](https://mad-mod-mike-port.pages.dev) | [Code](demos/mad-mod-mike) |
+| Toy Shop | 2005 | ATI Radeon X1800 | [Play](https://toy-shop-port.pages.dev) | [Code](demos/toy-shop) |
 | GeoForms | 2006 | NVIDIA GeForce 7 | [Play](https://radeon-8500-port.pages.dev/geoforms/) | [Code](demos/radeon-8500) |
 | Box of Smoke | 2006 | NVIDIA GeForce 8 | [Play](https://box-of-smoke-port.pages.dev) | [Code](demos/box-of-smoke) |
 
@@ -120,4 +134,4 @@ A standalone port that still sits beside this repository can be moved in with `s
 
 ## Original content
 
-The original demos and their art and audio belong to 3dfx, NVIDIA, ATI and Animusic. These ports are unofficial. Original assets are not tracked in this repository; the deployment scripts package them locally for the hosted demos.
+The original demos and their art and audio belong to 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics, ELSA and Animusic. These ports are unofficial. Original assets are not tracked in this repository; the deployment scripts package them locally for the hosted demos.

@@ -2,7 +2,7 @@
 
 One Rust player for ATI Dolphin, Nature, Rachel, Island 1–3 and Treasure Chest, and NVIDIA GeoForms. The same WGSL renderer runs in a native window, WebGPU and WebGL2.
 
-[Browse the demos in the GPU Demo Gallery](https://gpu-demo-gallery.pages.dev/)
+Play them: [Dolphin](https://radeon-8500-port.pages.dev/dolphin/), [Nature](https://radeon-8500-port.pages.dev/nature/), [Rachel](https://radeon-8500-port.pages.dev/rachel/), [Island 1](https://radeon-8500-port.pages.dev/island1/), [Island 2](https://radeon-8500-port.pages.dev/island2/), [Island 3](https://radeon-8500-port.pages.dev/island3/), [Treasure Chest](https://radeon-8500-port.pages.dev/treasure-chest/) and [GeoForms](https://radeon-8500-port.pages.dev/geoforms/), or browse them in the [GPU demo gallery](https://gpu-demo-gallery.pages.dev/).
 
 ## Local build
 

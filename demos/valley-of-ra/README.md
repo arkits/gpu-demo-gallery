@@ -21,6 +21,7 @@ The demo's files are 3dfx's and are not in this repository. Put its `data` folde
 | w | Nefertiti jumps |
 | a / s | Nefertiti walks |
 | u i o l | Nefertiti blocks, punches, high kick, low kick |
+| r | Restart the fight |
 | f | Fog |
 | x | Wireframe |
 | Enter, Esc | Full screen, quit (native) |

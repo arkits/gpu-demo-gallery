@@ -5,6 +5,8 @@ systems: browsers (WebGPU, or WebGL2), macOS and Windows. Written in Rust with w
 
 Smoke and water are simulated on the GPU on a 128×64×64 grid, as in the original.
 
+Play it: https://box-of-smoke-port.pages.dev
+
 The demo's models and images are NVIDIA's and are not in this repository. Unpack your copy
 of the installer (for example with `unar`, without running it) and put its `models` and
 `textures` folders in `data/`.

@@ -4,13 +4,17 @@ A native port of ATI's 2003 "Pipe Dream" Radeon 9700 tech demo to modern systems
 written in Rust with wgpu: browser, macOS and Windows from one codebase.
 
 It reads the original data files and runs the original shaders, translated from D3D9
-assembly to WGSL when the data loads. This repository has code and notes only: you need
+assembly to WGSL when the data loads.
+
+Play it: https://pipedream-port.pages.dev
+
+This folder has code and notes only: you need
 your own copy of the demo. Its art and music belong to ATI and Animusic and must not be
 committed or redistributed.
 
 ## Run
 
-Put the demo folder `ATI_Radeon-9700_PipeDream-Demo_v1.1` in the repository root, or
+Put the demo folder `ATI_Radeon-9700_PipeDream-Demo_v1.1` in this folder, or
 pass a path to `Sushi.ati` or its folder.
 
     scripts/dev.sh run          # native window

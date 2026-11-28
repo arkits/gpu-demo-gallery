@@ -4,6 +4,8 @@ A port of ATI's Radeon 9700 "Car Paint" demo (2002, Direct3D 9) to current syste
 (WebGPU, or WebGL2), macOS and Windows. Written in Rust with wgpu. It reads the demo's own
 data, shaders and frame scripts.
 
+Play it: https://car-paint-port.pages.dev
+
 The demo's files are ATI's and are not in this repository. Put your `Sushi.ati` and `Audio`
 folder in `data/`.
 
@@ -19,6 +21,6 @@ folder in `data/`.
 | L, M | Logo, mute |
 | Enter, Esc | Full screen, quit (native) |
 
-The engine is the one in the [Pipe Dream port](https://github.com/arkits/pipedream), whose
+The engine is the one in the [Pipe Dream port](../pipedream), whose
 `SushiDX.exe` is byte for byte the same; its `docs` describe the parts not listed in
 [docs/ENGINE.md](docs/ENGINE.md).
