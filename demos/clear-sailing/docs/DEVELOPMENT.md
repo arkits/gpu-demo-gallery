@@ -5,7 +5,8 @@ window except `run` and `open`. `compare` draws several moments natively, in Web
 WebGL2 and compares the pixels. The packages are unsigned; the Windows one is built with
 mingw-w64 and is not run by any check.
 
-`src/demo.rs` and `shaders/demo.wgsl` are the demo. The rest is shared, as a copy, with the
+`src/demo.rs`, `src/draw.rs`, `src/ocean.rs`, `src/ship.rs`, `src/particles.rs` and
+`shaders/demo.wgsl` are the demo. The rest is shared, as a copy, with the
 other small ports:
 
 - `gl.rs` draws as the old APIs did: a program, up to four pictures, a cube map, blending,
@@ -36,3 +37,10 @@ Set `CLEAR_SAILING_DATA` to that folder (or copy it to `data/`, which is git-ign
 then `sh scripts/dev.sh all`. The pack splits above ~28 MB raw so every
 `target/package/clear-sailing-N.xz` stays under the 25 MiB Pages limit; the page
 fetches `clear-sailing.parts` first and then each part, so no 404 is ever logged.
+
+## Checking frames
+
+The waves are random per run, as in the original; frames for checking (`shot`,
+`compare`) use seed 1, or `CLEAR_SAILING_SEED`. `SHOT_ORBIT=az,el,dist` turns the camera
+for a shot and `SHOT_REPS=n` times n frames. The decompile and notes are in
+`gpu-demos/_rea/cs` (`NOTES.md`).

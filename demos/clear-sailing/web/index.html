@@ -77,6 +77,7 @@
       })();
     },
     async cue(text) {
+      if (text === "quit") return; // A page has nothing to quit to.
       const name = text.replace(/[-*]/g, "");
       this.playing[name]?.node?.stop();
       delete this.playing[name];
@@ -240,10 +241,12 @@
   $("play").addEventListener("click", start);
   $("folder").addEventListener("change", (e) => take([...e.target.files]));
   // Content served with the page: scripts/serve.py locally, or a bundled deployment.
+  // The pack's version: the parts are cached for a week, so a new pack needs a new one.
+  const PACK = 2;
   // The pack is split for the Pages size limit: clear-sailing-0.xz, -1, ...
   const mb = (n) => (n / 1e6).toFixed(1);
   async function download(n) {
-    const r = await fetch(`./local/clear-sailing-${n}.xz`).catch(() => null);
+    const r = await fetch(`./local/clear-sailing-${n}.xz?v=${PACK}`).catch(() => null);
     // Some hosts answer unknown paths with a page: no more parts.
     if (!r?.ok || r.headers.get("content-type")?.includes("text/html")) return null;
     const total = Number(r.headers.get("content-length")) || 0;
@@ -260,7 +263,7 @@
     return new Uint8Array(await new Blob(parts).arrayBuffer());
   }
   try {
-    const count = Number(await (await fetch("./local/clear-sailing.parts").catch(() => null))?.text());
+    const count = Number(await (await fetch(`./local/clear-sailing.parts?v=${PACK}`).catch(() => null))?.text());
     const first = count ? await download(0) : null;
     if (first) {
       for (const id of ["choose", "need"]) $(id).hidden = true;

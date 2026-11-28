@@ -110,6 +110,7 @@ pub fn run() -> Result<(), Error> {
         cursor: PhysicalPosition::default(),
         buttons: 0,
         error: None,
+        quit: false,
     };
     EventLoop::new()?.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
@@ -220,6 +221,8 @@ struct Shell {
     cursor: PhysicalPosition<f64>,
     buttons: u8,
     error: Option<Error>,
+    /// The menu's Quit was chosen.
+    quit: bool,
 }
 
 impl Shell {
@@ -256,6 +259,10 @@ impl Shell {
         let now = self.start.elapsed().as_secs_f64();
         let drawn = player.frame(now);
         for cue in player.demo.cues() {
+            if cue == "quit" {
+                self.quit = true;
+                continue;
+            }
             if let Some(s) = &mut self.sound {
                 s.cue(&self.files, &cue);
             }
@@ -331,6 +338,9 @@ impl ApplicationHandler for Shell {
             }
             WindowEvent::RedrawRequested => {
                 self.redraw();
+                if self.quit {
+                    return el.exit();
+                }
                 let elapsed = self.start.elapsed().as_secs_f64();
                 if self.options.smoke.is_some_and(|s| elapsed >= s) {
                     let (shown, hidden) = self.frames;

@@ -1,7 +1,7 @@
 export const sound = "soundtrack";
 export async function actions({ page, check, report, shot }) {
   check((await report()).startsWith("t "), `begins: ${await report()}`);
-  check(/ship \d+ sails \d+/.test(await report()), `a ship: ${await report()}`);
+  check(/ship y -?[\d.]+ pitch/.test(await report()), `a ship: ${await report()}`);
   check(/triangles \d{4,}/.test(await report()), `triangles: ${await report()}`);
   const smoke = (r) => Number(r.match(/smoke (\d+)/)[1]);
   const before = smoke(await report());

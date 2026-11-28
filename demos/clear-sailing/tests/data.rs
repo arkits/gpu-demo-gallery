@@ -133,7 +133,11 @@ fn shader_is_whole_and_programs_match() {
     for p in demo::PROGRAMS {
         assert!(s.contains(&format!("fn {p}(")), "{p}");
     }
-    assert!(s.contains("fn vsmotion("));
+    for v in [
+        "vship", "vwhite", "vsky", "vocean", "vchop", "vrope", "vsmoke", "vspray",
+    ] {
+        assert!(s.contains(&format!("fn {v}(")), "{v}");
+    }
 }
 
 #[test]

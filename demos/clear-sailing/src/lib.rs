@@ -5,8 +5,11 @@ pub mod gl;
 pub mod image;
 pub mod nma;
 pub mod nmb;
+pub mod ocean;
+pub mod particles;
 mod player;
 pub mod scene;
+pub mod ship;
 #[cfg(target_arch = "wasm32")]
 mod web;
 

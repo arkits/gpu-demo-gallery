@@ -1,312 +1,220 @@
-//! Clear Sailing (`PirateShip.exe`, 2004): a pirate ship at sunset with a choppy
-//! ocean, rope rigging, cannon smoke and an HDR pipeline. See `docs/ENGINE.md`.
+//! Clear Sailing (NVIDIA, 2004): `PirateShip.exe` as decompiled, frame by frame.
+//! Addresses refer to that program; docs/ENGINE.md explains the parts.
 use std::collections::BTreeMap;
 
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 
 use crate::Error;
 use crate::data::Files;
-use crate::gl::{self, Depth, Gl, Gpu, State, Surface, Vertex, from_opengl, look_at, perspective};
+use crate::gl::{self, Depth, Gl, Gpu, Sampling, State, Surface, Vertex};
+use crate::image::Image;
 use crate::nma;
 use crate::nmb::{self, Node};
+use crate::ocean::{self, Ocean, Rand};
+use crate::particles::{Kind, Particles};
 use crate::scene;
+use crate::ship::{Ship, Tuning};
 
-/// Files that are parts of a program: none, the demo reads loose files.
 pub const PARTS: &[(&str, usize, usize)] = &[];
-/// Sounds made into FLAC for the web; the small ones ship in the packs.
 pub const SOUNDS: &[&str] = &["ambient.wav", "soundtrack.wav"];
-pub const FILES: &[&str] = &[
-    "ps_03_19.nmb",
-    "sail_animation.nmb",
-    "foamy_ocean.nma",
-    "hdr.nma",
-    "menu.nma",
-    "pirates.nma",
-    "reflection.nma",
-    "ropes.nma",
-    "smoke.nma",
-    "args.txt",
-    "sliders.txt",
-    "about.dds",
-    "about_box.dds",
-    "actions.dds",
-    "camera.dds",
-    "cannon_door_mizzen_bump_norm.tga",
-    "cannon_door_mizzen_color.dds",
-    "clouds.tga",
-    "clouds_norm.tga",
-    "cloudy_sunset_vcross_spec100.tga",
-    "drawstyle.dds",
-    "frontmainleft1_bmp_norm.tga",
-    "frontmainleft1_color.dds",
-    "froth3.tga",
-    "genericflag_bmp_norm.tga",
-    "genericflag_color.dds",
-    "hull_backmainleft1_bmp_norm.tga",
-    "hull_backmainleft1_color.dds",
-    "hull_midmainleft1_color.dds",
-    "hull_midmainleft_bmp_norm.tga",
-    "knob.dds",
-    "light.dds",
-    "logo.dds",
-    "mount_fore_shipswheel_bmp_norm.tga",
-    "mount_fore_shipswheel_color.dds",
-    "navigation.dds",
-    "new_cloudy_sunset_xneg.dds",
-    "new_cloudy_sunset_xpos.dds",
-    "new_cloudy_sunset_yneg.dds",
-    "new_cloudy_sunset_ypos.dds",
-    "new_cloudy_sunset_zneg.dds",
-    "new_cloudy_sunset_zpos.dds",
-    "pause.dds",
-    "quit.dds",
-    "returnfire.dds",
-    "ribs_front_bmp_norm.tga",
-    "ribs_front_color.dds",
-    "rudder_bmp_norm.tga",
-    "rudder_color.dds",
-    "shaded.dds",
-    "ship_anchor_bmp_norm.tga",
-    "ship_anchor_color.dds",
-    "ship_barrels_bmp_norm.tga",
-    "ship_barrels_color.dds",
-    "ship_cannon_door_mizzen_color.dds",
-    "ship_cannons_right_bmp_norm.tga",
-    "ship_cannons_right_color.dds",
-    "ship_capstan_belfry_bmp_norm.tga",
-    "ship_capstan_belfry_color.dds",
-    "ship_deck_maina_bmp_norm.tga",
-    "ship_deck_maina_color.dds",
-    "ship_deck_mainb_bmp_norm.tga",
-    "ship_deck_mainb_color.dds",
-    "ship_deck_mainc_bmp_norm.tga",
-    "ship_deck_mainc_color.dds",
-    "ship_deck_rear_low_bmp_norm.tga",
-    "ship_deck_rear_low_color.dds",
-    "ship_deck_rear_top_bmp_norm.tga",
-    "ship_deck_rear_top_color.dds",
-    "ship_flag_mizzen_bmp_norm.tga",
-    "ship_flag_mizzen_color.dds",
-    "ship_flag_sword_bmp_norm.tga",
-    "ship_flag_sword_color.dds",
-    "ship_fore_right_bmp_norm.tga",
-    "ship_fore_right_color.dds",
-    "ship_hold_main_bmp_norm.tga",
-    "ship_hold_main_color.dds",
-    "ship_hold_rear_bmp_norm.tga",
-    "ship_hold_rear_color.dds",
-    "ship_lantern_bmp_norm.tga",
-    "ship_lantern_color.dds",
-    "ship_lifeboat_bmp_norm.tga",
-    "ship_lifeboat_color.dds",
-    "ship_mast_fore3_bmp_norm.tga",
-    "ship_mast_fore3_color.dds",
-    "ship_mast_jib_bmp_norm.tga",
-    "ship_mast_jib_color.dds",
-    "ship_mast_main_bmp_norm.tga",
-    "ship_mast_main_color.dds",
-    "ship_mast_mizzen_bmp_norm.tga",
-    "ship_mast_mizzen_color.dds",
-    "ship_masthead_fore_bmp_norm.tga",
-    "ship_masthead_fore_color.dds",
-    "ship_masthead_rear_bmp_norm.tga",
-    "ship_masthead_rear_color.dds",
-    "ship_rail_aft_bmp_norm.tga",
-    "ship_rail_aft_color.dds",
-    "ship_rail_mizzen_bmp_norm.tga",
-    "ship_rail_mizzen_color.dds",
-    "ship_rails_main_bmp_norm.tga",
-    "ship_rails_main_color.dds",
-    "ship_rig_cannon_rear_left_bmp_norm.tga",
-    "ship_rig_cannon_rear_left_color.dds",
-    "ship_sail_fore_course_bmp_norm.tga",
-    "ship_sail_fore_course_color.dds",
-    "ship_sail_fore_gallant_bmp_norm.tga",
-    "ship_sail_fore_gallant_color.dds",
-    "ship_sail_fore_top_bmp_norm.tga",
-    "ship_sail_fore_top_color.dds",
-    "ship_sail_fore_tri_low_bmp_norm.tga",
-    "ship_sail_fore_tri_low_color.dds",
-    "ship_sail_fore_tri_up_bmp_norm.tga",
-    "ship_sail_fore_tri_up_color.dds",
-    "ship_sail_jib_low_bmp_norm.tga",
-    "ship_sail_jib_low_color.dds",
-    "ship_sail_jib_up_bmp_norm.tga",
-    "ship_sail_jib_up_color.dds",
-    "ship_sail_main_course_bmp_norm.tga",
-    "ship_sail_main_course_color.dds",
-    "ship_sail_main_gallant_bmp_norm.tga",
-    "ship_sail_main_gallant_color.dds",
-    "ship_sail_main_top_bmp_norm.tga",
-    "ship_sail_main_top_color.dds",
-    "ship_sail_main_tri_bmp_norm.tga",
-    "ship_sail_main_tri_color.dds",
-    "ship_sail_mizzen_gallant_bmp_norm.tga",
-    "ship_sail_mizzen_gallant_color.dds",
-    "ship_sail_mizzen_tri_bmp_norm.tga",
-    "ship_sail_mizzen_tri_color.dds",
-    "ship_side_ribs_right_bmp_norm.tga",
-    "ship_side_ribs_right_color.dds",
-    "ship_stairs_mizzen_bmp_norm.tga",
-    "ship_stairs_mizzen_color.dds",
-    "ship_supports_left_bmp_norm.tga",
-    "ship_supports_left_color.dds",
-    "ship_windows_left_bmp_norm.tga",
-    "ship_windows_left_color.dds",
-    "smoke.vol",
-    "smoke040.tga",
-    "stair_aft_left_bmp_norm.tga",
-    "stair_aft_left_color.dds",
-    "underattack.dds",
-    "wireframe.dds",
-    "far_cannon0.wav",
-    "far_cannon1.wav",
-    "far_cannon2.wav",
-    "far_cannon3.wav",
-    "near_cannon0.wav",
-    "near_cannon1.wav",
-    "near_cannon2.wav",
-    "near_cannon3.wav",
-    "ship_impact0.wav",
-    "ship_impact1.wav",
-    "ship_impact2.wav",
-    "ship_impact3.wav",
-    "ship_impact4.wav",
-    "ship_impact5.wav",
-    "ship_impact6.wav",
-    "water_impact0.wav",
-    "water_impact1.wav",
-    "water_impact2.wav",
-    "water_impact3.wav",
-];
+include!("files.rs");
+
 const SHADER: &str = include_str!("../shaders/demo.wgsl");
 pub const PROGRAMS: &[&str] = &[
-    "sky", "ocean", "ship", "sail", "rope", "smoke", "spray", "bright", "blur", "comp", "ui",
+    "ship",
+    "glow",
+    "sail",
+    "white",
+    "sky",
+    "ocean",
+    "chop",
+    "rope",
+    "smoke",
+    "spray",
+    "splinters",
+    "blurx",
+    "blury",
+    "comp",
+    "copy",
+    "ui",
 ];
-pub const BUTTONS: &[(&str, &str)] = &[("f", "Fire"), ("h", "HDR"), ("u", "Menus"), (" ", "Pause")];
+pub const BUTTONS: &[(&str, &str)] = &[
+    ("F", "Under attack"),
+    ("f", "Return fire"),
+    ("u", "Menus"),
+    (" ", "Pause"),
+];
 
-const SKY: usize = 0;
-const OCEAN: usize = 1;
-const SHIP: usize = 2;
-const SAIL: usize = 3;
-const ROPE: usize = 4;
-const SMOKE: usize = 5;
-const SPRAY: usize = 6;
-const BRIGHT: usize = 7;
-const BLUR: usize = 8;
-const COMP: usize = 9;
-const UI: usize = 10;
+const SHIP: usize = 0;
+const GLOW: usize = 1;
+const SAIL: usize = 2;
+const WHITE: usize = 3;
+const SKY: usize = 4;
+const OCEAN: usize = 5;
+const CHOP: usize = 6;
+const ROPE: usize = 7;
+const SMOKE: usize = 8;
+const SPRAY: usize = 9;
+const SPLINTERS: usize = 10;
+const BLURX: usize = 11;
+const BLURY: usize = 12;
+const COMP: usize = 13;
+const COPY: usize = 14;
+const UI: usize = 15;
 
-/// The shader: hand-written WGSL, no translation at startup.
+type OceanSpec = (f32, f32, (f32, f32), usize, (usize, usize));
+
 pub fn shader(_files: &Files) -> Result<String, Error> {
     Ok(SHADER.to_string())
 }
 
-/// One rigid mesh of the ship, baked to world space in a GPU buffer.
-struct Part {
+/// One shape of `nvPrimaryRenderPass_group` (and its twin in `shadowPass_group`).
+struct Shape {
     mesh: usize,
-    tris: usize,
+    /// The shape's transform relative to the ship's `RootNode`.
+    local: Mat4,
+    program: usize,
+    two_sided: bool,
     color: usize,
     bump: usize,
-    sail: Option<usize>,
-    sail_cpu: Option<SailCpu>,
+    ambient: usize,
+    sail: Option<Morph>,
+    /// Drawn into `reflectionTex` (reflection.nma's list).
+    reflected: bool,
 }
 
-/// Base mesh of a morphing sail for the CPU interpolation.
-struct SailCpu {
-    tris: Vec<[usize; 3]>,
-    uvs: Vec<Vec2>,
-    world: Mat4,
-}
-
-/// One morphing sail: absolute targets in ship space.
-struct Sail {
+/// A morphing mesh (`GeometryChannel`): absolute targets.
+struct Morph {
     times: Vec<f32>,
     pos: Vec<Vec<Vec3>>,
+    nor: Vec<Vec<Vec3>>,
+    base: scene::MeshData,
 }
 
-struct Particle {
-    at: Vec3,
-    vel: Vec3,
-    age: f32,
-    life: f32,
-    size: f32,
-    spray: bool,
+/// A slider of `menu.nma`, its value overridden by `sliders.txt`.
+struct Slider {
+    name: String,
+    value: f32,
 }
 
-/// Settings from `args.txt` and `sliders.txt`.
-struct Settings {
-    hdr: bool,
-    scene: (u32, u32),
-    reflection: (u32, u32),
-    sliders: BTreeMap<String, f32>,
-    #[allow(dead_code)]
-    order: Vec<String>,
+/// An orbiting camera (`FUN_0044db50`).
+#[derive(Clone, Copy, Debug)]
+struct Orbit {
+    target: Vec3,
+    min_dist: f32,
+    max_dist: f32,
+    min_el: f32,
+    max_el: f32,
+    el: f32,
+    az: f32,
+    dist: f32,
 }
 
-impl Settings {
-    fn get(&self, name: &str) -> f32 {
-        self.sliders.get(name).copied().unwrap_or(0.0)
+impl Orbit {
+    fn wrap(a: f32) -> f32 {
+        let t = std::f32::consts::TAU;
+        if (-t..t).contains(&a) {
+            a
+        } else {
+            a - (a / t).trunc() * t
+        }
+    }
+    fn settle(&mut self) {
+        self.el = Self::wrap(self.el).clamp(self.min_el, self.max_el);
+        self.az = Self::wrap(self.az);
+        self.dist = self.dist.clamp(self.min_dist, self.max_dist);
+    }
+    fn orientation(&self) -> Quat {
+        Quat::from_axis_angle(Vec3::Y, self.az) * Quat::from_axis_angle(Vec3::X, self.el)
+    }
+    fn eye(&self) -> Vec3 {
+        self.target + self.orientation() * Vec3::new(0.0, 0.0, self.dist)
+    }
+    fn view(&self) -> Mat4 {
+        Mat4::from_rotation_translation(self.orientation(), self.eye()).inverse()
     }
 }
 
-/// Sliders changed with `v`, `-` and `=`.
-const FEATURED: &[&str] = &[
-    "amplitude_slider",
-    "displacement_slider",
-    "foaminess_slider",
-    "time_slider",
-    "water_dampening_slider",
-    "smoke_size_slider",
-    "smoke_age_slider",
-    "fog_near",
-];
+/// A sound or an effect due at a time (`DAT_005bce24`, `DAT_005bce30`).
+struct Due {
+    at: f64,
+    ship: bool,
+    sound: String,
+}
+
+/// A menu picture: position and size in screen fractions from the top left.
+struct Icon {
+    texture: usize,
+    at: Vec2,
+    size: Vec2,
+}
 
 pub struct Demo {
-    settings: Settings,
-    parts: Vec<Part>,
-    sails: Vec<usize>,
-    sail_anims: Vec<Sail>,
+    hdr: bool,
+    scene_size: (u32, u32),
+    refl_size: (u32, u32),
+    sliders: Vec<Slider>,
+    shapes: Vec<Shape>,
     ropes: usize,
     rope_count: usize,
-    splinters: Vec<(usize, usize)>,
-    sky: usize,
-    smoke_sprite: usize,
-    foam: usize,
+    root_static: Mat4,
+    cannons: Vec<Mat4>,
+    splinters: Vec<(usize, Mat4)>,
+    // Pictures.
+    sky_bg: usize,
+    sky_spec: usize,
+    sky_diffuse: usize,
     turbulence: usize,
-    logo: usize,
-    actions: usize,
-    ocean_waves: Vec<(Vec2, f32, f32, f32)>,
-    ocean_size: f32,
-    ocean_tess: usize,
-    bow: f32,
-    stern: f32,
-    bounds: (Vec3, f32),
-    smoke: Vec<Particle>,
-    time: f32,
-    sail_scale: f32,
+    noise: usize,
+    froth: usize,
+    smoke_atlas: usize,
+    icons: Vec<Icon>,
+    about_box: Icon,
+    // Targets.
+    shadow: usize,
+    reflection: usize,
+    chop: [usize; 2],
+    scene: usize,
+    blurx: usize,
+    blury: usize,
+    // Meshes.
+    cube_mesh: usize,
+    quad: usize,
+    ocean_mesh: usize,
+    // State.
+    rand: Rand,
+    ocean: Ocean,
+    /// The Ocean node's numbers, to make the waves again.
+    ocean_spec: OceanSpec,
+    ship: Ship,
+    camera: Orbit,
+    light: Orbit,
+    light_view: bool,
+    camera_pinned: bool,
+    prev_view_proj: Mat4,
+    smoke: Particles,
+    spray: Particles,
+    splash: Particles,
+    debris: Particles,
+    pending: Vec<Due>,
+    far_cannon: usize,
+    near_cannon: usize,
+    ship_impact: usize,
+    water_impact: usize,
+    time_scale: f64,
+    /// `DAT_005bcd58`: scaled time; `DAT_005bcd60`: since the last recentring.
+    time: f64,
+    sailed: f64,
     paused: bool,
-    hdr: bool,
-    ui: bool,
-    rotate: bool,
-    yaw: f32,
-    pitch: f32,
-    dist: f32,
-    at: Vec3,
-    last: Option<(f64, f64)>,
-    slider_at: usize,
-    fire_cool: f32,
-    fire_side: f32,
-    burst: f32,
-    cues: Vec<String>,
+    menus: bool,
+    about: bool,
+    actions_open: bool,
     frames: u64,
+    first: bool,
+    last: Option<(f64, f64)>,
+    buttons: u8,
+    cues: Vec<String>,
     tris: usize,
-    refl: usize,
-    scene_target: usize,
-    bright: usize,
-    blur_a: usize,
-    blur_b: usize,
-    rand: u32,
 }
 
 fn find<'a>(n: &'a Node, kind: &str, name: &str) -> Option<&'a Node> {
@@ -333,1160 +241,1158 @@ fn find<'a>(n: &'a Node, kind: &str, name: &str) -> Option<&'a Node> {
     None
 }
 
-/// A texture by its scene name, trying the demo's naming habits.
-fn resolve(files: &Files, name: &str) -> Result<String, Error> {
-    let base = name.rsplit(['\\', '/']).next().unwrap_or(name);
-    let lower = base.to_ascii_lowercase();
-    if files.get(&lower).is_ok() {
-        return Ok(lower);
-    }
-    for alt in [
-        format!("{lower}.dds"),
-        format!("{lower}.tga"),
-        format!("{lower}_norm.tga"),
-        format!("{lower}_color.dds"),
-    ] {
-        if files.get(&alt).is_ok() {
-            return Ok(alt);
-        }
-    }
-    Err(format!("missing texture {name}").into())
+fn base_name(name: &str) -> String {
+    name.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(name)
+        .to_ascii_lowercase()
 }
 
-fn settings(files: &Files) -> Result<Settings, Error> {
-    // `args.txt`: window, fullscreen, HDR, scene and reflection sizes, then files.
-    let args = std::str::from_utf8(files.get("args.txt")?)?;
-    let stripped: Vec<&str> = args
-        .lines()
-        .map(|l| l.split("//").next().unwrap_or(""))
-        .collect();
-    let mut at_line = 0;
-    let mut next = || {
-        let line = stripped.get(at_line).unwrap_or(&"").to_string();
-        at_line += 1;
-        line
-    };
-    let nums = |line: &str, n: usize| {
-        line.split_whitespace()
-            .filter_map(|w| w.parse::<u32>().ok())
-            .take(n)
-            .collect::<Vec<_>>()
-    };
-    let window = nums(&next(), 3);
-    let fullscreen = next().contains("true");
-    let hdr = next().contains("true");
-    let scene = nums(&next(), 3);
-    let reflection = nums(&next(), 3);
-    let _ = (window, fullscreen);
-    let sliders = std::str::from_utf8(files.get("sliders.txt")?)?;
-    let mut map = BTreeMap::new();
-    let mut order = Vec::new();
-    for line in sliders.lines() {
-        let mut w = line.split_whitespace();
-        if let (Some(name), Some(value)) = (w.next(), w.next())
-            && let Ok(v) = value.parse::<f32>()
-        {
-            map.insert(name.to_owned(), v);
-            order.push(name.to_owned());
-        }
-    }
-    let at = |v: &[u32], i: usize, d: u32| v.get(i).copied().unwrap_or(d);
-    Ok(Settings {
-        hdr,
-        scene: (at(&scene, 0, 1024), at(&scene, 1, 512)),
-        reflection: (at(&reflection, 0, 512), at(&reflection, 1, 256)),
-        sliders: map,
-        order,
+/// The bump maps hold signed bytes in file order (x, y, z): recentred on 128 so that
+/// filtering and mipmaps average them as numbers. The shader undoes it.
+fn signed_map(image: Image) -> Image {
+    image.map(|[r, g, b, a]| {
+        let s = |v: u8| (v as i8 as i16 + 128) as u8;
+        [s(r), s(g), s(b), a]
     })
 }
 
-/// World-baked, non-indexed triangles in a GPU buffer. The motion shader
-/// moves them rigidly; normals and frames are baked rotated already.
-fn bake(gl: &mut Gl, gpu: &Gpu, mesh: &scene::MeshData, world: &Mat4) -> (usize, usize) {
-    let rv = |v: Vec3| {
-        let r = world.transform_vector3(v);
-        if r.length_squared() > 1e-12 {
-            r.normalize()
-        } else {
-            r
+/// A vertical cross (`CubicCrossTexture`): +y on top, -x +z +x across, -y, then -z
+/// upside down. Faces in the order +x -x +y -y +z -z. [I: face orientation]
+fn cross(image: &Image) -> Result<[Image; 6], Error> {
+    let s = image.width / 3;
+    if image.height != s * 4 {
+        return Err("cube cross is not 3 by 4".into());
+    }
+    // TGA rows run bottom to top: turn the picture right way up first.
+    let img = image.clone().flipped();
+    let face = |cx: u32, cy: u32, turn: bool| {
+        let mut rgba = Vec::with_capacity((s * s * 4) as usize);
+        for y in 0..s {
+            for x in 0..s {
+                let (sx, sy) = if turn { (s - 1 - x, s - 1 - y) } else { (x, y) };
+                let i = (((cy * s + sy) * img.width + cx * s + sx) * 4) as usize;
+                rgba.extend_from_slice(&img.rgba[i..i + 4]);
+            }
+        }
+        Image {
+            width: s,
+            height: s,
+            rgba,
         }
     };
-    let mut verts = Vec::with_capacity(mesh.idx.len());
-    for i in mesh.idx.iter() {
-        let i = *i as usize;
-        let w = world.transform_point3(mesh.pos[i]);
-        let (n, t, b) = (rv(mesh.nor[i]), rv(mesh.tan[i]), rv(mesh.bin[i]));
-        verts.push(Vertex {
-            position: [w.x, w.y, w.z, 1.0],
-            color: [mesh.uv[i].x, mesh.uv[i].y, 1.0, 1.0],
-            uv: [
-                [w.x, w.y, w.z, 1.0],
-                [n.x, n.y, n.z, 0.0],
-                [t.x, t.y, t.z, 0.0],
-                [b.x, b.y, b.z, 0.0],
-            ],
-        });
-    }
-    let tris = verts.len() / 3;
-    (gl.mesh(gpu, &verts), tris)
+    Ok([
+        face(2, 1, false),
+        face(0, 1, false),
+        face(1, 0, false),
+        face(1, 2, false),
+        face(1, 1, false),
+        face(1, 3, true),
+    ])
 }
+
+/// OpenGL's window transform for textures: x, y to 0..1 with v down, z to 0..1.
+fn window() -> Mat4 {
+    Mat4::from_cols_array_2d(&[
+        [0.5, 0.0, 0.0, 0.0],
+        [0.0, -0.5, 0.0, 0.0],
+        [0.0, 0.0, 0.5, 0.0],
+        [0.5, 0.5, 0.5, 1.0],
+    ])
+}
+
+/// A perspective camera of the viewer: `fieldOfView` is the vertical angle.
+fn projection(fov: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let top = (fov * 0.5).tan() * near;
+    let right = top * aspect;
+    let _ = right;
+    gl::perspective(fov.to_degrees(), aspect, near, far)
+}
+
+fn rows(s: &mut Surface, at: usize, m: Mat4) {
+    for i in 0..4 {
+        s.params[at + i] = m.row(i).to_array();
+    }
+}
+
+/// wgpu's clip space from OpenGL's: z from -1..1 to 0..1.
+fn clip(m: Mat4) -> Mat4 {
+    gl::from_opengl(Mat4::IDENTITY) * m
+}
+
 impl Demo {
-    /// Rigid motion of the whole ship: heave, pitch and roll.
-    fn motion(&self) -> Mat4 {
-        let t = self.time;
-        let damp = 1.0 - 0.6 * self.slider("water_dampening_slider");
-        let mass = 0.5 + self.slider("mass_slider");
-        let heave = 3.0 * damp * (t * 0.5).sin();
-        let pitch = 0.022 * damp * mass * (t * 0.43 + 1.0).sin();
-        let roll = 0.030 * damp * mass * (t * 0.37).sin();
-        let center = Vec3::new(
-            0.0,
-            self.slider("center_of_mass_y_slider") * 100.0 - 50.0,
-            self.slider("center_of_mass_z_slider") * 100.0 - 50.0,
-        );
-        Mat4::from_translation(center + Vec3::new(0.0, heave, 0.0))
-            * Mat4::from_rotation_x(pitch)
-            * Mat4::from_rotation_z(roll)
-            * Mat4::from_translation(-center)
-    }
-
-    fn eye(&self) -> Vec3 {
-        self.at
-            + Vec3::new(
-                self.yaw.sin() * self.pitch.cos(),
-                self.pitch.sin(),
-                self.yaw.cos() * self.pitch.cos(),
-            ) * self.dist
-    }
-
-    fn camera(&self, aspect: f32, mirror: bool) -> (Vec3, Mat4, Mat4) {
-        let eye = self.eye();
-        let (eye, at, up) = match mirror {
-            false => (eye, self.at, Vec3::Y),
-            true => (
-                Vec3::new(eye.x, -eye.y, eye.z),
-                Vec3::new(self.at.x, -self.at.y, self.at.z),
-                -Vec3::Y,
-            ),
-        };
-        let view = look_at(eye, at, up);
-        let proj = from_opengl(perspective(54.0, aspect, 1.0, 100000.0));
-        (eye, view, proj)
-    }
-
-    fn base_surface(&self, eye: Vec3, refl: Mat4) -> Surface {
-        Surface::default()
-            .param(0, [eye.x, eye.y, eye.z, f32::from(self.hdr)])
-            .param(1, [-0.6, 0.18, 0.45, self.slider("sunLight") * 3.0 + 0.5])
-            .param(
-                2,
-                [
-                    self.slider("water_fog_red"),
-                    self.slider("water_fog_green"),
-                    self.slider("water_fog_blue"),
-                    self.slider("water_fog_amount"),
-                ],
-            )
-            .param(
-                3,
-                [
-                    self.slider("fog_near") * 4000.0,
-                    self.slider("fog_far") * 8000.0 + 100.0,
-                    self.time,
-                    self.slider("foaminess_slider") * 2.0,
-                ],
-            )
-            .param(
-                4,
-                [
-                    self.slider("sunLight") * 2.0 + 0.3,
-                    self.slider("cubemapLight") * 2.0,
-                    self.slider("waterLight") * 2.0,
-                    self.slider("ambientLight") * 2.0 + 0.2,
-                ],
-            )
-            .param(
-                5,
-                [
-                    self.slider("sailsSunLight") * 2.0 + 0.3,
-                    self.slider("sailsCubemapLight") * 2.0,
-                    self.slider("sailsWaterLight") * 2.0,
-                    self.slider("sailsAmbientLight") * 2.0 + 0.2,
-                ],
-            )
-            .param(6, [0.75, 0.72, 0.70, 0.85])
-            .param(
-                7,
-                [
-                    self.slider("ropeColor") + 0.15,
-                    self.slider("ropeColor") + 0.15,
-                    self.slider("ropeColor") + 0.15,
-                    0.9,
-                ],
-            )
-            .param(8, refl.row(0).to_array())
-            .param(9, refl.row(1).to_array())
-            .param(10, refl.row(2).to_array())
-            .param(11, refl.row(3).to_array())
-    }
-
-    /// Surface for the rigid meshes: the view and the ship's motion.
-    fn moved(&self, base: &Surface, view_proj: Mat4, motion: Mat4) -> Surface {
-        let base: Surface = *base;
-        base.param(12, view_proj.row(0).to_array())
-            .param(13, view_proj.row(1).to_array())
-            .param(14, view_proj.row(2).to_array())
-            .param(15, view_proj.row(3).to_array())
-            .param(16, motion.row(0).to_array())
-            .param(17, motion.row(1).to_array())
-            .param(18, motion.row(2).to_array())
-    }
-
     pub fn new(gpu: &Gpu, gl: &mut Gl, files: &Files) -> Result<Self, Error> {
-        let settings = settings(files)?;
-        // Ship: hierarchy, meshes, and the shapes of the main pass.
-        let ship = nmb::read_binary(files.get("ps_03_19.nmb")?)?;
+        // args.txt: window, full screen, HDR, scene and reflection target sizes.
+        let args = std::str::from_utf8(files.get("args.txt")?)?;
+        let lines: Vec<&str> = args
+            .lines()
+            .map(|l| l.split("//").next().unwrap_or(""))
+            .collect();
+        let nums = |i: usize| -> Vec<u32> {
+            lines.get(i).map_or(vec![], |l| {
+                l.split_whitespace()
+                    .filter_map(|w| w.parse().ok())
+                    .collect()
+            })
+        };
+        let hdr = lines.get(2).is_some_and(|l| l.contains("true"));
+        let sz = |v: Vec<u32>, d: (u32, u32)| {
+            (
+                v.first().copied().unwrap_or(d.0),
+                v.get(1).copied().unwrap_or(d.1),
+            )
+        };
+        let scene_size = sz(nums(3), (1024, 512));
+        let refl_size = sz(nums(4), (512, 256));
+
+        // Sliders: menu.nma's, then sliders.txt's values (read at the end of FUN_00424580).
+        let menu = nma::read_text(files.get("menu.nma")?)?;
+        let mut sliders = Vec::new();
+        fn walk(n: &nma::Node, out: &mut Vec<Slider>) {
+            if n.kind == "Slider" {
+                out.push(Slider {
+                    name: n.name.clone(),
+                    value: n.num("value", 0) as f32,
+                });
+            }
+            for v in n.map().values() {
+                if let nma::Value::Nodes(ns) = v {
+                    for c in ns {
+                        walk(c, out);
+                    }
+                }
+            }
+        }
+        walk(&menu, &mut sliders);
+        for line in std::str::from_utf8(files.get("sliders.txt")?)?.lines() {
+            let mut w = line.split_whitespace();
+            if let (Some(name), Some(Ok(v))) = (w.next(), w.next().map(str::parse::<f32>))
+                && let Some(s) = sliders.iter_mut().find(|s| s.name == name)
+            {
+                s.value = v;
+            }
+        }
+
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+        let mut picture = |gl: &mut Gl, name: &str, s: Sampling, signed: bool| -> usize {
+            let key = base_name(name);
+            if let Some(id) = seen.get(&key) {
+                return *id;
+            }
+            let id = files
+                .image(&key)
+                .ok()
+                .map(|i| if signed { signed_map(i) } else { i })
+                .map(|i| gl.texture(gpu, &i, s))
+                .unwrap_or(gl::WHITE);
+            seen.insert(key, id);
+            id
+        };
+
+        // The ship (PS_03_19.nmb) and its sail morphs.
+        let ship_file = nmb::read_binary(files.get("ps_03_19.nmb")?)?;
         let mut worlds = BTreeMap::new();
-        scene::worlds(&ship, &mut worlds)?;
+        scene::worlds(&ship_file, &mut worlds)?;
+        let root_static = worlds.get("RootNode").copied().unwrap_or(Mat4::IDENTITY);
+        let to_root = root_static.inverse();
         let mut meshes = BTreeMap::new();
-        for m in ship.nodes("geometries") {
+        for m in ship_file.nodes("geometries") {
             if m.kind == "IndexedFaceSet" {
                 meshes.insert(m.name.clone(), scene::mesh(m)?);
             }
         }
-        // Sails: morph targets by mesh name.
         let sail_file = nmb::read_binary(files.get("sail_animation.nmb")?)?;
-        let mut sail_anims: BTreeMap<String, Sail> = BTreeMap::new();
-        let mut sail_scale = 1.0;
+        type Keys = (Vec<f32>, Vec<Vec<Vec3>>, Vec<Vec<Vec3>>);
+        let mut morphs: BTreeMap<String, Keys> = BTreeMap::new();
         for a in sail_file.nodes("animations") {
-            sail_scale = a.float("timeScale");
             for c in a.nodes("channels") {
                 if c.kind != "GeometryChannel" {
                     continue;
                 }
-                let mut times = Vec::new();
-                let mut pos = Vec::new();
+                let mut entry = (vec![], vec![], vec![]);
                 for k in c.nodes("keyframes") {
-                    times.push(k.float("time"));
-                    let coord = k.node("coord").ok_or("keyframe without mesh")?;
-                    pos.push(
-                        coord
-                            .floats("value")
-                            .chunks_exact(3)
-                            .map(|p| Vec3::new(p[0], p[1], p[2]))
-                            .collect(),
-                    );
+                    entry.0.push(k.float("time"));
+                    let v3 = |n: Option<&Node>| -> Vec<Vec3> {
+                        n.map_or(vec![], |n| {
+                            n.floats("value")
+                                .chunks_exact(3)
+                                .map(|p| Vec3::new(p[0], p[1], p[2]))
+                                .collect()
+                        })
+                    };
+                    entry.1.push(v3(k.node("coord")));
+                    entry.2.push(v3(k.node("normal")));
                 }
-                if !times.is_empty() {
-                    sail_anims.insert(c.text("target").to_owned(), Sail { times, pos });
-                }
+                morphs.insert(c.text("target").to_owned(), entry);
             }
         }
-        let mut seen_textures = BTreeMap::new();
-        let mut tex = |gl: &mut Gl, name: &str| -> usize {
-            let key = name.to_ascii_lowercase();
-            if let Some(id) = seen_textures.get(&key) {
-                return *id;
-            }
-            let id = resolve(files, name)
-                .ok()
-                .and_then(|n| files.image(&n).ok())
-                .map(|image| gl.texture(gpu, &image, crate::gl::REPEAT))
-                .unwrap_or(gl::WHITE);
-            seen_textures.insert(key, id);
-            id
-        };
-        // Sky cube and shared pictures from the ocean scene.
-        let ocean_scene = nma::read_text(files.get("foamy_ocean.nma")?)?;
-        let sky = {
-            let bg = ocean_scene
-                .nodes("textures")
-                .iter()
-                .find(|t| t.kind == "CubicTexture" && t.name.ends_with("bgTex"))
-                .ok_or("no sky")?;
-            let faces = ["xpos", "xneg", "ypos", "yneg", "zpos", "zneg"].map(|f| {
-                let name = resolve(files, bg.text(f))?;
-                files.image(&name)
-            });
-            let faces: [crate::image::Image; 6] = faces
-                .into_iter()
-                .collect::<Result<Vec<_>, _>>()?
-                .try_into()
-                .map_err(|_| "six sky faces")?;
-            gl.cube(gpu, &faces)
-        };
-        let pic = |gl: &mut Gl, name: &str| -> usize {
-            resolve(files, name)
-                .ok()
-                .and_then(|n| files.image(&n).ok())
-                .map(|image| gl.texture(gpu, &image, crate::gl::REPEAT))
-                .unwrap_or(gl::WHITE)
-        };
-        let ocean_tex = |kind: &str| {
-            ocean_scene
-                .nodes("textures")
-                .iter()
-                .find(|t| t.kind == kind)
-                .map(|t| t.text("filename").to_owned())
-                .unwrap_or_default()
-        };
-        let turbulence = pic(gl, &ocean_tex("turbulenceTex"));
-        let foam = pic(gl, "froth3.tga");
-        let smoke_sprite = pic(gl, "smoke040.tga");
-        let logo = pic(gl, "logo.dds");
-        let actions = pic(gl, "actions.dds");
-        // Parts: every shape of the main group with its world matrix and pictures.
-        let group = find(&ship, "Group", "nvPrimaryRenderPass_group").ok_or("no main group")?;
-        let mut parts = Vec::new();
-        let mut sails = Vec::new();
-        let mut sail_list: Vec<Sail> = Vec::new();
-        let mut sail_index: BTreeMap<String, usize> = BTreeMap::new();
-        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        let reflection_scene = nma::read_text(files.get("reflection.nma")?)?;
+        let reflected: Vec<String> = reflection_scene
+            .nodes("renderPasses")
+            .first()
+            .map(|p| p.strs("shapes").iter().map(|s| s.to_string()).collect())
+            .unwrap_or_default();
+        let group =
+            find(&ship_file, "Group", "nvPrimaryRenderPass_group").ok_or("no main group")?;
+        let mut shapes = Vec::new();
         for shape in group.nodes("children") {
-            if shape.kind != "Shape" {
-                continue;
-            }
-            let world = worlds
-                .get(shape.text("transform"))
-                .copied()
-                .unwrap_or(Mat4::IDENTITY);
+            let transform = shape.text("transform");
+            let local = to_root * worlds.get(transform).copied().unwrap_or(Mat4::IDENTITY);
+            let rs = shape
+                .nodes("renderSettings")
+                .first()
+                .ok_or("shape without settings")?;
+            let program = match rs.text("fragmentShader") {
+                "sails_f" => SAIL,
+                "blinnAmbientBumpCubemapShadowGlow_f" => GLOW,
+                _ => SHIP,
+            };
             let mut color = gl::WHITE;
             let mut bump = gl::WHITE;
-            if let Some(rs) = shape.nodes("renderSettings").first() {
-                for p in rs.nodes("fragmentShaderParams") {
-                    let (name, file) = (p.text("paramName"), p.text("texture"));
-                    if file.is_empty() {
-                        continue;
-                    }
-                    if name == "colorTex" {
-                        color = tex(gl, file);
-                    } else if name == "bumpTex" {
-                        bump = tex(gl, &format!("{file}_norm"));
-                    }
+            for p in rs.nodes("fragmentShaderParams") {
+                let tex = p.text("texture");
+                let file =
+                    find(&ship_file, "2DTexture", tex).map(|t| t.text("filename").to_owned());
+                match (p.text("paramName"), file) {
+                    ("colorTex", Some(f)) => color = picture(gl, &f, gl::REPEAT, false),
+                    ("bumpTex", Some(f)) => bump = picture(gl, &f, gl::REPEAT, true),
+                    _ => {}
                 }
             }
+            // FUN_00420aa0: ../textures/ambient/<transform>_ambient.tga for every shape.
+            let ambient = picture(
+                gl,
+                &format!("{}_ambient.tga", transform.to_ascii_lowercase()),
+                gl::REPEAT,
+                false,
+            );
             for g in shape.texts("geometries") {
-                let mesh = meshes.remove(g.as_str()).ok_or(format!("no mesh {g}"))?;
-                for v in &mesh.pos {
-                    let w = world.transform_point3(*v);
-                    lo = lo.min(w);
-                    hi = hi.max(w);
-                }
-                let sail = match sail_anims.remove(g) {
-                    Some(s) => {
-                        let id = *sail_index.entry(g.to_owned()).or_insert_with(|| {
-                            sail_list.push(s);
-                            sail_list.len() - 1
-                        });
-                        Some(id)
-                    }
-                    None => None,
-                };
-                let sail_cpu = match sail {
-                    Some(_) => {
-                        let tris = mesh
-                            .idx
-                            .chunks_exact(3)
-                            .map(|t| [t[0] as usize, t[1] as usize, t[2] as usize])
-                            .collect();
-                        Some(SailCpu {
-                            tris,
-                            uvs: mesh.uv.clone(),
-                            world,
-                        })
-                    }
-                    None => None,
-                };
-                if sail.is_some() {
-                    sails.push(parts.len());
-                }
-                let (mesh_id, tris) = bake(gl, gpu, &mesh, &world);
-                parts.push(Part {
-                    mesh: mesh_id,
-                    tris,
+                let base = meshes.remove(g.as_str()).ok_or(format!("no mesh {g}"))?;
+                let vertices = expand(&base, None);
+                let mesh = gl.mesh(gpu, &vertices);
+                let sail = morphs.remove(g).map(|(times, pos, nor)| Morph {
+                    times,
+                    pos,
+                    nor,
+                    base,
+                });
+                shapes.push(Shape {
+                    mesh,
+                    local,
+                    program,
+                    two_sided: rs.text("cullParams") == "_CullNoCull",
                     color,
                     bump,
+                    ambient,
                     sail,
-                    sail_cpu,
+                    reflected: reflected.contains(&shape.name),
                 });
             }
         }
-        // Ropes: static line strips in ship space.
+
+        // Ropes (ropes.nma): line strips under the ship's RootNode.
         let ropes_nma = nma::read_text(files.get("ropes.nma")?)?;
         let mut rworlds = BTreeMap::new();
         scene::tworlds(&ropes_nma, &mut rworlds)?;
+        let rope_root = rworlds
+            .get("RootNode")
+            .copied()
+            .unwrap_or(Mat4::IDENTITY)
+            .inverse();
         let mut rope_verts = Vec::new();
-        for shape in ropes_nma.nodes("shapes") {
-            let world = rworlds
-                .get(shape.text("transform"))
-                .copied()
-                .unwrap_or(Mat4::IDENTITY);
+        fn shapes_of(n: &nma::Node, out: &mut Vec<nma::Node>) {
+            if n.kind == "Shape" {
+                out.push(n.clone());
+            }
+            for v in n.map().values() {
+                if let nma::Value::Nodes(ns) = v {
+                    for c in ns {
+                        shapes_of(c, out);
+                    }
+                }
+            }
+        }
+        let mut rope_shapes = Vec::new();
+        for s in ropes_nma.nodes("shapes") {
+            shapes_of(s, &mut rope_shapes);
+        }
+        for shape in &rope_shapes {
+            let world = rope_root
+                * rworlds
+                    .get(shape.text("transform"))
+                    .copied()
+                    .unwrap_or(Mat4::IDENTITY);
             for g in shape.strs("geometries") {
-                let mesh = ropes_nma
-                    .nodes("geometries")
-                    .iter()
-                    .find(|m| m.name == g)
-                    .ok_or(format!("no rope {g}"))?;
+                let Some(mesh) = ropes_nma.nodes("geometries").iter().find(|m| m.name == g) else {
+                    continue;
+                };
                 let data = scene::tmesh(mesh)?;
                 for w in data.idx.chunks_exact(2) {
                     for i in w {
                         let p = world.transform_point3(data.pos[*i as usize]);
-                        lo = lo.min(p);
-                        hi = hi.max(p);
-                        rope_verts.push(Vertex {
-                            position: [p.x, p.y, p.z, 1.0],
-                            color: [0.35, 0.35, 0.35, 1.0],
-                            uv: [[0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]],
-                        });
+                        rope_verts.push(Vertex::new(p.extend(1.0), [1.0; 4]));
                     }
                 }
             }
         }
+        let rope_count = rope_verts.len();
         let ropes = gl.mesh(gpu, &rope_verts);
-        let rope_count = rope_verts.len() as u32;
-        // Splinters: white debris meshes from the pirates scene.
+
+        // Cannons: smoke.nma's pCube transforms, moved under the ship's Fbx_Root.
+        let smoke_nma = nma::read_text(files.get("smoke.nma")?)?;
+        let mut sworlds = BTreeMap::new();
+        scene::tworlds(&smoke_nma, &mut sworlds)?;
+        let cannons = (0..=40)
+            .map(|i| {
+                sworlds
+                    .get(&format!("pCube{i}"))
+                    .map(|m| {
+                        let parent = sworlds
+                            .get("SmokeFbx_Root")
+                            .copied()
+                            .unwrap_or(Mat4::IDENTITY);
+                        parent.inverse() * *m
+                    })
+                    .unwrap_or(Mat4::IDENTITY)
+            })
+            .collect();
+
+        // Floating debris pieces (pirates.nma's Splinters, drawn with splinters.fp30).
         let pirates = nma::read_text(files.get("pirates.nma")?)?;
-        let mut pworlds = BTreeMap::new();
-        scene::tworlds(&pirates, &mut pworlds)?;
         let mut splinters = Vec::new();
-        for shape in pirates.nodes("shapes") {
-            if !shape.name.starts_with("Splinters") {
-                continue;
-            }
-            let world = pworlds
-                .get(shape.text("transform"))
-                .copied()
-                .unwrap_or(Mat4::IDENTITY);
-            for g in shape.strs("geometries") {
-                let mesh = pirates
-                    .nodes("geometries")
+        for g in pirates.nodes("geometries") {
+            if g.name.starts_with("Splinters") {
+                let data = scene::tmesh(g)?;
+                let verts: Vec<Vertex> = data
+                    .idx
                     .iter()
-                    .find(|m| m.name == g)
-                    .ok_or(format!("no splinter {g}"))?;
-                let (id, tris) = bake(gl, gpu, &scene::tmesh(mesh)?, &world);
-                splinters.push((id, tris));
+                    .map(|i| Vertex::new(data.pos[*i as usize].extend(1.0), [1.0; 4]))
+                    .collect();
+                splinters.push((gl.mesh(gpu, &verts), Mat4::IDENTITY));
             }
         }
-        // Ocean: grid and waves from the foamy ocean scene.
-        let ocean = ocean_scene
+
+        // Pictures of the ocean scene and the lighting crosses.
+        let ocean_scene = nma::read_text(files.get("foamy_ocean.nma")?)?;
+        let bg = ocean_scene
+            .nodes("textures")
+            .iter()
+            .find(|t| t.name == "bgTex")
+            .ok_or("no bgTex")?;
+        let faces = ["xpos", "xneg", "ypos", "yneg", "zpos", "zneg"]
+            .map(|f| files.image(&base_name(bg.text(f))));
+        let faces: Vec<Image> = faces.into_iter().collect::<Result<_, _>>()?;
+        let sky_bg = gl.cube(gpu, &faces.try_into().map_err(|_| "six faces")?);
+        let sky_spec = gl.cube(
+            gpu,
+            &cross(&files.image("cloudy_sunset_vcross_spec100.tga")?)?,
+        );
+        let sky_diffuse = gl.cube(
+            gpu,
+            &cross(&files.image("cloudy_sunset_vcross_diffuse.tga")?)?,
+        );
+        let turbulence = picture(gl, "clouds.tga", gl::REPEAT, false);
+        let noise = picture(
+            gl,
+            "clouds_norm.tga",
+            Sampling {
+                linear: true,
+                ..gl::REPEAT
+            },
+            false,
+        );
+        let froth = picture(gl, "froth3.tga", gl::CLAMP, false);
+        // smoke.vol: the 128 slices of a 3D picture, laid 16 across.
+        let vol = std::str::from_utf8(files.get("smoke.vol")?)?;
+        let slices: Vec<&str> = vol.split_whitespace().collect();
+        let first = files.image(&base_name(slices.first().ok_or("empty smoke.vol")?))?;
+        let (w, h) = (first.width, first.height);
+        let mut atlas = Image {
+            width: w * 16,
+            height: h * 8,
+            rgba: vec![0; (w * 16 * h * 8 * 4) as usize],
+        };
+        for (k, s) in slices.iter().enumerate().take(128) {
+            let img = files.image(&base_name(s))?;
+            let (ox, oy) = ((k as u32 % 16) * w, (k as u32 / 16) * h);
+            for y in 0..h {
+                for x in 0..w {
+                    let src = ((y * w + x) * 4) as usize;
+                    let dst = (((oy + y) * atlas.width + ox + x) * 4) as usize;
+                    atlas.rgba[dst..dst + 4].copy_from_slice(&img.rgba[src..src + 4]);
+                }
+            }
+        }
+        let smoke_atlas = gl.texture(
+            gpu,
+            &atlas,
+            Sampling {
+                mips: false,
+                ..gl::CLAMP
+            },
+        );
+
+        // Menus (menu.nma): main_menu's icons and buttons.
+        let mut icons = Vec::new();
+        let mut about_box = None;
+        let tex_of = |name: &str| -> String {
+            menu.nodes("textures")
+                .iter()
+                .find(|t| t.name == name)
+                .map(|t| t.text("filename").to_owned())
+                .unwrap_or_default()
+        };
+        let mut items = Vec::new();
+        fn items_of(n: &nma::Node, out: &mut Vec<nma::Node>) {
+            if matches!(n.kind.as_str(), "Icon" | "OnOffButton" | "DropDownMenu") {
+                out.push(n.clone());
+            }
+            if n.name == "dev_menu" || n.kind == "DropDownMenu" {
+                return;
+            }
+            for v in n.map().values() {
+                if let nma::Value::Nodes(ns) = v {
+                    for c in ns {
+                        items_of(c, out);
+                    }
+                }
+            }
+        }
+        items_of(&menu, &mut items);
+        for it in &items {
+            let image = match it.kind.as_str() {
+                "Icon" => it.text("image").to_owned(),
+                _ => it.text("buttonImage").to_owned(),
+            };
+            let (at, size) = match it.kind.as_str() {
+                "DropDownMenu" => ("openPosition", "openSize"),
+                _ => ("position", "size"),
+            };
+            let icon = Icon {
+                texture: picture(gl, &tex_of(&image), gl::CLAMP, false),
+                at: Vec2::new(it.num(at, 0) as f32, it.num(at, 1) as f32),
+                size: Vec2::new(it.num(size, 0) as f32, it.num(size, 1) as f32),
+            };
+            if it.name == "about_box" {
+                about_box = Some(icon);
+            } else {
+                icons.push(icon);
+            }
+        }
+        let quit = Icon {
+            texture: picture(gl, &tex_of("quit_texture"), gl::CLAMP, false),
+            at: Vec2::new(0.01, 0.86),
+            size: Vec2::new(0.09, 0.06),
+        };
+        icons.push(quit);
+
+        // Targets: the shadow map (spotLightShape1's 1024 square), reflection, chop,
+        // scene and the HDR chain (FUN_00421ea0).
+        let shadow = gl.target_samples(
+            gpu,
+            (1024, 1024),
+            Sampling {
+                linear: false,
+                ..gl::CLAMP
+            },
+            1,
+        );
+        let reflection = gl.target_samples(gpu, refl_size, gl::CLAMP, 1);
+        let chop = [0, 1].map(|_| gl.target_samples(gpu, (256, 256), gl::CLAMP, 1));
+        let scene = gl.target_samples(gpu, scene_size, gl::CLAMP, 4);
+        let blurx = gl.target_samples(gpu, (scene_size.0 / 2, scene_size.1 / 2), gl::CLAMP, 1);
+        let blury = gl.target_samples(gpu, (scene_size.0 / 4, scene_size.1 / 4), gl::CLAMP, 1);
+
+        // Background cube: corners carry their own direction.
+        let mut cube_verts = Vec::new();
+        let corner = |i: u32| {
+            Vec3::new(
+                if i & 1 == 0 { -1.0 } else { 1.0 },
+                if i & 2 == 0 { -1.0 } else { 1.0 },
+                if i & 4 == 0 { -1.0 } else { 1.0 },
+            )
+        };
+        for f in [
+            [0, 1, 3, 2],
+            [4, 6, 7, 5],
+            [0, 4, 5, 1],
+            [2, 3, 7, 6],
+            [0, 2, 6, 4],
+            [1, 5, 7, 3],
+        ] {
+            for k in [0, 1, 2, 0, 2, 3] {
+                // [I: the background's texture coordinate is minus its corner, so that
+                // _texcube.fp30's own minus looks along the view]
+                let p = corner(f[k]) * 100.0;
+                cube_verts
+                    .push(Vertex::new(p.extend(1.0), [1.0; 4]).uvw(0, (-p).extend(0.0).to_array()));
+            }
+        }
+        let cube_mesh = gl.mesh(gpu, &cube_verts);
+        let quad_verts: Vec<Vertex> = [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+        ]
+        .iter()
+        .map(|&(x, y)| Vertex::new(Vec4::new(0.0, 0.0, 0.0, 1.0), [x, y, 0.0, 1.0]))
+        .collect();
+        let quad = gl.mesh(gpu, &quad_verts);
+        // The ocean grid: rows of triangle pairs, as FUN_0040dbf0's strips with restarts.
+        let (gw, gh) = {
+            let o = ocean_scene
+                .nodes("geometries")
+                .iter()
+                .find(|g| g.kind == "Ocean")
+                .ok_or("no ocean")?;
+            (
+                o.num("tesselation", 0) as usize,
+                o.num("tesselation", 1) as usize,
+            )
+        };
+        let mut idx = Vec::with_capacity((gw - 1) * (gh - 1) * 6);
+        for r in 0..gh - 1 {
+            for c in 0..gw - 1 {
+                let a = (r * gw + c) as u32;
+                let (b, d) = (a + 1, a + gw as u32);
+                idx.extend([d, a, d + 1, d + 1, a, b]);
+            }
+        }
+        let ocean_mesh =
+            gl.indexed_mesh(gpu, &vec![Vertex::new(Vec4::ZERO, [0.0; 4]); gw * gh], &idx);
+
+        // The ocean (foamy_ocean.nma's Ocean): random waves from the clock, as srand(GetTickCount()).
+        let o = ocean_scene
             .nodes("geometries")
             .iter()
             .find(|g| g.kind == "Ocean")
             .ok_or("no ocean")?;
-        let num = |f: &str, i: usize| ocean.num(f, i) as f32;
-        let ocean_tess = num("tesselation", 0).clamp(32.0, 160.0) as usize;
-        let mut ocean_waves = Vec::new();
-        let mut rng = 1234567u32;
-        let mut rand = || {
-            rng = rng.wrapping_mul(214_013).wrapping_add(2_531_011);
-            (rng >> 16) as f32 / 32768.0 - 0.5
+        let seed = std::env::var("CLEAR_SAILING_SEED")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_else(seed);
+        let mut rand = Rand::new(seed);
+        let ocean_spec = (
+            o.num("amplitude", 0) as f32,
+            o.num("displacement", 0) as f32,
+            (
+                o.num("minWavelength", 0) as f32,
+                o.num("maxWavelength", 0) as f32,
+            ),
+            o.num("wavenum", 0) as usize,
+            (
+                o.num("tesselation", 0) as usize,
+                o.num("tesselation", 1) as usize,
+            ),
+        );
+        let (a, d, r, n, t) = ocean_spec;
+        let ocean = Ocean::new(&mut rand, a, d, r, n, t);
+        let particle = |name: &str, kind: Kind| -> Particles {
+            let n = [&ocean_scene, &smoke_nma]
+                .iter()
+                .flat_map(|s| s.nodes("geometries").iter())
+                .find(|g| g.name == name);
+            let max = n.map_or(1000, |n| n.num("maxParticles", 0) as usize);
+            let force = n.map_or(Vec3::ZERO, |n| {
+                Vec3::new(
+                    n.num("force", 0) as f32,
+                    n.num("force", 1) as f32,
+                    n.num("force", 2) as f32,
+                )
+            });
+            Particles::new(kind, max, force)
         };
-        for k in 0..8 {
-            let f = k as f32 / 7.0;
-            let len = 20.0 * (30.0f32).powf(f);
-            let dir = Vec2::new(rand(), rand()).normalize_or_zero();
-            ocean_waves.push((
-                dir,
-                len,
-                0.6 + 0.8 * rand().abs(),
-                rand() * std::f32::consts::TAU,
-            ));
-        }
-        let center = (lo + hi) * 0.5;
-        let radius = (hi - lo).length() * 0.5;
-        let at = Vec3::new(center.x, center.y * 0.35, center.z);
-        // Render targets: reflection, scene, and the HDR chain.
-        let (rw, rh) = settings.reflection;
-        let (sw, sh) = settings.scene;
-        let refl = gl.target(gpu, (rw.max(1), rh.max(1)), crate::gl::CLAMP);
-        let scene_target = gl.target(gpu, (sw.max(1), sh.max(1)), crate::gl::CLAMP);
-        let bright = gl.target(gpu, (sw.max(2) / 2, sh.max(2) / 2), crate::gl::CLAMP);
-        let blur_a = gl.target(gpu, (sw.max(2) / 2, sh.max(2) / 2), crate::gl::CLAMP);
-        let blur_b = gl.target(gpu, (sw.max(2) / 2, sh.max(2) / 2), crate::gl::CLAMP);
-        let hdr_on = settings.hdr;
-        Ok(Self {
-            settings,
-            parts,
-            sails,
-            sail_anims: sail_list,
+        let mut demo = Self {
+            hdr,
+            scene_size,
+            refl_size,
+            sliders,
+            shapes,
             ropes,
-            rope_count: rope_count as usize,
+            rope_count,
+            root_static,
+            cannons,
             splinters,
-            sky,
-            smoke_sprite,
-            foam,
+            sky_bg,
+            sky_spec,
+            sky_diffuse,
             turbulence,
-            logo,
-            actions,
-            ocean_waves,
-            ocean_size: 2400.0,
-            ocean_tess,
-            bow: hi.z,
-            stern: lo.z,
-            bounds: (at, radius),
-            smoke: Vec::new(),
+            noise,
+            froth,
+            smoke_atlas,
+            icons,
+            about_box: about_box.ok_or("no about box")?,
+            shadow,
+            reflection,
+            chop,
+            scene,
+            blurx,
+            blury,
+            cube_mesh,
+            quad,
+            ocean_mesh,
+            rand,
+            ocean,
+            ocean_spec,
+            ship: Ship::default(),
+            // FUN_00424580: the viewer's camera and the light's.
+            camera: Orbit {
+                target: Vec3::new(0.0, 100.0, -200.0),
+                min_dist: 100.0,
+                max_dist: 10000.0,
+                min_el: -std::f32::consts::FRAC_PI_4,
+                max_el: std::f32::consts::FRAC_PI_4,
+                el: -0.05,
+                az: -2.984_513,
+                dist: 2000.0,
+            },
+            light: Orbit {
+                target: Vec3::ZERO,
+                min_dist: 5000.0,
+                max_dist: 5000.0,
+                min_el: -std::f32::consts::FRAC_PI_6,
+                max_el: 0.0,
+                el: -0.1,
+                az: 0.3,
+                dist: 5000.0,
+            },
+            light_view: false,
+            camera_pinned: false,
+            prev_view_proj: Mat4::IDENTITY,
+            smoke: particle("smoke", Kind::Smoke),
+            spray: particle("spray", Kind::Spray),
+            splash: particle("splash", Kind::Splash),
+            debris: particle("debris", Kind::Debris),
+            pending: Vec::new(),
+            far_cannon: 0,
+            near_cannon: 0,
+            ship_impact: 0,
+            water_impact: 0,
+            time_scale: 4.0,
             time: 0.0,
-            sail_scale,
+            sailed: 0.0,
             paused: false,
-            hdr: hdr_on,
-            ui: true,
-            rotate: true,
-            yaw: 0.7,
-            pitch: 0.14,
-            dist: radius * 1.5,
-            at,
-            last: None,
-            slider_at: 0,
-            fire_cool: 0.0,
-            fire_side: 1.0,
-            burst: 0.0,
-            cues: vec!["ambient*".into(), "soundtrack*".into()],
+            menus: true,
+            about: false,
+            actions_open: false,
             frames: 0,
+            first: true,
+            last: None,
+            buttons: 0,
+            cues: vec!["ambient*".into(), "soundtrack*".into()],
             tris: 0,
-            refl,
-            scene_target,
-            bright,
-            blur_a,
-            blur_b,
-            rand: 0x12345678,
-        })
+        };
+        demo.apply_sliders();
+        // The ship starts resting on the water (FUN_00424580 after FUN_00426d60).
+        demo.ship.pos.y =
+            demo.ocean.height_at(demo.ship.com.x, demo.ship.com.z) + demo.ship.depth - 10.0;
+        demo.camera.settle();
+        demo.light.settle();
+        Ok(demo)
     }
-}
-impl Demo {
+
     fn slider(&self, name: &str) -> f32 {
-        self.settings.get(name)
+        self.sliders
+            .iter()
+            .find(|s| s.name == name)
+            .map_or(0.0, |s| s.value)
     }
 
-    fn rand(&mut self) -> f32 {
-        self.rand = self.rand.wrapping_mul(214_013).wrapping_add(2_531_011);
-        (self.rand >> 16) as f32 / 32768.0 - 0.5
-    }
-
-    fn emit_smoke(&mut self, at: Vec3, vel: Vec3, spray: bool) {
-        let life = match spray {
-            true => 0.9 + self.rand().abs(),
-            false => 1.5 + self.slider("smoke_age_slider") * 3.0,
+    /// The sliders' callbacks (FUN_00423830's table).
+    fn apply_sliders(&mut self) {
+        let v: BTreeMap<String, f32> = self
+            .sliders
+            .iter()
+            .map(|s| (s.name.clone(), s.value))
+            .collect();
+        let s = |n: &str| v.get(n).copied().unwrap_or(0.0);
+        self.ocean.amplitude = s("amplitude_slider");
+        self.ocean.displacement = s("displacement_slider") * 4.0;
+        self.ocean.foaminess = s("foaminess_slider");
+        let t = 4.0 * s("time_slider") as f64;
+        self.time_scale = self.time_scale.signum() * t * t;
+        if self.time_scale == 0.0 {
+            self.time_scale = t * t;
+        }
+        let tuning = Tuning {
+            universe_scale: s("universe_scale_slider"),
+            water_dampening: s("water_dampening_slider"),
+            com_y: s("center_of_mass_y_slider"),
+            com_z: s("center_of_mass_z_slider"),
+            depth: s("depth_slider"),
+            mass: s("mass_slider"),
+            rot_damp: s("RotDamp_slider"),
         };
-        let size = match spray {
-            true => 3.0 + self.rand().abs() * 6.0,
-            false => 6.0 + self.slider("smoke_size_slider") * 60.0,
-        };
-        self.smoke.push(Particle {
-            at,
-            vel,
-            age: 0.0,
-            life,
-            size,
-            spray,
-        });
-        if self.smoke.len() > 2400 {
-            self.smoke.remove(0);
-        }
+        self.ship.tune(&tuning);
+        self.smoke.tune_smoke(
+            s("smoke_speed_slider") * 1000.0,
+            s("smoke_damping_slider") * 10.0,
+            s("smoke_forward_damping_slider") * 10.0,
+            s("smoke_spread_slider") * 100.0,
+            s("smoke_noise_slider") * 10.0,
+            s("smoke_wind_slider") * 10.0,
+            s("smoke_age_slider") * 100.0,
+        );
     }
 
-    fn fire(&mut self) {
-        if self.fire_cool > 0.0 {
-            return;
-        }
-        self.fire_cool = 0.6;
-        self.fire_side = -self.fire_side;
-        let (_, radius) = self.bounds;
-        let guns = 4;
-        for k in 0..guns {
-            let z = -radius * 0.3 + 2.0 * radius * 0.3 * k as f32 / (guns - 1) as f32;
-            let at = Vec3::new(self.fire_side * radius * 0.32, 26.0, z);
-            let motion = self.motion();
-            let at = motion.transform_point3(at);
-            for _ in 0..8 {
-                let (r1, r2, r3) = (self.rand(), self.rand(), self.rand());
-                let (r4, r5, r6) = (self.rand(), self.rand(), self.rand());
-                self.emit_smoke(
-                    at + Vec3::new(r1 * 4.0, r2 * 4.0, r3 * 4.0),
-                    Vec3::new(
-                        self.fire_side * (20.0 + r4.abs() * 20.0),
-                        4.0 + r5.abs() * 6.0,
-                        r6 * 8.0,
-                    ),
-                    false,
-                );
+    fn fog_near_far(&self) -> [f32; 4] {
+        [
+            1.0 - (-10.0 * self.slider("fog_near")).exp(),
+            1.0 + (-10.0 * self.slider("fog_far")).exp(),
+            0.0,
+            0.0,
+        ]
+    }
+
+    fn water_fog(&self) -> [f32; 4] {
+        let s = |n| self.slider(n);
+        [
+            s("water_fog_red"),
+            s("water_fog_green"),
+            s("water_fog_blue"),
+            s("water_fog_amount"),
+        ]
+    }
+
+    fn lighting(&self, sails: bool) -> [f32; 4] {
+        let s = |n: &str| {
+            let v = self.slider(n);
+            v * v
+        };
+        let p = if sails { "sails" } else { "" };
+        let name = |b: &str| {
+            if sails {
+                format!("{p}{}{}", b[..1].to_uppercase(), &b[1..])
+            } else {
+                b.to_string()
             }
-            for _ in 0..4 {
-                let (r1, r2) = (self.rand(), self.rand());
-                self.emit_smoke(
-                    Vec3::new(at.x * 1.6, 1.0, at.z + r1 * 10.0),
-                    Vec3::new(self.fire_side * 10.0, 8.0 + r2.abs() * 8.0, 0.0),
-                    true,
-                );
-            }
-        }
-        self.cues.push("far_cannon0".into());
-        self.cues.push("near_cannon1".into());
-        self.cues.push("ship_impact2".into());
-        self.burst = 1.0;
+        };
+        [
+            s(&name("sunLight")) * 6.0,
+            s(&name("cubemapLight")) * 4.0,
+            s(&name("waterLight")) * 4.0,
+            s(&name("ambientLight")) * 8.0,
+        ]
+    }
+
+    /// The ship's RootNode: translation, rotation (yxz) about the center of mass.
+    fn ship_matrix(&self) -> Mat4 {
+        let s = &self.ship;
+        let r = Mat4::from_rotation_z(s.angle.z)
+            * Mat4::from_rotation_x(s.angle.x)
+            * Mat4::from_rotation_y(s.angle.y);
+        Mat4::from_translation(s.pos + s.com)
+            * r
+            * Mat4::from_translation(-s.com)
+            * self.root_static
     }
 
     pub fn step(&mut self, dt: f64) {
-        let dt = dt.clamp(0.0, 0.1) as f32;
-        if self.rotate && !self.paused {
-            self.yaw += dt * 0.05;
-        }
-        self.fire_cool = (self.fire_cool - dt).max(0.0);
-        self.burst = (self.burst - dt * 1.2).max(0.0);
+        // FUN_00422e00
+        let dt = if self.first { 0.1 } else { dt };
+        self.first = false;
+        self.frames += 1;
         if self.paused {
             return;
         }
-        self.time += dt;
-        // Continuous smoke from the ship, and spray at the bow.
-        if self.smoke.iter().filter(|p| !p.spray).count() < 900 && self.rand() > -0.2 {
-            let motion = self.motion();
-            let stack = motion.transform_point3(Vec3::new(6.0, 60.0, -20.0));
-            let (r1, r2, r3) = (self.rand(), self.rand(), self.rand());
-            self.emit_smoke(
-                stack,
-                Vec3::new(2.0 + r1 * 2.0, 7.0 + r2 * 3.0, r3 * 2.0),
-                false,
-            );
+        self.apply_sliders();
+        let sdt = self.time_scale * dt;
+        self.time += sdt;
+        self.sailed += sdt;
+        let mut dz = (sdt * 30.0) as f32;
+        if self.sailed > 100.0 {
+            let back = Vec3::new(0.0, 0.0, -(self.sailed * 30.0) as f32);
+            self.ocean.reset(-(self.sailed as f32), back);
+            for p in [
+                &mut self.smoke,
+                &mut self.spray,
+                &mut self.splash,
+                &mut self.debris,
+            ] {
+                p.shift(back);
+            }
+            for (_, m) in &mut self.splinters {
+                *m = Mat4::from_translation(back) * *m;
+            }
+            dz = ((sdt - self.sailed) * 30.0) as f32;
+            self.sailed = 0.0;
         }
-        if self.rand() > 0.7 {
-            let motion = self.motion();
-            let bow = motion.transform_point3(Vec3::new(0.0, 1.0, self.bow - 8.0));
-            let (r1, r2, r3) = (self.rand(), self.rand(), self.rand());
-            self.emit_smoke(
-                bow + Vec3::new(r1 * 14.0, 0.0, r2 * 6.0),
-                Vec3::new(r3 * 4.0, 3.0 + r3.abs() * 4.0, -4.0),
-                true,
-            );
+        self.events();
+        self.ocean.time = self.sailed;
+        let ship_z = (self.sailed * 30.0) as f32;
+        // FUN_00417670: the camera keeps up with the ship and stays above the water.
+        self.camera.target.z += dz;
+        self.camera.settle();
+        let eye = self.camera.eye();
+        let h = self.ocean.height_at(eye.x, eye.z) + 20.0;
+        if self.camera_pinned || eye.y < h {
+            self.camera_pinned = true;
+            let d = eye - self.camera.target;
+            let up = self.camera.target.y - h;
+            let flat = Vec2::new(d.x, d.z).length();
+            self.camera.el = up.atan2(flat);
+            self.camera.dist = (up * up + flat * flat).sqrt();
+            self.camera.settle();
         }
-        let damp = (1.0 - 0.5 * self.slider("smoke_damping_slider")).clamp(0.2, 1.0);
-        let wind = self.slider("smoke_wind_slider") * 40.0;
-        let grow = self.slider("smoke_grow_slider") * 60.0;
-        let mut jr = self.rand;
-        for p in &mut self.smoke {
-            jr = jr.wrapping_mul(214_013).wrapping_add(2_531_011);
-            let j = (jr >> 16) as f32 / 32768.0 - 0.5;
-            p.age += dt;
-            p.vel.y *= damp.powf(dt * 3.0);
-            p.vel.x += (wind + j * 2.0) * dt;
-            p.at += p.vel * dt;
-            p.size += grow * dt * (1.0 - p.age / p.life).max(0.0);
+        // FUN_0041a1a0: the ship, then the light follows it.
+        self.ship.step(&self.ocean, ship_z, dt as f32);
+        self.light.target = self.ship.pos + Vec3::new(0.0, 250.0, -200.0);
+        self.light.settle();
+        // FUN_0041a1a0's spray lines and the particle systems (FUN_004105b0).
+        self.emit_spray(dt as f32);
+        let sdt = sdt as f32;
+        for p in [
+            &mut self.smoke,
+            &mut self.spray,
+            &mut self.splash,
+            &mut self.debris,
+        ] {
+            p.update(sdt, &mut self.rand);
         }
-        self.rand = jr;
-        self.smoke.retain(|p| p.age < p.life);
+        // Floating splinters bob on the water [I: FUN_004297c0 is reduced to riding the surface].
+        for (_, m) in &mut self.splinters {
+            let p = m.w_axis.truncate();
+            let y = self.ocean.height_at(p.x, p.z);
+            m.w_axis.y = y;
+        }
     }
 
-    /// Goes to a moment and stays there, for checking frames.
+    /// FUN_0041f960, FUN_004180b0, FUN_00418260: impacts whose time has come.
+    fn events(&mut self) {
+        let now = self.time;
+        let due: Vec<Due> = {
+            let (ready, wait): (Vec<Due>, Vec<Due>) =
+                self.pending.drain(..).partition(|d| d.at <= now);
+            self.pending = wait;
+            ready
+        };
+        for d in due {
+            self.cues.push(d.sound);
+            if d.ship {
+                self.ship_hit();
+            } else {
+                self.water_hit();
+            }
+        }
+    }
+
+    /// FUN_004180b0: a ball lands in the water beside the ship.
+    fn water_hit(&mut self) {
+        let z0 = self.ship.pos.z - 1000.0;
+        let dz = self.rand.next() as f32 * 0.048_829_615;
+        let mut x = self.rand.next() as f32 * 0.030_518_51;
+        if dz > 300.0 && dz < 1300.0 && x > 350.0 {
+            x = self.rand.next() as f32 * 0.010_681_478;
+        }
+        let (x, z) = (x - 500.0, dz + z0);
+        let y = self.ocean.height_at(x, z);
+        self.splash
+            .emit(Vec3::new(x, y, z), Vec3::new(0.0, 100.0, 0.0), 20.0, 1000.0);
+    }
+
+    /// FUN_00418260: a ball hits the hull: debris from a random point of its side.
+    fn ship_hit(&mut self) {
+        let m = self.ship_matrix();
+        let a = m.transform_point3(Vec3::new(-50.0, 15.0, -100.0));
+        let b = m.transform_point3(Vec3::new(50.0, 15.0, -100.0));
+        let c = m.transform_point3(Vec3::new(-60.0, 30.0, -370.0));
+        let d = m.transform_point3(Vec3::new(60.0, 30.0, -370.0));
+        let u = self.rand.unit();
+        let p0 = a + (b - a) * u;
+        let p1 = c + (d - c) * u;
+        let v = self.rand.unit();
+        let p = p0 + (p1 - p0) * v;
+        self.debris.emit(p, Vec3::new(0.0, 10.0, 0.0), 25.0, 1000.0);
+        // FUN_00429760: a splinter floats away from there.
+        if !self.splinters.is_empty() {
+            let i = self.rand.next() as usize % self.splinters.len();
+            self.splinters[i].1 = Mat4::from_translation(p);
+        }
+    }
+
+    /// The ship's spray (FUN_004166e0): where the hull meets the water and the water
+    /// rises against it. [I: the waterline polylines are reduced to points along each
+    /// side of the hull; their emitters' rates follow the decompiled rule]
+    fn emit_spray(&mut self, dt: f32) {
+        let m = self.ship_matrix();
+        for side in [-1.0f32, 1.0] {
+            for k in 0..8 {
+                let z = 120.0 - k as f32 * 60.0;
+                let half = if z > 0.0 {
+                    40.0 * (1.0 - z / 200.0)
+                } else {
+                    70.0
+                };
+                let p = m.transform_point3(Vec3::new(side * half, -20.0, z));
+                let h = self.ocean.height_at(p.x, p.z);
+                let rise = (h - p.y).max(0.0);
+                if rise <= 1e-6 {
+                    continue;
+                }
+                let out = m
+                    .transform_vector3(Vec3::new(side, 0.0, 0.0))
+                    .normalize_or_zero();
+                let speed = (rise * 0.5).clamp(15.0, 50.0);
+                let vel = Vec3::new(out.x * speed, out.y.max(0.9) * speed, out.z * speed + 30.0);
+                self.spray.emit(
+                    Vec3::new(p.x, h, p.z),
+                    vel,
+                    7.0,
+                    rise * 0.005 * vel.length() / dt.max(1e-3) * dt,
+                );
+            }
+        }
+    }
+
+    /// FUN_0041fec0: a cannon fires (`ReturnFireCB` picks pCube 10 to 22).
+    fn fire(&mut self, index: usize) {
+        let m = self.ship_matrix() * self.cannons.get(index).copied().unwrap_or(Mat4::IDENTITY);
+        let p = m.transform_point3(Vec3::ZERO);
+        let side = if p.x <= 0.0 { -1.0 } else { 1.0 };
+        self.ship.spin.z += (p.y - self.ship.com.y) * side * 0.0005;
+        let speed = self.slider("smoke_speed_slider") * 1000.0;
+        let spread = self.slider("smoke_spread_slider") * 100.0;
+        self.smoke
+            .emit(p, Vec3::new(side * speed, 0.0, 0.0), spread, 100.0);
+        self.cues.push(format!("near_cannon{}", self.near_cannon));
+        self.near_cannon = (self.near_cannon + 1) % 4;
+    }
+
+    /// FUN_004201d0 (`UnderAttackCB`): a far cannon, and a ball due in three seconds.
+    fn under_attack(&mut self) {
+        self.far_cannon = (self.far_cannon + 1) % 4;
+        self.cues.push(format!("far_cannon{}", self.far_cannon));
+        self.rand.next();
+        let hit = self.rand.unit() >= 0.5;
+        if hit {
+            self.ship_impact = (self.ship_impact + 1) % 7;
+        }
+        let sound = match hit {
+            true => format!("ship_impact{}", self.ship_impact),
+            false => {
+                self.water_impact = (self.water_impact + 1) % 4;
+                format!("water_impact{}", self.water_impact)
+            }
+        };
+        // FUN_0041c940 queues the impact three seconds of demo time later; FUN_0041f960
+        // plays it and the effect when the time comes.
+        self.pending.push(Due {
+            at: self.time + 3.0,
+            ship: hit,
+            sound,
+        });
+    }
+
+    fn return_fire(&mut self) {
+        let i = (self.rand.next() % 13 + 10) as usize;
+        self.fire(i);
+    }
+
+    /// Turns the viewer's camera, for checking frames from other sides.
+    pub fn orbit(&mut self, az: f32, el: f32, dist: f32) {
+        self.camera.az = az;
+        self.camera.el = el;
+        self.camera.dist = dist;
+        self.camera.settle();
+    }
+
+    /// Goes to `seconds` after the start, with the keys pressed first.
     pub fn freeze(&mut self, seconds: f64, keys: &str) {
-        self.time = 0.0;
-        self.smoke.clear();
-        self.cues.clear();
+        // Frames for checking are the same everywhere: the waves of seed 1.
+        if std::env::var("CLEAR_SAILING_SEED").is_err() {
+            self.rand = Rand::new(1);
+            let (a, d, r, n, t) = self.ocean_spec;
+            self.ocean = Ocean::new(&mut self.rand, a, d, r, n, t);
+            self.ship = Ship::default();
+            self.apply_sliders();
+            self.ship.pos.y =
+                self.ocean.height_at(self.ship.com.x, self.ship.com.z) + self.ship.depth - 10.0;
+        }
         for c in keys.chars() {
             self.key(&c.to_string(), true);
         }
         let mut t = 0.0;
-        while t < seconds as f32 {
-            self.step(1.0 / 60.0);
-            t += 1.0 / 60.0;
-        }
-        for c in keys.chars() {
-            self.key(&c.to_string(), false);
+        while t < seconds {
+            self.step(1.0 / 30.0);
+            t += 1.0 / 30.0;
         }
     }
 
+    /// FUN_004204d0's keys.
     pub fn key(&mut self, key: &str, down: bool) -> bool {
+        let known = matches!(
+            key,
+            " " | "f"
+                | "F"
+                | "u"
+                | "a"
+                | "A"
+                | "c"
+                | "C"
+                | "d"
+                | "D"
+                | "*"
+                | "8"
+                | "/"
+                | "?"
+                | "-"
+                | "_"
+                | "l"
+                | "L"
+                | "h"
+                | "Escape"
+        );
         if !down {
-            return matches!(key, " " | "f" | "h" | "u" | "r" | "v" | "-" | "=");
+            return known;
         }
+        let bump = |s: &mut Vec<Slider>, n: &str, f: &dyn Fn(f32) -> f32| {
+            if let Some(s) = s.iter_mut().find(|s| s.name == n) {
+                s.value = f(s.value).clamp(0.0, 1.0);
+            }
+        };
         match key {
             " " => self.paused = !self.paused,
-            "f" => self.fire(),
+            "f" => self.return_fire(),
+            "F" => self.under_attack(),
+            "u" => self.menus = !self.menus,
             "h" => self.hdr = !self.hdr,
-            "u" => self.ui = !self.ui,
-            "r" => self.rotate = !self.rotate,
-            "v" => self.slider_at = (self.slider_at + 1) % FEATURED.len(),
-            "-" => self.bump_slider(-0.05),
-            "=" => self.bump_slider(0.05),
+            "a" => bump(&mut self.sliders, "amplitude_slider", &|v| {
+                v * std::f32::consts::SQRT_2
+            }),
+            "A" => bump(&mut self.sliders, "amplitude_slider", &|v| {
+                v / std::f32::consts::SQRT_2
+            }),
+            "c" => bump(&mut self.sliders, "foaminess_slider", &|v| v + 0.05),
+            "C" => bump(&mut self.sliders, "foaminess_slider", &|v| v - 0.05),
+            "d" => bump(&mut self.sliders, "displacement_slider", &|v| v * 1.1),
+            "D" => bump(&mut self.sliders, "displacement_slider", &|v| v / 1.1),
+            "*" | "8" => bump(&mut self.sliders, "time_slider", &|v| v * 1.5f32.sqrt()),
+            "/" | "?" => bump(&mut self.sliders, "time_slider", &|v| v / 1.5f32.sqrt()),
+            "-" | "_" => self.time_scale = -self.time_scale,
+            "l" | "L" => self.light_view = !self.light_view,
             _ => return false,
         }
         true
     }
 
-    fn bump_slider(&mut self, by: f32) {
-        if let Some(name) = FEATURED.get(self.slider_at)
-            && let Some(v) = self.settings.sliders.get_mut(*name)
-        {
-            *v = (*v + by).clamp(0.0, 1.0);
-        }
-    }
-
+    /// Mouse: the viewer's orbit (left drag turns, right drag zooms) and the menus.
     pub fn pointer(&mut self, x: f64, y: f64, buttons: u8) {
-        if buttons & 1 == 1
-            && let Some((lx, ly)) = self.last
-        {
-            self.yaw -= (x - lx) as f32 * 3.0;
-            self.pitch = (self.pitch + (y - ly) as f32 * 3.0).clamp(-0.2, 1.2);
+        let pressed = buttons & !self.buttons;
+        self.buttons = buttons;
+        if pressed & 1 == 1 && self.menus && self.click(Vec2::new(x as f32, y as f32)) {
+            self.last = None;
+            return;
         }
-        self.last = Some((x, y));
+        if let Some((lx, ly)) = self.last
+            && buttons != 0
+        {
+            let (dx, dy) = ((x - lx) as f32, (y - ly) as f32);
+            if buttons & 1 == 1 {
+                self.camera.az -= dx * std::f32::consts::PI;
+                self.camera.el -= dy * std::f32::consts::PI;
+                self.camera_pinned = false;
+            } else {
+                self.camera.dist *= 1.0 + dy * 2.0;
+            }
+            self.camera.settle();
+        }
+        self.last = (buttons != 0).then_some((x, y));
     }
 
     pub fn wheel(&mut self, amount: f64) {
-        self.dist = (self.dist * (1.0 - amount as f32 * 0.5))
-            .clamp(self.bounds.1 * 0.4, self.bounds.1 * 4.0);
+        self.camera.dist *= 1.0 - amount as f32 * 0.1;
+        self.camera.settle();
     }
 
-    /// Sounds to start: a name, with "*" if it repeats; "-" before it stops it.
+    fn click(&mut self, p: Vec2) -> bool {
+        let hit = |at: Vec2, size: Vec2| {
+            p.x >= at.x && p.y >= at.y && p.x <= at.x + size.x && p.y <= at.y + size.y
+        };
+        if self.about {
+            self.about = false;
+            return true;
+        }
+        if hit(Vec2::new(0.01, 0.93), Vec2::new(0.09, 0.06)) {
+            self.actions_open = !self.actions_open;
+            return true;
+        }
+        if self.actions_open && hit(Vec2::new(0.01, 0.86), Vec2::new(0.09, 0.06)) {
+            self.cues.push("quit".into());
+            return true;
+        }
+        if hit(Vec2::new(0.11, 0.93), Vec2::new(0.09, 0.06)) {
+            self.about = true;
+            return true;
+        }
+        if hit(Vec2::new(0.8, 0.93), Vec2::new(0.09, 0.06)) {
+            self.under_attack();
+            return true;
+        }
+        if hit(Vec2::new(0.9, 0.93), Vec2::new(0.09, 0.06)) {
+            self.return_fire();
+            return true;
+        }
+        false
+    }
+
+    /// Sounds to start: a name, "*" if it repeats; "quit" when the menu's Quit is chosen.
     pub fn cues(&mut self) -> Vec<String> {
         std::mem::take(&mut self.cues)
     }
 
-    /// What tests look at.
     pub fn report(&self) -> String {
-        let name = FEATURED.get(self.slider_at).copied().unwrap_or("?");
-        let paused = match self.paused {
-            true => " paused",
-            false => "",
-        };
         format!(
-            "t {:.1} ship {} sails {} smoke {} slider {name}={:.3} triangles {}{paused}",
+            "t {:.1} ship y {:.1} pitch {:.3} roll {:.3} smoke {} spray {} splash {} debris {} triangles {}{}",
             self.time,
-            self.parts.len(),
-            self.sails.len(),
-            self.smoke.iter().filter(|p| !p.spray).count(),
-            self.slider(name),
+            self.ship.pos.y,
+            self.ship.angle.x,
+            self.ship.angle.z,
+            self.smoke.len(),
+            self.spray.len(),
+            self.splash.len(),
+            self.debris.len(),
             self.tris,
+            if self.paused { " paused" } else { "" },
         )
     }
-
-    fn sky_quad(&self, gl: &mut Gl, params: [[f32; 4]; 32], eye: Vec3, at: Vec3) {
-        let fwd = (at - eye).normalize_or_zero();
-        let right = fwd.cross(Vec3::Y).normalize_or_zero();
-        let up = right.cross(fwd);
-        let (tan_v, tan_h) = (0.51f32, 0.51f32 * 16.0 / 9.0);
-        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-        let verts = corners.map(|(x, y)| {
-            let d = (fwd + right * x * tan_h + up * y * tan_v).normalize_or_zero();
-            Vertex {
-                position: [x, y, 0.0, 1.0],
-                color: [1.0, 1.0, 1.0, 1.0],
-                uv: [[d.x, d.y, d.z, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
-            }
-        });
-        gl.quad(
-            State::new(SKY),
-            &Surface {
-                textures: [0, 0, 0, 0],
-                cube: self.sky,
-                params,
-            },
-            verts,
-        );
-    }
-
-    fn full_quad(&self, gl: &mut Gl, program: usize, surface: &Surface) {
-        let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
-        let verts = corners.map(|(x, y)| Vertex {
-            position: [2.0 * x - 1.0, 1.0 - 2.0 * y, 0.0, 1.0],
-            color: [1.0, 1.0, 1.0, 1.0],
-            uv: [[x, y, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
-        });
-        gl.quad(State::new(program), surface, verts);
-    }
-
-    fn emit_ocean(&mut self, gl: &mut Gl, view_proj: &Mat4, refl: &Mat4, base: &Surface) {
-        let n = self.ocean_tess;
-        let half = self.ocean_size * 0.5;
-        let amp = 2.0 + self.slider("amplitude_slider") * 10.0;
-        let disp = self.slider("displacement_slider") * 3.0;
-        let t = self.time * (0.2 + self.slider("time_slider"));
-        let uni = 0.5 + self.slider("universe_scale_slider");
-        let mut grid: Vec<(Vec3, Vec3, f32, f32)> = Vec::with_capacity((n + 1) * (n + 1));
-        for j in 0..=n {
-            for i in 0..=n {
-                let (mut x, mut z) = (
-                    -half + 2.0 * half * i as f32 / n as f32,
-                    -half + 2.0 * half * j as f32 / n as f32,
-                );
-                let (mut y, mut dx, mut dz) = (0.0, 0.0, 0.0);
-                for (dir, len, amp_k, phase) in &self.ocean_waves {
-                    let k = std::f32::consts::TAU / (len * uni);
-                    let a = amp * amp_k / 8.0;
-                    let p = (dir.x * x + dir.y * z) * k + t * (0.5 + 8.0 / len) + phase;
-                    let (s, c) = p.sin_cos();
-                    y += a * s;
-                    let q = disp * 0.6 / 8.0;
-                    x += q * a * dir.x * c;
-                    z += q * a * dir.y * c;
-                    dx += a * k * dir.x * c;
-                    dz += a * k * dir.y * c;
-                }
-                let normal = Vec3::new(-dx, 1.0, -dz).normalize_or_zero();
-                let chop = (dx * dx + dz * dz).sqrt();
-                let wake = match z < self.stern {
-                    true => 1.0 - (self.stern - z) / 250.0,
-                    false => 0.0,
-                }
-                .max(0.0)
-                    * (1.0 - x.abs() / 120.0).max(0.0);
-                grid.push((Vec3::new(x, y, z), normal, chop, wake));
-            }
-        }
-        let at = |i: usize, j: usize| &grid[j * (n + 1) + i];
-        let mut verts = Vec::with_capacity(n * n * 6);
-        for j in 0..n {
-            for i in 0..n {
-                for (a, b, c) in [
-                    (at(i, j), at(i + 1, j), at(i, j + 1)),
-                    (at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)),
-                ] {
-                    for (w, nr, chop, wake) in [a, b, c] {
-                        let clip = view_proj * Vec4::new(w.x, w.y, w.z, 1.0);
-                        let rc = *refl * Vec4::new(w.x, w.y, w.z, 1.0);
-                        verts.push(Vertex {
-                            position: clip.to_array(),
-                            color: [1.0, 1.0, 1.0, 1.0],
-                            uv: [
-                                [w.x, w.y, w.z, 1.0],
-                                [nr.x, nr.y, nr.z, *chop],
-                                [*wake, 0.0, 0.0, 0.0],
-                                [rc.x, rc.y, rc.z, rc.w],
-                            ],
-                        });
-                    }
-                }
-            }
-        }
-        let surface = Surface {
-            textures: [self.refl, self.turbulence, self.foam, 0],
-            cube: self.sky,
-            params: base.params,
-        };
-        self.tris += verts.len() / 3;
-        gl.draw(State::new(OCEAN).depth(Depth::Less(true)), &surface, &verts);
-    }
-
-    fn emit_ship(
-        &mut self,
-        gl: &mut Gl,
-        view_proj: Mat4,
-        motion: Mat4,
-        base: &Surface,
-        mirrored: bool,
-        sails: bool,
-    ) {
-        for part in &self.parts {
-            let is_sail = part.sail.is_some();
-            if is_sail != sails {
-                continue;
-            }
-            let program = match sails {
-                true => SAIL,
-                false => SHIP,
-            };
-            let mut state = State::new(program)
-                .vertex("vsmotion")
-                .depth(Depth::Less(true));
-            if mirrored {
-                state = state.cull(wgpu::Face::Front);
-            }
-            let surface = Surface {
-                textures: [part.color, part.bump, 0, 0],
-                cube: self.sky,
-                params: self.moved(base, view_proj, motion).params,
-            };
-            self.tris += part.tris;
-            gl.draw_mesh(state, &surface, part.mesh);
-        }
-    }
-
-    fn emit_sails(&mut self, gl: &mut Gl, view_proj: &Mat4, base: &Surface) {
-        let motion = self.motion();
-        for pi in self.sails.clone() {
-            let (sail_id, cpu) = {
-                let part = &self.parts[pi];
-                (
-                    part.sail,
-                    part.sail_cpu
-                        .as_ref()
-                        .map(|c| (c.tris.clone(), c.uvs.clone(), c.world)),
-                )
-            };
-            let (Some(si), Some((tris, uvs, world))) = (sail_id, cpu) else {
-                continue;
-            };
-            let sail = &self.sail_anims[si];
-            let max = sail.times.last().copied().unwrap_or(1.0).max(0.01);
-            let t = (self.time * self.sail_scale) % max;
-            let k = sail
-                .times
-                .partition_point(|k| *k <= t)
-                .clamp(1, sail.times.len() - 1);
-            let (t0, t1) = (sail.times[k - 1], sail.times[k]);
-            let u = ((t - t0) / (t1 - t0).max(1e-6)).clamp(0.0, 1.0);
-            let world = motion * world;
-            let mut verts = Vec::with_capacity(tris.len() * 3);
-            for tri in &tris {
-                for idx in tri {
-                    let a = &sail.pos[k - 1][*idx];
-                    let b = &sail.pos[k][*idx];
-                    let p = *a + (*b - *a) * u;
-                    let w = world.transform_point3(p);
-                    verts.push(Vertex {
-                        position: (*view_proj * Vec4::new(w.x, w.y, w.z, 1.0)).to_array(),
-                        color: [uvs[*idx].x, uvs[*idx].y, 1.0, 1.0],
-                        uv: [
-                            [w.x, w.y, w.z, 1.0],
-                            [0.0, 1.0, 0.0, 0.0],
-                            [1.0, 0.0, 0.0, 0.0],
-                            [0.0, 0.0, 1.0, 0.0],
-                        ],
-                    });
-                }
-            }
-            let part = &self.parts[pi];
-            let surface = Surface {
-                textures: [part.color, part.bump, 0, 0],
-                cube: self.sky,
-                params: base.params,
-            };
-            self.tris += verts.len() / 3;
-            gl.draw(State::new(SAIL).depth(Depth::Less(true)), &surface, &verts);
-        }
-    }
-
-    fn emit_particles(&mut self, gl: &mut Gl, view_proj: &Mat4, eye: Vec3, base: &Surface) {
-        let fwd = (self.at - eye).normalize_or_zero();
-        let right = fwd.cross(Vec3::Y).normalize_or_zero();
-        let up = right.cross(fwd);
-        let mut smoke = Vec::new();
-        let mut spray = Vec::new();
-        for p in &self.smoke {
-            let a = 1.0 - p.age / p.life;
-            let s = p.size * (0.5 + 0.5 * (p.age / p.life));
-            let quad = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
-            let q = quad.map(|(u, v)| {
-                let w = p.at + right * (2.0 * u - 1.0) * s + up * (2.0 * v - 1.0) * s;
-                Vertex {
-                    position: (*view_proj * Vec4::new(w.x, w.y, w.z, 1.0)).to_array(),
-                    color: [1.0, 1.0, 1.0, a.max(0.0)],
-                    uv: [[u, v, p.age / p.life, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
-                }
-            });
-            match p.spray {
-                true => spray.extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]),
-                false => smoke.extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]),
-            }
-        }
-        if !smoke.is_empty() {
-            let surface = Surface {
-                textures: [self.smoke_sprite, 0, 0, 0],
-                cube: self.sky,
-                params: base.params,
-            };
-            self.tris += smoke.len() / 3;
-            gl.draw(
-                State::new(SMOKE).depth(Depth::Less(false)).blend(
-                    wgpu::BlendFactor::SrcAlpha,
-                    wgpu::BlendFactor::OneMinusSrcAlpha,
-                ),
-                &surface,
-                &smoke,
-            );
-        }
-        if !spray.is_empty() {
-            let surface = Surface {
-                textures: [self.foam, 0, 0, 0],
-                cube: self.sky,
-                params: base.params,
-            };
-            self.tris += spray.len() / 3;
-            gl.draw(
-                State::new(SPRAY).depth(Depth::Less(false)).blend(
-                    wgpu::BlendFactor::SrcAlpha,
-                    wgpu::BlendFactor::OneMinusSrcAlpha,
-                ),
-                &surface,
-                &spray,
-            );
-        }
-    }
-
-    pub fn draw(&mut self, gpu: &Gpu, gl: &mut Gl, (w, h): (u32, u32)) {
-        self.tris = 0;
-        let debug = std::env::var("CLEAR_SAIL_DEBUG").unwrap_or_default();
-        if debug.contains("nohdr") {
-            self.hdr = false;
-        }
-        let no = |s: &str| debug.contains(s);
-        let aspect = w.max(1) as f32 / h.max(1) as f32;
-        let (eye, view, proj) = self.camera(aspect, false);
-        let view_proj = proj * view;
-        let (reye, rview, rproj) = self.camera(aspect, true);
-        let refl = rproj * rview;
-        let base = self.base_surface(eye, refl);
-        let motion = self.motion();
-        let _ = gpu;
-        gl.begin([0.06, 0.05, 0.09, 1.0]);
-        // Reflection: the ship mirrored in the water plane.
-        gl.to(Some(self.refl), Some([0.0, 0.0, 0.0, 0.0]));
-        {
-            let base = self.base_surface(reye, refl);
-            self.sky_quad(
-                gl,
-                base.params,
-                reye,
-                Vec3::new(self.at.x, -self.at.y, self.at.z),
-            );
-            self.emit_ship(gl, refl, motion, &base, true, false);
-            self.emit_ship(gl, refl, motion, &base, true, true);
-        }
-        // Main scene, in a target for the HDR chain or straight to the window.
-        match self.hdr {
-            true => gl.to(Some(self.scene_target), Some([0.06, 0.05, 0.09, 1.0])),
-            false => gl.to(None, Some([0.06, 0.05, 0.09, 1.0])),
-        }
-        self.sky_quad(gl, base.params, eye, self.at);
-        if !no("noocean") {
-            self.emit_ocean(gl, &view_proj, &refl, &base);
-        }
-        if !no("noship") {
-            self.emit_ship(gl, view_proj, motion, &base, false, false);
-            self.emit_sails(gl, &view_proj, &base);
-        }
-        {
-            let surface = self.moved(&base, view_proj, motion);
-            let surface = Surface {
-                textures: [0, 0, 0, 0],
-                cube: self.sky,
-                params: surface.params,
-            };
-            self.tris += self.rope_count / 2;
-            gl.draw_mesh(
-                State::new(ROPE)
-                    .vertex("vsmotion")
-                    .depth(Depth::Less(false))
-                    .lines()
-                    .blend(
-                        wgpu::BlendFactor::SrcAlpha,
-                        wgpu::BlendFactor::OneMinusSrcAlpha,
-                    ),
-                &surface,
-                self.ropes,
-            );
-        }
-        for (mesh, tris) in self.splinters.clone() {
-            let surface = self.moved(&base, view_proj, motion);
-            let surface = Surface {
-                textures: [0, 0, 0, 0],
-                cube: self.sky,
-                params: surface.params,
-            };
-            gl.draw_mesh(
-                State::new(SHIP).vertex("vsmotion").depth(Depth::Less(true)),
-                &surface,
-                mesh,
-            );
-            self.tris += tris;
-        }
-        self.emit_particles(gl, &view_proj, eye, &base);
-        // HDR: bright, blur across and down, screen blend.
-        if no("sceneonly") {
-            gl.to(None, Some([0.0, 0.0, 0.0, 1.0]));
-            let surface = Surface {
-                textures: [self.refl, 0, 0, 0],
-                cube: self.sky,
-                params: base.params,
-            };
-            self.full_quad(gl, UI, &surface);
-        }
-        if self.hdr {
-            let quad = |gl: &mut Gl,
-                        program: usize,
-                        t0: usize,
-                        t1: usize,
-                        target: Option<usize>,
-                        step: [f32; 4]| {
-                gl.to(target, Some([0.0, 0.0, 0.0, 1.0]));
-                let mut params = base.params;
-                params[19] = step;
-                let surface = Surface {
-                    textures: [t0, t1, 0, 0],
-                    cube: self.sky,
-                    params,
-                };
-                self.full_quad(gl, program, &surface);
-            };
-            quad(
-                gl,
-                BRIGHT,
-                self.scene_target,
-                0,
-                Some(self.bright),
-                [0.0; 4],
-            );
-            quad(
-                gl,
-                BLUR,
-                self.bright,
-                0,
-                Some(self.blur_a),
-                [2.0 / 512.0, 0.0, 0.0, 0.0],
-            );
-            quad(
-                gl,
-                BLUR,
-                self.blur_a,
-                0,
-                Some(self.blur_b),
-                [0.0, 0.0, 0.0, 2.0 / 256.0],
-            );
-            quad(gl, COMP, self.scene_target, self.blur_b, None, [0.0; 4]);
-        }
-        // Menus on top.
-        if self.ui {
-            gl.to(None, None);
-            for (tex, x, y, wq, hq) in [
-                (self.logo, 0.86, 0.02, 0.12, 0.09),
-                (self.actions, 0.01, 0.92, 0.10, 0.06),
-            ] {
-                // Menu pictures are stored mirrored, `logo.dds` upside down [I].
-                let (fu, fv) = match tex == self.logo {
-                    true => (false, true),
-                    false => (true, false),
-                };
-                // The menu pictures are stored mirrored; the demo flips them back.
-                let uu = |u: f32| match fu {
-                    true => 1.0 - u,
-                    false => u,
-                };
-                let vv = |v: f32| match fv {
-                    true => 1.0 - v,
-                    false => v,
-                };
-                let corners = [
-                    (x, y, uu(0.0), vv(0.0)),
-                    (x + wq, y, uu(1.0), vv(0.0)),
-                    (x + wq, y + hq, uu(1.0), vv(1.0)),
-                    (x, y + hq, uu(0.0), vv(1.0)),
-                ];
-                let v = corners.map(|(x, y, u, v)| Vertex {
-                    position: [2.0 * x - 1.0, 1.0 - 2.0 * y, 0.0, 1.0],
-                    color: [1.0, 1.0, 1.0, 1.0],
-                    uv: [[u, v, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
-                });
-                let surface = Surface {
-                    textures: [tex, 0, 0, 0],
-                    cube: self.sky,
-                    params: base.params,
-                };
-                gl.quad(
-                    State::new(UI).blend(
-                        wgpu::BlendFactor::SrcAlpha,
-                        wgpu::BlendFactor::OneMinusSrcAlpha,
-                    ),
-                    &surface,
-                    v,
-                );
-            }
-        }
-        self.frames += 1;
-    }
 }
+
+/// Non-indexed triangles of a ship mesh in its own space: position, uv in color, normal,
+/// tangent, binormal. `morph` replaces positions and normals.
+fn expand(m: &scene::MeshData, morph: Option<(&[Vec3], &[Vec3])>) -> Vec<Vertex> {
+    m.idx
+        .iter()
+        .map(|&i| {
+            let i = i as usize;
+            let (p, n) = match morph {
+                Some((p, n)) => (
+                    p.get(i).copied().unwrap_or(m.pos[i]),
+                    n.get(i).copied().unwrap_or(m.nor[i]),
+                ),
+                None => (m.pos[i], m.nor[i]),
+            };
+            let uv = m.uv.get(i).copied().unwrap_or_default();
+            Vertex::new(p.extend(1.0), [uv.x, uv.y, 0.0, 0.0])
+                .uvw(0, n.extend(0.0).to_array())
+                .uvw(1, m.tan[i].extend(0.0).to_array())
+                .uvw(2, m.bin[i].extend(0.0).to_array())
+        })
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn seed() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_millis() as u32)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn seed() -> u32 {
+    (js_sys::Date::now() as u64) as u32
+}
+
+include!("draw.rs");

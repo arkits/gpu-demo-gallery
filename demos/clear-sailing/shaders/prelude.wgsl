@@ -10,6 +10,8 @@ struct Params { v: array<vec4<f32>, 32> };
 @group(1) @binding(7) var s3: sampler;
 @group(1) @binding(8) var cube: texture_cube<f32>;
 @group(1) @binding(9) var cube_s: sampler;
+@group(1) @binding(10) var cube2: texture_cube<f32>;
+@group(1) @binding(11) var cube2_s: sampler;
 
 struct In {
     @location(0) position: vec4<f32>,

@@ -263,6 +263,7 @@ pub const CLAMP: Sampling = Sampling {
 pub struct Surface {
     pub textures: [TextureId; 4],
     pub cube: TextureId,
+    pub cube2: TextureId,
     pub params: [[f32; 4]; PARAMS],
 }
 
@@ -271,6 +272,7 @@ impl Default for Surface {
         Self {
             textures: [WHITE; 4],
             cube: WHITE_CUBE,
+            cube2: WHITE_CUBE,
             params: [[0.0; 4]; PARAMS],
         }
     }
@@ -284,6 +286,10 @@ impl Surface {
     }
     pub fn cube(mut self, cube: TextureId) -> Self {
         self.cube = cube;
+        self
+    }
+    pub fn cube2(mut self, cube: TextureId) -> Self {
+        self.cube2 = cube;
         self
     }
     pub fn param(mut self, i: usize, v: [f32; 4]) -> Self {
@@ -302,7 +308,7 @@ struct Pass {
 struct Call {
     state: State,
     textures: [TextureId; 4],
-    cube: TextureId,
+    cube: [TextureId; 2],
     params: u32,
     /// A mesh that stays, instead of the frame's vertices.
     mesh: Option<MeshId>,
@@ -315,11 +321,11 @@ struct Texture {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     sampler: wgpu::Sampler,
-    /// Samples and depth of a picture that is drawn to.
-    target: Option<(wgpu::TextureView, wgpu::TextureView)>,
+    /// Samples (when more than one) and depth of a picture that is drawn to.
+    target: Option<(Option<wgpu::TextureView>, wgpu::TextureView, u32)>,
 }
 
-type PipelineKey = (State, wgpu::TextureFormat);
+type PipelineKey = (State, wgpu::TextureFormat, u32);
 
 pub struct Gl {
     programs: Vec<&'static str>,
@@ -330,7 +336,9 @@ pub struct Gl {
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     textures: Vec<Texture>,
     meshes: Vec<(wgpu::Buffer, u32)>,
-    groups: HashMap<([TextureId; 4], TextureId), wgpu::BindGroup>,
+    /// Index buffers of meshes drawn by index.
+    indices: HashMap<MeshId, (wgpu::Buffer, u32)>,
+    groups: HashMap<([TextureId; 4], [TextureId; 2]), wgpu::BindGroup>,
     vertices: Vec<Vertex>,
     params: Vec<u8>,
     passes: Vec<Pass>,
@@ -375,13 +383,13 @@ impl Gl {
             }],
         });
         let mut entries = Vec::new();
-        for i in 0..5 {
+        for i in 0..6 {
             entries.push(fragment(
                 i * 2,
                 wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
                     view_dimension: match i {
-                        4 => wgpu::TextureViewDimension::Cube,
+                        4 | 5 => wgpu::TextureViewDimension::Cube,
                         _ => wgpu::TextureViewDimension::D2,
                     },
                     multisampled: false,
@@ -408,6 +416,7 @@ impl Gl {
             pipelines: HashMap::new(),
             textures: Vec::new(),
             meshes: Vec::new(),
+            indices: HashMap::new(),
             groups: HashMap::new(),
             vertices: Vec::new(),
             params: Vec::new(),
@@ -481,6 +490,17 @@ impl Gl {
 
     /// A picture that can be drawn to and then shown.
     pub fn target(&mut self, gpu: &Gpu, size: (u32, u32), s: Sampling) -> TextureId {
+        self.target_samples(gpu, size, s, SAMPLES)
+    }
+
+    /// A picture drawn to with `samples` samples a pixel (1: none to resolve).
+    pub fn target_samples(
+        &mut self,
+        gpu: &Gpu,
+        size: (u32, u32),
+        s: Sampling,
+        samples: u32,
+    ) -> TextureId {
         let texture = gpu.target(size, COLOR, 1);
         let view = |t: wgpu::Texture| t.create_view(&Default::default());
         self.textures.push(Texture {
@@ -488,8 +508,9 @@ impl Gl {
             texture,
             sampler: sampler(gpu, Sampling { mips: false, ..s }),
             target: Some((
-                view(gpu.target(size, COLOR, SAMPLES)),
-                view(gpu.target(size, DEPTH, SAMPLES)),
+                (samples > 1).then(|| view(gpu.target(size, COLOR, samples))),
+                view(gpu.target(size, DEPTH, samples)),
+                samples,
             )),
         });
         self.textures.len() - 1
@@ -532,11 +553,31 @@ impl Gl {
     }
 
     pub fn replace_mesh(&mut self, gpu: &Gpu, id: MeshId, vertices: &[Vertex]) {
-        self.meshes[id] = mesh(gpu, vertices);
+        if self.meshes[id].1 as usize == vertices.len() && !vertices.is_empty() {
+            gpu.queue
+                .write_buffer(&self.meshes[id].0, 0, bytemuck::cast_slice(vertices));
+        } else {
+            self.meshes[id] = mesh(gpu, vertices);
+        }
+    }
+
+    /// A mesh drawn through `indices`; its vertices can be rewritten in place.
+    pub fn indexed_mesh(&mut self, gpu: &Gpu, vertices: &[Vertex], indices: &[u32]) -> MeshId {
+        let id = self.mesh(gpu, vertices);
+        let buffer = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("indices"),
+                contents: bytemuck::cast_slice(indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        self.indices.insert(id, (buffer, indices.len() as u32));
+        id
     }
 
     pub fn draw_mesh(&mut self, state: State, surface: &Surface, mesh: MeshId) {
-        self.call(state, surface, Some(mesh), 0..self.meshes[mesh].1, 0..1);
+        let count = self.indices.get(&mesh).map_or(self.meshes[mesh].1, |i| i.1);
+        self.call(state, surface, Some(mesh), 0..count, 0..1);
     }
 
     pub fn draw_instances(
@@ -581,7 +622,7 @@ impl Gl {
         let call = Call {
             state,
             textures: surface.textures,
-            cube: surface.cube,
+            cube: [surface.cube, surface.cube2],
             params,
             mesh,
             vertices,
@@ -599,8 +640,8 @@ impl Gl {
         self.draw(state, surface, &[v[0], v[1], v[2], v[0], v[2], v[3]]);
     }
 
-    fn pipeline(&mut self, gpu: &Gpu, state: State, format: wgpu::TextureFormat) {
-        if self.pipelines.contains_key(&(state, format)) {
+    fn pipeline(&mut self, gpu: &Gpu, state: State, format: wgpu::TextureFormat, count: u32) {
+        if self.pipelines.contains_key(&(state, format, count)) {
             return;
         }
         let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4,
@@ -653,7 +694,7 @@ impl Gl {
                 bias: Default::default(),
             }),
             multisample: wgpu::MultisampleState {
-                count: SAMPLES,
+                count,
                 ..Default::default()
             },
             fragment: Some(wgpu::FragmentState {
@@ -676,15 +717,15 @@ impl Gl {
             multiview_mask: None,
             cache: None,
         });
-        self.pipelines.insert((state, format), made);
+        self.pipelines.insert((state, format, count), made);
     }
 
-    fn group(&mut self, gpu: &Gpu, textures: [TextureId; 4], cube: TextureId) {
+    fn group(&mut self, gpu: &Gpu, textures: [TextureId; 4], cube: [TextureId; 2]) {
         if self.groups.contains_key(&(textures, cube)) {
             return;
         }
         let mut entries = Vec::new();
-        for (i, t) in textures.into_iter().chain([cube]).enumerate() {
+        for (i, t) in textures.into_iter().chain(cube).enumerate() {
             entries.push(wgpu::BindGroupEntry {
                 binding: i as u32 * 2,
                 resource: wgpu::BindingResource::TextureView(&self.textures[t].view),
@@ -722,8 +763,15 @@ impl Gl {
         let passes = std::mem::take(&mut self.passes);
         for p in &passes {
             let format = p.target.map_or(self.format, |_| COLOR);
+            let count = p.target.map_or(SAMPLES, |t| {
+                self.textures[t]
+                    .target
+                    .as_ref()
+                    .expect("made to be drawn to")
+                    .2
+            });
             for c in &p.calls {
-                self.pipeline(gpu, c.state, format);
+                self.pipeline(gpu, c.state, format, count);
                 self.group(gpu, c.textures, c.cube);
             }
         }
@@ -773,21 +821,24 @@ impl Gl {
         gpu.queue.write_buffer(buffer, 0, &self.params);
         let (_, samples, depth) = self.window.as_ref().expect("made above");
         for p in &passes {
-            let (samples, depth, resolved, format) = match p.target {
-                None => (samples, depth, view, self.format),
+            let (attach, resolve, depth, format, count) = match p.target {
+                None => (samples, Some(view), depth, self.format, SAMPLES),
                 Some(t) => {
                     let t = &self.textures[t];
-                    let (samples, depth) = t.target.as_ref().expect("made to be drawn to");
-                    (samples, depth, &t.view, COLOR)
+                    let (samples, depth, count) = t.target.as_ref().expect("made to be drawn to");
+                    match samples {
+                        Some(s) => (s, Some(&t.view), depth, COLOR, *count),
+                        None => (&t.view, None, depth, COLOR, 1),
+                    }
                 }
             };
             let store = wgpu::StoreOp::Store;
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: samples,
+                    view: attach,
                     depth_slice: None,
-                    resolve_target: Some(resolved),
+                    resolve_target: resolve,
                     ops: wgpu::Operations {
                         load: p.clear.map_or(wgpu::LoadOp::Load, |[r, g, b, a]| {
                             wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a })
@@ -811,7 +862,7 @@ impl Gl {
             for c in &p.calls {
                 let vertices = c.mesh.map_or(vertex_buffer, |m| &self.meshes[m].0);
                 pass.set_vertex_buffer(0, vertices.slice(..));
-                pass.set_pipeline(&self.pipelines[&(c.state, format)]);
+                pass.set_pipeline(&self.pipelines[&(c.state, format, count)]);
                 pass.set_bind_group(0, uniforms, &[c.params]);
                 pass.set_bind_group(1, &self.groups[&(c.textures, c.cube)], &[]);
                 let mut instances = 0..1;
@@ -820,7 +871,13 @@ impl Gl {
                     pass.set_vertex_buffer(1, vertex_buffer.slice(first..));
                     instances = 0..c.instances.end - c.instances.start;
                 }
-                pass.draw(c.vertices.clone(), instances);
+                match c.mesh.and_then(|m| self.indices.get(&m)) {
+                    Some((ib, _)) => {
+                        pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(c.vertices.clone(), 0, instances);
+                    }
+                    None => pass.draw(c.vertices.clone(), instances),
+                }
             }
         }
     }
@@ -835,7 +892,7 @@ fn mesh(gpu: &Gpu, vertices: &[Vertex]) -> (wgpu::Buffer, u32) {
                 [] => &[0; 16],
                 v => bytemuck::cast_slice(v),
             },
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
     (buffer, vertices.len() as u32)
 }

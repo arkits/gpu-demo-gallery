@@ -16,8 +16,38 @@ fn main() -> Result<(), Error> {
     let gpu = Gpu::headless()?;
     let mut gl = Gl::new(&gpu, &demo::shader(&files)?, PROGRAMS, COLOR);
     let mut demo = Demo::new(&gpu, &mut gl, &files)?;
+    if let Ok(o) = std::env::var("SHOT_ORBIT") {
+        let v: Vec<f32> = o.split(',').filter_map(|x| x.parse().ok()).collect();
+        if let [az, el, dist] = v[..] {
+            demo.orbit(az, el, dist);
+        }
+    }
     demo.freeze(seconds.parse()?, keys);
     let target = gpu.target(size, COLOR, 1);
+    let reps: u32 = std::env::var("SHOT_REPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
+    let t0 = std::time::Instant::now();
+    for _ in 1..reps {
+        demo.step(1.0 / 60.0);
+        demo.draw(&gpu, &mut gl, size);
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        gl.finish(
+            &gpu,
+            &mut enc,
+            &target.create_view(&Default::default()),
+            size,
+        );
+        gpu.queue.submit([enc.finish()]);
+    }
+    if reps > 1 {
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        eprintln!(
+            "{:.2} ms a frame",
+            t0.elapsed().as_secs_f64() * 1000.0 / f64::from(reps - 1)
+        );
+    }
     demo.draw(&gpu, &mut gl, size);
     let mut enc = gpu.device.create_command_encoder(&Default::default());
     gl.finish(

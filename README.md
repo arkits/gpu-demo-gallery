@@ -74,6 +74,7 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 | Chimp | 2003 | ATI Radeon 9800 | [Play](https://chimp-port.pages.dev) | [Code](demos/chimp) |
 | Blobby Dancer | 2003 | NVIDIA GeForce FX | [Play](https://blobby-dancer-port.pages.dev) | [Code](demos/blobby-dancer) |
 | Last Chance Gas | 2003 | NVIDIA GeForce FX | [Play](https://gas-station-port.pages.dev) | [Code](demos/gas-station) |
+| Clear Sailing | 2004 | NVIDIA GeForce FX | [Play](https://clear-sailing-port.pages.dev) | [Code](demos/clear-sailing) |
 | Double Cross v1.4 | 2004 | ATI Radeon X800 | [Play](https://double-cross-port.pages.dev) | [Code](demos/double-cross) |
 | Crowd | 2004 | ATI Radeon X800 | [Play](https://crowd-port.pages.dev) | [Code](demos/crowd) |
 | Subsurface Scattering | 2004 | ATI Radeon X800 | [Play](https://subsurface-scattering-port.pages.dev) | [Code](demos/subsurface-scattering) |

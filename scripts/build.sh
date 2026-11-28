@@ -68,6 +68,7 @@ shot tidepool 5 0 0 0
 shot zoltar 5 0 0 1
 shot dawn 28 0 0 -
 shot timbury 5 0 0 -
+shot clear-sailing 4 ""
 shot ogre 20 0 0 -
 shot mad-mod-mike 2 4 0 0 -
 shot blobby-dancer 20 ''

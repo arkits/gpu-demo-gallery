@@ -282,6 +282,7 @@ dependencies = [
  "bytemuck",
  "console_error_panic_hook",
  "glam",
+ "js-sys",
  "lzma-rust2",
  "png",
  "pollster",

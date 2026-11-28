@@ -1,99 +1,106 @@
 # How Clear Sailing works
 
 Addresses are in `bin/PirateShip.exe` (InstallShield 6, 2004; PE x86, image base
-0x400000, sha256 `4725c110…b3df`, 6470 procedures, 2845 strings), decompiled with
-REA and Ghidra 12.2 and never run. [I] marks inferences; the rest was read in
-code or checked against the data.
+0x400000, sha256 `4725c110…b3df`), decompiled with REA 6.10.1 (Ghidra 12.2, all 6226
+functions) and read function by function. The program was never run: its Cg profiles
+(`vp30`/`fp30`) need NV3x OpenGL extensions that no current Mac or Wine offers, so there
+are no reference frames. [I] marks inferences; everything else was read in the code or
+the data.
 
 ## Files
 
-The installer unpacks `PirateShip.exe` (1.7 MB) with Cg 1.x `vp30`/`fp30`
-sources, 330 textures, 8 scene files and WAV audio. Two scenes are binary
-(`PS_03_19.nmb`, 7.1 MB: the ship; `sail_animation.nmb`, 0.9 MB: 18 sail-morph
-channels), six are text (`pirates`, `ropes`, `foamy_ocean`, `reflection`,
-`hdr`, `menu`, `smoke` `.nma`). There are no `.nma` twins of the `.nmb` files:
-the text scenes are extra fragments (ropes, ocean, menus), not copies.
+`args.txt` gives the window, HDR on, the scene target (1024×512, 4 samples) and the
+reflection target (512×256), then the scenes: `PS_03_19.nmb` (the ship: 69 meshes, the
+shadow and main passes), `sail_animation.nmb` (18 morphing sails), `ropes.nma`,
+`foamy_ocean.nma` (ocean, chopiness pass, sky), `reflection.nma`, `menu.nma`,
+`smoke.nma` (smoke and debris systems, the cannon positions `pCube*`) and `pirates.nma`
+(the splinters). `src/nmb.rs` and `src/nma.rs` read every scene to the last byte.
+`sliders.txt` overrides the 38 menu sliders.
 
-`src/nmb.rs` reads both `.nmb` files to the last byte. The framing matches the
-earlier NVDemo viewers (kind id, fields by index, `-3` name, `-4` end) with a
-newer schema, recovered from the program's kind constructors:
+## The frame (`FUN_00422e00`)
 
-- `NVRenderPass` (`FUN_00468430`, called from 0x468c6c): `colorTargets`,
-  `depthTarget`, `clearsColor`, `clearColor`, `clearsDepth`, `clearDepth`,
-  `clearsStencil`, `clearStencil`, `camera`, `useSceneShapes`, `shapes`,
-  `useSceneBackgrounds`, `backgrounds`, `overrideSettings`, `useListIndices`,
-  `cubeFace`, `viewport` — fields 0–12, 14–16; field 13 is absent when unset.
-- `SpotLight` is `transform, color, intensity, isEyespace, position, direction,
-  inner, outer, attenuation` (not Dawn's diffuse/specular/ambient triple).
-- `Camera` is in `.nma` order: `useScreenAspectRatio, near, minNear,
-  dynamicNear, far, maxFar, dynamicFar, fieldOfView, aspectRatio, position,
-  orientation, transform`.
-- `ConstantParam` carries `value, min, max`; `TextureParam` carries
-  `paramName, texture, state`.
-- `Shape` has one `transform` string (not a list); `MayaTransform` adds
-  `rotationOrder` before `children`.
-- `0x20000101` is a procedural texture (`dimensions`, two ints) [I].
-- `0xc0000000` is `RenderPass`, `0x60000022` a shape `Group`.
-- `GeometryChannel` (`FUN_00484280`, registered at 0x486d24 as `0xa0000313`
-  with `target, keyframeInterpMethod, looping, keyframes`): its keyframes are
-  embedded (`FUN_00481d30`): a count, then `0xa0000120` morph targets, each an
-  index, a time as double, an array of positions and an array of normals —
-  absolute ship-space targets, 121 or 56 vertices, 12–30 per sail over
-  0–1.5 s (`sail_animation.nmb`, `timeScale` 0.63 [I]).
-- `primType` 3 is a triangle list, 5 a strip restarting at `0xffff` (as in
-  Dawn); all 69 ship meshes use them, with `a2v.objCoord`, `a2v.objNormal`,
-  `a2v.objTangent`, `a2v.objBinormal`, `a2v.TexCoord`.
+- Time: real dt (0.1 on the first frame) times the time scale, `(4 × time_slider)²`,
+  accumulates `T` (`DAT_005bcd58`) and `D` (`DAT_005bcd60`). The ship sails +z at 30
+  units per scaled second. When `D` passes 100 the world is recentred: the ocean's
+  phases shift (`FUN_0040b320`), particles and the camera move back by 30·D.
+- Ship physics runs on *real* dt, the ocean and particles on scaled time.
+- Pass order, as `FUN_00424580` queues them: chopiness, shadow, reflection, the main
+  pass into `sceneColorTex`, then `FUN_00421ea0`'s HDR passes and the menus.
 
-`src/nma.rs` reads every `.nma` file to the last byte: `Scene { … }` with typed
-blocks, `[...]` lists, `//` and `/* */` comments and `,` separators. `Mesh`
-positions are literal `Pnt3fArray` values; ropes are `line_strip`s;
-`ParticleSystem` (`smoke` 10000, `debris` 1000, lifespan 2) and `Ocean`
-(amplitude 0.5, displacement 2, wavelengths 20–5000, 150×150) carry the
-simulation parameters. `args.txt` gives window, HDR and target sizes;
-`sliders.txt` (read beside `sliders.txt@0x52c038`, used from 0x4207df and
-0x426acf) gives 38 defaults.
+## Ocean (`NVOcean`, `src/ocean.rs`)
 
-## Drawing
+- 45 waves (`FUN_0040dbf0`), with the C runtime's `rand()` seeded by `GetTickCount()`:
+  wavelengths log-stratified over 20–5000, direction `sign(r)·r²·π/4` from +x,
+  amplitude 0.01·λ, deep-water speed `√(9.81 k)`, random phase. The port seeds from
+  the clock too; test frames use seed 1.
+- Gerstner displacement (`FUN_00402de0`) scaled by the amplitude and displacement
+  sliders; each grid row drops the waves that would alias at its spacing
+  (`FUN_00402e90`) and turns phases incrementally along the row (`FUN_00401750`).
+- The 150×150 grid is projected from the camera (`FUN_0040bb80`): corners where the
+  frustum planes (stored near, far, left, right, top, bottom) cross `y = min(eye.y −
+  100, 0)`, edges pushed out while waves would show past them (`FUN_00403440`,
+  `FUN_0040ad20`), rows spaced evenly in the camera's angle (`FUN_004037f0`).
+- Normals and chop (`FUN_00402960`): chop is `(fold₁ + fold₂ + 2 − (1 − foam)⁵)·100`
+  plus the bow and stern wake. `choppy_ocean` carries it from frame to frame through
+  `chopinessTex` (its `1/256` offsets are integer zero in Cg). `ocean.fp30` mixes the
+  sky cube, the ship's reflection (intersected with `shipPlane`), foam and fog.
+- Heights for the ship and the camera invert the horizontal displacement
+  (`FUN_004030f0`).
 
-`shaders/demo.wgsl` has one program per pass, by hand from the Cg:
+## Ship (`src/ship.rs`)
 
-- Ocean (`ocean.vp30/.fp30`): sky cube plus the ship's reflection texture
-  under chop, wake, foam and fog. The grid (150×150 in the file, 128×128
-  here [I: speed]) and its Gerstner waves run on the CPU; `chopinessTex`
-  feedback is approximated analytically [I].
-- Ship and sails (`sails.fp30`, also used for the hull's
-  `blinnAmbientBumpCubemapShadow`): Blinn with bump and cube maps, sun,
-  water bounce and fog. Shadow maps are skipped (factor 1) [I].
-- Ropes (`rope`), smoke and spray (point sprites in the file, billboards
-  here), the HDR chain (`comp`, 9-tap `blur1`/`blury` here a 5-tap separable
-  blur) and menus (`menu.nma` pictures).
+The rigid body at `DAT_005c33f8` (constructor `FUN_00426ec0`): eight sample points
+(`FUN_00427270`) measure how deep the hull sits, giving buoyancy, pitch and roll
+torques and water damping; ten substeps a frame (`FUN_004278f0`). The sliders set
+center of mass, depth, mass, rotational damping and the "universe scale"
+(`FUN_0041a1a0`). `RootNode` turns in Maya's yxz order about the center of mass.
 
-Frame order [I, from the passes and `Creating HDR passes…`]: shadow, ship
-reflection (512×256), main, HDR bright/blur/composite. The port renders
-reflection, scene, bright, two blurs and the composite, then the menu quads.
+## Lighting and passes
 
-The program runs a GLUT loop (`_glutMainLoop@0`); startup prints `Loading
-Pirate Ship Demo...` (@0x52c950) and builds `main_menu` (@0x52c96c) and
-`dev_menu` (@0x52c21c) from `menu.nma`, whose callbacks (`QuitCB`,
-`AboutCB`) and slider bindings (`NVTexSlider::AddToViewer`) the port does not
-reproduce [I].
+- Shadow: `spotLightShape1_cam` (fov 0.2, near 4000, far 6000) on an orbit 5000
+  away (elevation −0.1, azimuth 0.3) around the ship + (0, 250, −200). `_white` with
+  `glPolygonOffset(16, 16)`; the port stores depth in a color target and filters the
+  comparison over four texels as NV3x does.
+- Ship (`blinnAmbientBumpCubemapShadow`, bump ×10), lanterns and windows (`Glow`) and
+  sails (two-sided, bump ×5, light through cloth): ambient maps
+  `textures/ambient/<transform>_ambient.tga` (`FUN_00420aa0`), diffuse and specular
+  vertical-cross cubes (`cloudy_sunset_vcross_*`), sun, water bounce, fog. The bump
+  maps are signed bytes in file order.
+- Reflection: the camera mirrored in y = 0 draws `reflection.nma`'s 19 shapes with
+  alpha 0.5 (`g_alphaBias`), lanterns 1.
+- HDR: the main pass writes a brightness in alpha (`|c|² − 3` for the ship,
+  `|c|² − 2` for water, `r²` for the sky). `blurxAlphaMul` (9 taps weighted by alpha)
+  into ½ size, `blury` (5 taps) into ¼, `comp` screens ¾ of it over the scene.
+- Slider callbacks (`FUN_00423830`): fog near/far `1 ∓ e^(−10v)`, lighting
+  `v²·{6, 4, 4, 8}`, smoke size and grow ×100000, and so on.
 
-Sails loop their keyframes; the ship heaves, pitches and rolls around the
-`center_of_mass` sliders; smoke and spray are CPU particles driven by the
-`smoke_*`, wind and damping sliders.
+## Camera (`FUN_0044db50`, `FUN_00417670`)
 
-## Differences from the original
+An orbit: distance 2000 (100–10000), elevation −0.05 (±π/4), azimuth −2.985, target
+(0, 100, −200) moving with the ship. `default_camera`'s field of view is 0.5 rad
+vertically; near 10 and far 100000 are fixed at startup. Once the eye dips within 20
+of the water it is held there. Left drag turns, right drag and the wheel zoom [I: the
+viewer's mouse scale].
 
-- The menu system (drop-downs, callbacks such as `QuitCB`) is a static logo
-  and actions bar; slider values change with keys instead of drag controls.
-- No shadow maps; one cube map stands in for the diffuse/specular pair; the
-  demo's gamma is not reproduced exactly.
-- Wind, waves, smoke and ship motion follow the file parameters but their
-  integrators are the port's [I].
-- `F` fires a broadside (sound, smoke, splashes), `H` toggles HDR, `U`
-  toggles menus, `V - =` edit the featured sliders, `R` auto-turns.
+## Attacks and particles
 
-Not checked: side by side with the original, Safari, Firefox, phones,
-Windows, Intel Macs. The DDS decoder flips rows to big-endian bit order per
-spec; menu pictures are stored mirrored (`logo.dds` upside down too), which
-the port undoes when drawing them.
+- `UnderAttackCB` (F, `FUN_004201d0`): a far cannon sound; three demo seconds later a
+  ball hits the hull (sound, debris, a floating splinter) or the water beside it
+  (sound, splash), half and half.
+- `ReturnFireCB` (f): cannon `pCube(10 + rand()%13)` fires: smoke along ±x, recoil
+  roll, a near cannon sound.
+- Particles (`FUN_004105b0`, `FUN_0040f4f0`): smoke damps exponentially, drifts with
+  Perlin turbulence and wind; spray, splashes and debris fall under the scene's force.
+  Point sprites become instanced quads (sizes capped at 63 px as on NV3x).
+
+## Inferences
+
+- Smoke turbulence: Perlin fBm with 4 octaves; the original builds its permutation
+  with `rand()` at startup and its octave count was not read.
+- Spray: the original runs polylines along the waterline (`FUN_004166e0`); the port
+  uses eight points a side with the same speed rule.
+- Splinters ride the surface instead of the floater simulation of `FUN_004297c0`.
+- `shipPlane`'s normal: the camera's level view direction.
+- Cross cube faces: oriented as the usual NVIDIA vertical cross.
+- Menus: the main menu's pictures and buttons work; the slider panel (`dev_menu`)
+  is not drawn, its keys are.
