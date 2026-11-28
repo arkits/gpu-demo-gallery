@@ -77,8 +77,24 @@ pins the table:
   `frac(w * 0.5 + 1)`. Their mip levels average x, y, z as signed bytes
   (`gpu::half_level`): averaged unsigned, near-zero values (0 and 255) mean
   +1 and every distant surface turned to noise.
-- Joint matrix: T · jointOrientation · rotation · rotationOrientation · S, as
-  in the earlier viewers. `test.nmb` holds no animation of its own; the dance
+- Transform matrix, Maya's, the last factor acting first: T · Rpt · Rp · R ·
+  Ro · Rp⁻¹ · Spt · Sp · S · Sp⁻¹, a joint's orientation outside its
+  rotation (T · Rpt · Rp · jointOrientation · R · Ro · Rp⁻¹ · …). Every
+  transform turns about its filed pivot. The port once honored only the
+  eyeballs' pivots; everywhere else rigid parts swung about the wrong point
+  (tree leaves, glasses arms, flytrap heads floating free), the swarm's
+  wings left their bodies, and both movie rigs framed the wrong place,
+  which an invented run-time aim used to paper over.
+- Load-time changes (`Model::stage`, from `FUN_0041db20`): the beetle
+  (`bug__Utar_Bug_*`) is modelled ~14,600 units below the island; the
+  program adds (−873.193, 14596.72, −791.914) to every key of the channel it
+  names `bug_translation_channel` (`bug__Main2` translation,
+  `FUN_00417710`/`FUN_00417610`) and to `bug__Utar_Bug_SKEL`'s rotation
+  pivot, so it flies in from above, lands on the hero plant by ~5 s and is
+  picked up by ~18 s (`the_beetle_lands_by_timbury`). It sets `BL_Root_C`'s
+  rotation pivot to (21.497, −460.527, −341.88) (that root never turns in
+  the dance, so it changes nothing visible). The camera rigs hang under
+  `relocCameras`, filed with the same offset as its translation. `test.nmb` holds no animation of its own; the dance
   (283 transform channels, 67 morph-weight streams) comes from
   `animation.nmb`.
 - Transform params: `model` (map 7) and a plain `modelViewProj` (9) carry a
@@ -88,15 +104,35 @@ pins the table:
   over Timbury's head (`pass_copies_coincide_with_the_visible_shapes`
   checks every shadow and lens copy against its visible twin at t = 25).
 - Timbury's hair (`hair.nma` + `hair_cvs.txt` guides) is absorbed into his
-  model (`Model::absorb`), rebinding its missing transform to the head joint
-  `BL_Head_J` [I]. Hair lines (`FUN_0049b310`) widen into quads in the vertex
-  shader with a screen-space width, one pixel-ish tall at 768p.
+  model (`Model::absorb`). Its transform `BL_HAIR_T` is made by the program
+  (`FUN_0041db20` at 0x41e9b4): a child of `BL_Head_J` scaled 20 times, so
+  the guides wrap the sides of the head around the ears
+  (`hair_wraps_the_head`). Each guide is width, three directions, a texture
+  coordinate, then four Bezier points; reading the points two numbers early
+  made every hair a scrambled 2-unit strand (`hair_guides_are_short_curves`).
+  Hair lines (`FUN_0049b310`) widen into quads in the vertex shader with a
+  screen-space width, one pixel-ish tall at 768p.
+- Subdivision cages (25 `SubdivisionMesh` geometries filed `isCatmullClark`:
+  head, hands, arms, legs, socks, shirt, shorts, belt, a flytrap head) are
+  refined twice by Catmull-Clark as they load (`subdiv.rs`; the original
+  tessellates them adaptively on screen, so the step count is the port's
+  [I]). Points weld by position so UV seams stay smooth; positions, colors,
+  a weight per bone and the morph differences go through the same rules
+  (each vertex then keeps its four heaviest bones); texture coordinates
+  interpolate within each face. Normals come from the welded surface and
+  tangents follow +u, as the filed meshes' do. Drawn raw, the cages showed
+  faceted ears and fingers and hard triangles inside the nostrils
+  (`cages_are_refined`).
 - Grass (`grass.nma`) roots on the ground mesh its geometry names
   (`grassTerrainGeom`); the life-map gates density, white meaning alive [I].
   The blade geometry is the port's [I]; `grass.fp30` is exact (blade color ×
   picture, both shadows, g_grassBrightScale).
 - The swarm draws all 40 bugs from the body's `default_group`, each placed by
-  `Show::bugs` along its own flight loop and facing along it [I].
+  moving `BugPlacement` along its own flight loop and facing along it [I]
+  (the original flocks them, `FUN_004194f0`, not ported). Body
+  (`BugCombined`) and wings both hang under `BugPlacement`; moving the body
+  as well put it twice as far out, a dark column in the sky
+  (`swarm_bodies_carry_their_wings`).
 - Cube maps are crosses cut as `FUN_00460a60` cuts them: +X, -X, +Y, -Y, +Z,
   -Z.
 
@@ -113,10 +149,6 @@ pins the table:
   hid it, leaving that lens showing an empty socket; the right eye is filed
   ball first. Opaque-before-blended is the port's reading [I], matching the
   sibling Mad Mod Mike port.
-- The island beetle (`bug__Utar_Bug_*`) is keyed ~14,500 units below the
-  island (`bug__Main2` translation y ≈ −14590 under its root's pivot) under
-  every transform composition tried, and neither movie camera looks at it:
-  it is staged offscreen in the file, not misplaced by the port.
 
 ### Passes (test.nmb `renderPasses`, then blur.nma)
 
@@ -188,14 +220,6 @@ watched camera.
 
 ### Other filed state
 
-- The eyeball joints (`BL_EYE_Ball_*`, `BL_EYE_Wetball_*`) rotate about
-  their filed pivots at the ball centers: the geometry sits centered on the
-  pivot with live rotation tracks, so composing about the joint origin
-  swings the whole eye out of its socket mid-dance. Every other transform
-  keeps the offset composition: the camera rig's keyed aim matches it
-  (Camera1's forward is within a degree of the head at the sampled times),
-  while honoring the rig pivots would move Camera1 ~450 units and break
-  the authored framing [I].
 - Blending follows the filed `BlendParams`, resolved by name: (4, 5) is
   standard alpha (`AlphaBlendProxy`, bug wings), (1, 1) is additive
   (`wetballBlendParamsProxy`, the cornea gloss), (0, 2) is multiplicative
@@ -216,12 +240,12 @@ watched camera.
   `Camera__1_CUShape` (movie 1, lens 1.222), chosen by keys `1`/`2` and the
   menu's `Camera1CB`/`Camera2CB` (whose button reads "free camera"). `f` frees
   the camera around `BL_Head_J`; dragging takes hold the same way. `Home`
-  resets. The render passes name proxy cameras (`DumbCamera` et al.); the
-  movie cameras above are the watched ones [I].
-- A movie camera that loses the head gets turned back toward it, keeping its
-  keyed position: the CU rig (under `Camera_BUG`) and the main rig's keys
-  otherwise stare at the sky for seconds at a time, so the original must aim
-  them at run time [I].
+  resets. The program's camera table (0x640450) lists `Camera__1_Shape1`,
+  `Camera__1_CUShape` and `DumbCameraShape`. Both movie cameras draw exactly
+  as keyed. Camera 2 (`Camera__1_CU`) holds three fixed placements (0–26.5 s,
+  26.5–28.8 s, then to the end), a close-up on the beetle's leaf; Timbury's
+  head passes through it as he leans in around 14 s and 36 s, and the head
+  is filed double-sided, so those moments fill with skin as keyed.
 - The menu overlay (logo, action buttons, five blur/exposure sliders, about
   box) renders in-scene from `menu.nma` and takes clicks and drags; `SlidersCB`
   toggles the slider panel, `PauseCB`/`RestartCB`/`ResetCB`/`QuitCB`/`AboutCB`

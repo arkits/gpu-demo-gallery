@@ -27,16 +27,6 @@ struct Transform {
     rotate_pivot_translate: Vec3,
     scale_pivot: Vec3,
     scale_pivot_translate: Vec3,
-    /// Whether the pivots act. Only the eyeball joints use theirs: their
-    /// geometry sits centered on the pivot with live rotation tracks, so
-    /// rotating about the joint origin flings the eyes out of their sockets.
-    /// Everywhere else the port keeps the long-standing offset composition:
-    /// the camera rig's keyed aim matches it to the digit (Camera1's forward
-    /// is within a degree of the head at the sampled times), while honoring
-    /// its pivots moves Camera1 ~450 units and breaks the authored framing.
-    /// The lids never rotate and the body renders identically either way at
-    /// every sampled moment, so they stay as they shipped [I].
-    use_pivot: bool,
     matrix: Option<Mat4>,
 }
 
@@ -75,25 +65,20 @@ impl Transform {
             rotate_pivot_translate: v("rotationPivotTranslate"),
             scale_pivot: v("scalePivot"),
             scale_pivot_translate: v("scalePivotTranslate"),
-            use_pivot: n.name.starts_with("BL_EYE_Ball") || n.name.starts_with("BL_EYE_Wetball"),
             matrix,
         }
     }
 
-    /// Maya-style composition; the last factor acts first. Only the eyeball
-    /// joints rotate about their pivots (see `use_pivot`); the rest keep the
-    /// long-standing offset composition.
+    /// Maya's composition, the last factor acting first:
+    /// T · Rpt · Rp · R · Ro · Rp⁻¹ · Spt · Sp · S · Sp⁻¹, with a joint's
+    /// orientation outside its rotation. Every transform turns about its
+    /// pivot; the program re-pivots two of them as it loads (`stage`).
     fn matrix(&self, f: Fields) -> Mat4 {
         if let Some(m) = self.matrix {
             return m;
         }
         let t = Mat4::from_translation;
-        let z = Vec3::ZERO;
-        let (rp, sp) = if self.use_pivot {
-            (self.rotate_pivot, self.scale_pivot)
-        } else {
-            (z, z)
-        };
+        let (rp, sp) = (self.rotate_pivot, self.scale_pivot);
         let turned = euler(f.rotation) * euler(self.orientation);
         let rotate = if self.joint {
             euler(self.joint_orientation) * turned
@@ -101,14 +86,14 @@ impl Transform {
             turned
         };
         t(f.translation)
-            * t(rp)
             * t(self.rotate_pivot_translate)
+            * t(rp)
             * rotate
             * t(-rp)
-            * t(-sp)
-            * Mat4::from_scale(f.scale)
-            * t(sp)
             * t(self.scale_pivot_translate)
+            * t(sp)
+            * Mat4::from_scale(f.scale)
+            * t(-sp)
     }
 }
 
@@ -322,6 +307,144 @@ fn stream(n: &Node) -> Option<(String, Vec<f32>, usize)> {
     Some((name, data, width))
 }
 
+/// Catmull-Clark steps for each subdivision cage. The original refines
+/// them adaptively on screen (`tessellationPrecision`); two steps give its
+/// smooth ears, fingers and nostrils at the sizes the movie shows [I].
+const CAGE_STEPS: usize = 2;
+
+/// A filed quad cage, refined (see `subdiv`). Smooth attributes travel per
+/// welded point: position, color with occlusion, a weight for every bone,
+/// then the morph differences; afterwards each vertex keeps its four
+/// heaviest bones. `None` when the cage is not made of quads.
+fn cage(
+    n: &Node,
+    coords: &[f32],
+    colors: &[Vec4],
+    uvs: &[Vec4],
+    weights: &[Vec4],
+    bones: &[Vec4],
+    diffs: &[Vec<f32>],
+) -> Result<Option<Mesh>, Error> {
+    use crate::subdiv::{Cage, refine};
+    use glam::Vec2;
+    let count = coords.len() / 3;
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    for idx in n.nodes("indices") {
+        if idx.int("primType") != 8 {
+            return Ok(None);
+        }
+        for run in idx.ints("indices").split(|i| *i == 0xffff) {
+            faces.extend(run.chunks_exact(4).map(<[u32]>::to_vec));
+        }
+    }
+    if faces.is_empty() {
+        return Ok(None);
+    }
+    if faces.iter().flatten().any(|&i| i as usize >= count) {
+        return Err("bad vertex index".into());
+    }
+    let nb = bones
+        .iter()
+        .flat_map(|b| b.to_array())
+        .fold(0.0f32, f32::max) as usize
+        + 1;
+    if nb > 256 {
+        return Err("too many bones in a cage".into());
+    }
+    let width = 7 + nb + 3 * diffs.len();
+    let mut weld: HashMap<[u32; 3], u32> = HashMap::new();
+    let mut points: Vec<f32> = Vec::new();
+    let mut of = vec![0u32; count];
+    for i in 0..count {
+        let p = &coords[i * 3..i * 3 + 3];
+        let key = [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
+        of[i] = *weld.entry(key).or_insert_with(|| {
+            let at = (points.len() / width) as u32;
+            points.extend_from_slice(p);
+            points.extend(colors[i].to_array());
+            let mut dense = vec![0.0f32; nb];
+            for (w, b) in weights[i].to_array().into_iter().zip(bones[i].to_array()) {
+                if b >= 0.0 {
+                    dense[b as usize] += w;
+                }
+            }
+            points.extend(dense);
+            for d in diffs {
+                points.extend_from_slice(&d[i * 3..i * 3 + 3]);
+            }
+            at
+        });
+    }
+    let corner = |i: u32| {
+        (
+            of[i as usize],
+            Vec2::new(uvs[i as usize].x, uvs[i as usize].y),
+        )
+    };
+    let mut cage = Cage {
+        points,
+        width,
+        faces: faces
+            .iter()
+            .map(|f| f.iter().map(|&i| corner(i)).collect())
+            .collect(),
+    };
+    for _ in 0..CAGE_STEPS {
+        cage = cage.step();
+    }
+    let r = refine(&cage);
+    let mut moving = Vec::with_capacity(r.point.len());
+    let mut fixed = Vec::with_capacity(r.point.len());
+    let mut morphs: Vec<Vec<(u32, Vec3, Vec3)>> = vec![Vec::new(); diffs.len()];
+    for (v, &p) in r.point.iter().enumerate() {
+        let a = &cage.points[p as usize * width..(p as usize + 1) * width];
+        let normal = r.normal[v];
+        moving.push(Moving {
+            position: [a[0], a[1], a[2]],
+            normal: [normal.x, normal.y, normal.z, a[6]],
+        });
+        let mut heavy: Vec<(f32, usize)> = a[7..7 + nb]
+            .iter()
+            .enumerate()
+            .map(|(b, w)| (w.max(0.0), b))
+            .collect();
+        heavy.sort_by(|x, y| y.0.total_cmp(&x.0));
+        heavy.truncate(4);
+        let total: f32 = heavy.iter().map(|w| w.0).sum();
+        let (mut w4, mut b4) = ([0.0f32; 4], [0.0f32; 4]);
+        for (k, &(w, b)) in heavy.iter().enumerate() {
+            w4[k] = if total > 0.0 {
+                w / total
+            } else {
+                f32::from(k == 0)
+            };
+            b4[k] = b as f32;
+        }
+        let t = r.tangent[v];
+        fixed.push(Fixed {
+            tangent: [t.x, t.y, t.z, 1.0],
+            uv: [r.uv[v].x, r.uv[v].y],
+            weights: w4,
+            bones: b4,
+        });
+        for (k, m) in morphs.iter_mut().enumerate() {
+            let d = Vec3::from_slice(&a[7 + nb + 3 * k..]);
+            if d != Vec3::ZERO {
+                m.push((v as u32, d, Vec3::ZERO));
+            }
+        }
+    }
+    Ok(Some(Mesh {
+        moving,
+        fixed,
+        indices: r.indices,
+        morphs: morphs
+            .into_iter()
+            .map(|changes| Morph { changes })
+            .collect(),
+    }))
+}
+
 fn mesh(n: &Node) -> Result<Mesh, Error> {
     let arrays: Vec<(String, Vec<f32>, usize)> =
         n.nodes("data").iter().filter_map(stream).collect();
@@ -366,6 +489,22 @@ fn mesh(n: &Node) -> Result<Mesh, Error> {
             if b < 0.0 && w != 0.0 {
                 return Err(format!("{}: a missing bone carries weight", n.name).into());
             }
+        }
+    }
+    if n.kind == "SubdivisionMesh" && n.bool("isCatmullClark", false) {
+        let mut diffs = Vec::new();
+        for k in 0.. {
+            let name = format!("objCoordDiff{k}");
+            let Some((d, 3)) = one(&[name.as_str()]) else {
+                break;
+            };
+            if d.len() != count * 3 {
+                return Err(format!("{}: vertex streams differ in length", n.name).into());
+            }
+            diffs.push(d);
+        }
+        if let Some(m) = cage(n, &coords, &colors, &uvs, &weights, &bones, &diffs)? {
+            return Ok(m);
         }
     }
     let mut moving = Vec::with_capacity(count);
@@ -479,7 +618,6 @@ impl Model {
             rotate_pivot_translate: Vec3::ZERO,
             scale_pivot: Vec3::ZERO,
             scale_pivot_translate: Vec3::ZERO,
-            use_pivot: false,
             matrix: None,
         });
         let fields: Vec<_> = model.transforms.iter().map(|t| t.rest).collect();
@@ -583,6 +721,11 @@ impl Model {
         for child in n.nodes("children") {
             self.walk(child, Some(at));
         }
+    }
+
+    /// A transform's name.
+    pub fn transform_name(&self, at: usize) -> &str {
+        &self.transforms[at].name
     }
 
     pub fn find(&self, name: &str) -> Option<usize> {
@@ -822,6 +965,35 @@ impl Model {
         shape.bones.iter().map(one).collect()
     }
 
+    /// What the program changes once its scene is loaded (`FUN_0041db20`).
+    /// The beetle was modelled ~14,600 units below the island: the program
+    /// adds one offset to the keys of the channel it names
+    /// `bug_translation_channel` (`bug__Main2`'s path, `FUN_00417710`) and
+    /// to `bug__Utar_Bug_SKEL`'s rotation pivot, so the beetle lands on the
+    /// island and still turns about its own body. It also re-pivots
+    /// Timbury's root `BL_Root_C`, which places him and the cameras that
+    /// follow him.
+    pub fn stage(&mut self) {
+        const LIFT: Vec3 = Vec3::new(-873.193, 14596.72, -791.914);
+        if let Some(at) = self.find("bug__Utar_Bug_SKEL") {
+            self.transforms[at].rotate_pivot += LIFT;
+        }
+        if let Some(at) = self.find("BL_Root_C") {
+            self.transforms[at].rotate_pivot = Vec3::new(21.4969, -460.527, -341.88);
+        }
+        for animation in &mut self.animations {
+            for c in &mut animation.channels {
+                if c.name == "bug_translation_channel" {
+                    for (curve, by) in c.curves.iter_mut().zip(LIFT.to_array()) {
+                        if let Some(curve) = curve {
+                            curve.shift(by);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Animations from another file of the same scene.
     pub fn add_animation(&mut self, animation: Animation) {
         self.animations.push(animation);
@@ -833,15 +1005,12 @@ impl Model {
             let mut bones = Vec::new();
             for &(t, bend) in &shape.bones {
                 let name = &other.transforms[t].name;
-                // The hair's transform is created at runtime under the head [I].
-                let name = if name == "__identity__" && self.find("BL_Head_J").is_some() {
-                    "BL_Head_J"
+                let at = if name == "__identity__" && self.find("BL_Head_J").is_some() {
+                    self.hair_transform()
                 } else {
-                    name
+                    self.find(name)
+                        .ok_or_else(|| format!("no transform {name}"))?
                 };
-                let at = self
-                    .find(name)
-                    .ok_or_else(|| format!("no transform {name}"))?;
                 bones.push((at, bend));
             }
             let mut shape = shape;
@@ -854,6 +1023,37 @@ impl Model {
             self.textures.entry(k).or_insert(v);
         }
         Ok(())
+    }
+
+    /// The hair's transform, which the program makes as it loads
+    /// (`FUN_0041db20`): `BL_HAIR_T`, a child of the head joint `BL_Head_J`
+    /// scaled 20 times, since the guide curves are filed in tenths of the
+    /// head's units.
+    fn hair_transform(&mut self) -> usize {
+        if let Some(at) = self.find("BL_HAIR_T") {
+            return at;
+        }
+        let parent = self.find("BL_Head_J");
+        self.transforms.push(Transform {
+            name: "BL_HAIR_T".to_owned(),
+            parent,
+            joint: false,
+            rest: Fields {
+                scale: Vec3::splat(20.0),
+                rotation: Vec3::ZERO,
+                translation: Vec3::ZERO,
+            },
+            orientation: Vec3::ZERO,
+            joint_orientation: Vec3::ZERO,
+            rotate_pivot: Vec3::ZERO,
+            rotate_pivot_translate: Vec3::ZERO,
+            scale_pivot: Vec3::ZERO,
+            scale_pivot_translate: Vec3::ZERO,
+            matrix: None,
+        });
+        let fields: Vec<_> = self.transforms.iter().map(|t| t.rest).collect();
+        self.rest = self.compose(&fields);
+        self.transforms.len() - 1
     }
 
     /// Groups added by absorbing other models.

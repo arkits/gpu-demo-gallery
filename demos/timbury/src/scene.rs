@@ -1,7 +1,7 @@
 //! GPU resources and frame submission shared by the native and browser players.
 use std::collections::HashMap;
 
-use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Vec3, Vec4};
 use wgpu::TextureViewDimension::{Cube, D2};
 
 use crate::Error;
@@ -1078,6 +1078,7 @@ impl Scene {
         let timbury_anim = read(demo::ANIMATION)?;
         let timbury_anim = timbury_anim.nodes("animations").first().ok_or("no dance")?;
         timbury.add_animation(crate::anim::Animation::read(timbury_anim)?);
+        timbury.stage();
         let mut swarm = model(demo::SWARMBUG)?;
         let mut grass = model(demo::GRASS)?;
         let mut sky = model(demo::BACKGROUND)?;
@@ -1633,10 +1634,10 @@ impl Scene {
             .map_or(Vec3::ZERO, |m| m.transform_point3(Vec3::ZERO))
     }
 
-    /// The movie cameras' placements and lenses. A camera that loses the head
-    /// gets turned back toward it; the keys alone stare at the sky mid-dance,
-    /// so the original must aim them at run time [I].
-    fn movies(&self, world: &[Mat4], head: Vec3) -> Vec<(Mat4, f32)> {
+    /// The movie cameras' placements and lenses, exactly as keyed: with
+    /// every pivot honored and the program's load-time re-pivots
+    /// (`Model::stage`) they frame the authored shots without help.
+    fn movies(&self, world: &[Mat4]) -> Vec<(Mat4, f32)> {
         let place = |name: &str| {
             self.timbury
                 .model
@@ -1646,44 +1647,13 @@ impl Scene {
                         .timbury
                         .model
                         .find(&c.transform)
-                        .map(|i| world[i])
-                        .unwrap_or(Mat4::IDENTITY);
-                    (Self::aim(m, head), c.fov)
+                        .map_or(Mat4::IDENTITY, |i| world[i]);
+                    (m, c.fov)
                 })
                 .unwrap_or((Mat4::IDENTITY, 0.7))
         };
-        // Camera1 and Camera2 from the menu [I].
+        // The program's camera table (0x640450): Camera1, Camera2.
         vec![place("Camera__1_Shape1"), place("Camera__1_CUShape")]
-    }
-
-    /// Turns a camera toward the head when its keys look away, keeping the
-    /// keyed position, scale and roll blend [I].
-    fn aim(place: Mat4, head: Vec3) -> Mat4 {
-        let eye = place.w_axis.truncate();
-        let to_head = head - eye;
-        if to_head.length_squared() < 1.0 {
-            return place;
-        }
-        let fwd = (place * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
-        if fwd.length_squared() < 1e-6 {
-            return place;
-        }
-        let cos = fwd.normalize_or_zero().dot(to_head.normalize_or_zero());
-        // Fully keyed while the head is well in frame.
-        let w = ((0.75 - cos) / 0.3).clamp(0.0, 1.0);
-        if w <= 0.0 {
-            return place;
-        }
-        let (scale, turn, _) = place.to_scale_rotation_translation();
-        // A camera looks down -Z; build the aim rotation from axes.
-        let z = -to_head.normalize_or_zero();
-        let x = Vec3::Y.cross(z).normalize_or_zero();
-        if x.length_squared() < 1e-6 {
-            return place;
-        }
-        let aim = Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z));
-        let turn = turn.normalize().slerp(aim, w);
-        Mat4::from_scale_rotation_translation(scale, turn, eye)
     }
 
     pub fn draw(
@@ -1719,7 +1689,7 @@ impl Scene {
         }
         let world = self.timbury.model.pose(Some((dance, seconds)), &[]);
         let root = self.root(&world);
-        let movies = self.movies(&world, root);
+        let movies = self.movies(&world);
         let shot = frame.camera.shot(&movies, root);
         let eye = shot.place.w_axis.truncate();
         let view = shot.place.inverse();
@@ -1881,6 +1851,13 @@ impl Scene {
                 });
             }
         }
+        // TIMBURY_ONLY=part draws only shapes whose names contain it (debugging).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(only) = std::env::var("TIMBURY_ONLY") {
+            draws.retain(|d| {
+                d.actor == 0 || actors[d.actor].model.shapes[d.shape].name.contains(&only)
+            });
+        }
         // Bones for the four actors' own shapes. The skybox follows the
         // camera: the original adds the camera position to its vertices
         // (_bkg_split.vp20), so the ±1000 box stays around the eye even on
@@ -1917,7 +1894,9 @@ impl Scene {
         for bug in &frame.bugs {
             let at = bug.position;
             let yaw = Vec3::new(0.0, bug.yaw, 0.0);
-            let moved = [("BugPlacement", at, yaw), ("BugCombined", at, yaw)];
+            // The body (BugCombined) and the wings hang under BugPlacement;
+            // moving the child as well placed the body twice as far out.
+            let moved = [("BugPlacement", at, yaw)];
             let w = self
                 .bugs
                 .model

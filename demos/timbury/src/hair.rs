@@ -46,13 +46,13 @@ impl Hair {
         let count = limit(number()?)?;
         let mut guides = Vec::with_capacity(count);
         for _ in 0..count {
-            // Width, three unused directions, four Bezier points and two
-            // unused numbers [I].
+            // Width, three unused directions, the texture coordinate, then
+            // four Bezier points.
             let mut v = [0.0; 24];
             for x in &mut v {
                 *x = number()?;
             }
-            let p: [Vec3; 4] = std::array::from_fn(|i| Vec3::from_slice(&v[10 + i * 3..]));
+            let p: [Vec3; 4] = std::array::from_fn(|i| Vec3::from_slice(&v[12 + i * 3..]));
             let points = (0..=segments).map(|i| {
                 let t = i as f32 / segments as f32;
                 let s = 1.0 - t;
@@ -111,7 +111,9 @@ mod tests {
     #[test]
     fn grows_between_guides() {
         let guide = |x: f32, y: f32| {
-            format!("0.1\n1 0 0\n0 1 0\n0 0 1\n{x} {y} 0\n{x} {y} 1\n{x} {y} 2\n{x} {y} 3\n0 0\n")
+            format!(
+                "0.1\n1 0 0\n0 1 0\n0 0 1\n0.5 0.5\n{x} {y} 0\n{x} {y} 1\n{x} {y} 2\n{x} {y} 3\n"
+            )
         };
         let text = format!(
             "3\n{}{}{}1\n0 1 2\n",

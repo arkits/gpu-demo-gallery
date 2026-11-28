@@ -208,8 +208,9 @@ impl Show {
                     );
                 // Face along the flight direction [I].
                 let b = a + 0.05;
-                let next = Vec3::new(r * b.cos(), position.y, r * b.sin() * 0.6);
-                let yaw = (next - position).y.atan2((next - position).x);
+                let ahead = Vec3::new(r * (b.cos() - a.cos()), 0.0, r * (b.sin() - a.sin()) * 0.6);
+                // A turn about y takes the bug's +z (its length) onto `ahead`.
+                let yaw = ahead.x.atan2(ahead.z);
                 Bug {
                     position,
                     yaw,

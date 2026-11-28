@@ -24,6 +24,8 @@ pub struct Curve {
 
 /// Moves one vector of a transform.
 pub struct Channel {
+    /// The channel's own name, mostly empty.
+    pub name: String,
     pub node: String,
     pub field: String,
     pub curves: [Option<Curve>; 3],
@@ -43,6 +45,13 @@ pub struct Animation {
 }
 
 impl Curve {
+    /// Adds to every key's value, as `FUN_00417610` does.
+    pub fn shift(&mut self, by: f32) {
+        for k in &mut self.keys {
+            k.value += by;
+        }
+    }
+
     fn read(n: &Node) -> Result<Self, Error> {
         // Eight numbers per key: time, value, two tangent kinds, then four
         // tangent components. The kinds ride along as denormals; the mapping
@@ -172,6 +181,7 @@ impl Animation {
         let channel = |n: &Node| -> Result<Channel, Error> {
             let curve = |f| n.node(f).map(Curve::read).transpose();
             Ok(Channel {
+                name: n.name.clone(),
                 node: n.text("targetNode").to_owned(),
                 field: n.text("targetField").to_owned(),
                 curves: [curve("xCurve")?, curve("yCurve")?, curve("zCurve")?],

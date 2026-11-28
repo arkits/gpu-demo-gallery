@@ -13,6 +13,13 @@ measured exposure settles (`TIMBURY_FRAMES=1` shows the first frame only);
 `TIMBURY_ZOOM=1.6 scripts/dev.sh shot 25 3.14 0 f face.png` for the lenses.
 `cargo run --release --example dump -- DATA models/test.nmb renderPasses` prints any
 part of a scene file as a tree.
+`TIMBURY_ONLY=part` (native only) draws just the shapes whose names contain
+`part`, to find which shape makes a stray picture. `cargo run --release
+--example probe -- DATA PART [SECONDS...]` prints where Timbury's main-pass
+shapes containing PART land at those moments; `PROBE_NODES=a,b` adds
+transforms, `PROBE_KEYS=node` prints a node's key changes, `PROBE_HEAD`,
+`PROBE_TANGENT` and `PROBE_SWARM` check the head box, tangent convention and
+swarm parts.
 
 `scripts/deploy-cloudflare.sh --prepare` stages the web build and lossless assets in
 `dist/cloudflare`. Assets larger than 24 MiB are split into numbered parts, and audio

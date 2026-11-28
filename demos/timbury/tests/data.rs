@@ -273,3 +273,132 @@ fn double_sided_shapes_draw_both_sides() {
         assert!(both.contains(&name), "{name} culls its back");
     }
 }
+
+/// The dance with the program's load-time changes (`Model::stage`).
+fn staged(files: &Files) -> timbury::model::Model {
+    let mut model = timbury::model::Model::new(&binary(files, demo::TIMBURY), files).unwrap();
+    let anim = binary(files, demo::ANIMATION);
+    model.add_animation(timbury::anim::Animation::read(&anim.nodes("animations")[0]).unwrap());
+    model.stage();
+    model
+}
+
+/// The beetle is modelled ~14,600 units below the island; the program's
+/// offset lands it on the plant by Timbury, where he picks it up.
+#[test]
+fn the_beetle_lands_by_timbury() {
+    let Some(files) = files() else { return };
+    let model = staged(&files);
+    let dance = &model.animations[0];
+    let body = model
+        .shapes
+        .iter()
+        .find(|s| s.name == "bug__Utar_Bug_GEO_DONTMOVE_bug__BG_BODYShapeShape_nvPrimaryRenderPass")
+        .unwrap();
+    let head = model.find("BL_Head_J").unwrap();
+    // He walks up to it after ten seconds and holds it from about 18.
+    for t in [20.0, 25.0, 30.0] {
+        let world = model.pose(Some((dance, t)), &[]);
+        let at = model.bones(body, &world)[0].transform_point3(body.center);
+        let from_head = at.distance(world[head].w_axis.truncate());
+        assert!(
+            at.y.abs() < 200.0 && from_head < 150.0,
+            "t={t}: {at} is {from_head} away"
+        );
+    }
+}
+
+/// Each guide is width, three directions, a texture coordinate, then four
+/// points; reading the points two numbers early made every hair ~2 units long.
+#[test]
+fn hair_guides_are_short_curves() {
+    let Some(files) = files() else { return };
+    let hair = timbury::model::Model::new(&text(&files, demo::HAIR), &files).unwrap();
+    let Some(h) = hair.shapes.iter().find_map(|s| match &s.geometry {
+        Geometry::Hair(h) => Some(h),
+        _ => None,
+    }) else {
+        panic!("no hair")
+    };
+    for strand in h.points.chunks(h.per_hair) {
+        let length: f32 = strand
+            .windows(2)
+            .map(|p| p[0].position.distance(p[1].position))
+            .sum();
+        assert!(length < 0.7, "a strand {length} long");
+    }
+}
+
+/// The hair hangs off `BL_HAIR_T`, made under the head joint at 20 times
+/// scale, so the guides wrap the sides of the head around the ears.
+#[test]
+fn hair_wraps_the_head() {
+    let Some(files) = files() else { return };
+    let mut model = staged(&files);
+    let hair = timbury::model::Model::new(&text(&files, demo::HAIR), &files).unwrap();
+    model.absorb(hair).unwrap();
+    let rest = model.pose(None, &[]);
+    let head = rest[model.find("BL_Head_J").unwrap()];
+    let k = model.absorbed()[0];
+    let shape = &model.shapes[k];
+    let place = model.bones(shape, &rest)[0];
+    let Geometry::Hair(h) = &shape.geometry else {
+        panic!("not hair")
+    };
+    for p in &h.points {
+        let local = head
+            .inverse()
+            .transform_point3(place.transform_point3(p.position));
+        assert!(local.length() > 15.0 && local.length() < 75.0, "{local}");
+    }
+}
+
+/// Wings and body hang under BugPlacement; moving only it keeps them together.
+#[test]
+fn swarm_bodies_carry_their_wings() {
+    let Some(files) = files() else { return };
+    let swarm = timbury::model::Model::new(&text(&files, demo::SWARMBUG), &files).unwrap();
+    let at = glam::Vec3::new(120.0, 40.0, -80.0);
+    let w = swarm.pose(
+        None,
+        &[("BugPlacement", at, glam::Vec3::new(0.0, 1.0, 0.0))],
+    );
+    for s in &swarm.shapes {
+        let Geometry::Mesh(m) = &s.geometry else {
+            continue;
+        };
+        let place = swarm.bones(s, &w)[0];
+        let centre = m
+            .moving
+            .iter()
+            .map(|v| place.transform_point3(glam::Vec3::from(v.position)))
+            .sum::<glam::Vec3>()
+            / m.moving.len() as f32;
+        assert!(centre.distance(at) < 15.0, "{} at {centre}", s.name);
+    }
+}
+
+/// Catmull-Clark cages are refined as they load: the head grows from its
+/// 1391-point cage, with unit normals and tangents across the surface.
+#[test]
+fn cages_are_refined() {
+    let Some(files) = files() else { return };
+    let model = timbury::model::Model::new(&binary(&files, demo::TIMBURY), &files).unwrap();
+    let head = model
+        .shapes
+        .iter()
+        .find(|s| s.name == "BL_headMeshShapeShape_nvPrimaryRenderPass_5_<1>")
+        .unwrap();
+    let Geometry::Mesh(m) = &head.geometry else {
+        panic!("head is not a mesh")
+    };
+    assert!(m.moving.len() > 16_000, "{} vertices", m.moving.len());
+    assert!(m.morphs.len() >= 10, "{} morphs", m.morphs.len());
+    for (v, f) in m.moving.iter().zip(&m.fixed) {
+        let n = glam::Vec3::from_slice(&v.normal[..3]);
+        let t = glam::Vec3::from_slice(&f.tangent[..3]);
+        assert!((n.length() - 1.0).abs() < 1e-3 && (t.length() - 1.0).abs() < 1e-3);
+        assert!(n.dot(t).abs() < 1e-3);
+        assert!((f.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3);
+    }
+}

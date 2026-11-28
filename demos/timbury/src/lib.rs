@@ -11,6 +11,7 @@ pub mod model;
 mod player;
 pub mod scene;
 pub mod show;
+pub mod subdiv;
 pub mod tga;
 pub mod tree;
 #[cfg(target_arch = "wasm32")]
