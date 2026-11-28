@@ -2,6 +2,7 @@
 use crate::Error;
 use crate::d3d::{self, Device, Gpu, Source, TextureId, Vertex};
 use crate::data::Files;
+use crate::particles::{self, Particles};
 use crate::render::{self, View};
 use crate::scene::{self, Scene};
 
@@ -28,6 +29,9 @@ pub struct Demo {
     stats: (usize, usize),
     /// si_Water: the 512x512 reflection and the water's bump map (waterbump.pic).
     reflection: Option<TextureId>,
+    particles: Particles,
+    flare_tex: TextureId,
+    halo_tex: TextureId,
     water_bump: Option<TextureId>,
 }
 
@@ -50,7 +54,22 @@ impl Demo {
             }
             _ => None,
         };
+        let mut particles = Particles::new();
+        for (i, sys) in particles.systems.iter_mut().enumerate() {
+            let name = particles::System::file(i);
+            let img = crate::image::read(name, files.get(name)?)?;
+            sys.texture = Some(crate::tex::upload(gpu, dev, &img, scene::Class::Picture));
+        }
+        let pic = |name: &str, dev: &mut Device| -> Result<TextureId, Error> {
+            let img = crate::image::read(name, files.get(name)?)?;
+            Ok(crate::tex::upload(gpu, dev, &img, scene::Class::Picture))
+        };
+        let flare_tex = pic("lensflare.tga", dev)?;
+        let halo_tex = pic("halo5.iff", dev)?;
         Ok(Self {
+            flare_tex,
+            halo_tex,
+            particles,
             reflection: None,
             water_bump,
             scene,
@@ -85,11 +104,40 @@ impl Demo {
         self.scene.update(self.time as f32);
     }
 
+    /// Goes to a moment, running the particles through the seconds before it at 30
+    /// frames a second (twice a frame, as the reflection pass also advances them).
     pub fn freeze(&mut self, seconds: f64, _keys: &str) {
+        let step = 1.0 / 30.0;
+        let mut t = (seconds - 8.0).max(0.0);
+        while t < seconds {
+            self.scene.update(t as f32);
+            self.warm_particles(t as f32, step as f32);
+            t += step;
+        }
         self.time = seconds;
-        self.fade = 0.0;
+        self.dt = step;
+        self.fade = if seconds < 1.0 { 1.0 - seconds } else { 0.0 };
         self.scene.update(seconds as f32);
         self.still = true;
+    }
+
+    fn warm_particles(&mut self, t: f32, dt: f32) {
+        let s = &self.scene;
+        if let Some(l) = s.bumpstone {
+            let p = s.lights[l].pos;
+            self.particles.systems[7].pos = p;
+            self.particles.systems[8].pos = p;
+        }
+        if let Some(e) = s.expanimnull {
+            self.particles.follow_fairy(s.models[e].world[3]);
+        }
+        self.particles.systems[6].on = t > 78.0 && t < 81.5;
+        let passes = if s.config.water_reflections { 2 } else { 1 };
+        for _ in 0..passes {
+            for i in [5, 0, 1, 2, 7, 8, 3, 4, 6] {
+                self.particles.systems[i].update(&mut self.particles.rng, dt);
+            }
+        }
     }
     pub fn key(&mut self, _key: &str, _down: bool) -> bool {
         false
@@ -172,14 +220,42 @@ impl Demo {
         sorted.push((p[2], None));
         // qsort, farthest first (0x451a60).
         sorted.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let cam = particles::Camera {
+            basis: view.basis,
+            eye: view.eye,
+            fov: scene.camera.fov,
+            near: scene.camera.near,
+            w: view.w,
+            h: view.h,
+            aspect: view.h / (view.w * 0.75),
+        };
+        let dt = self.dt as f32;
         for (_, e) in sorted {
-            if let Some(i) = e {
-                view.set_model(&scene.models[i].world);
-                let (t, d) = render::draw_model(dev, &gpu, scene, view, i, &lights);
-                tris += t;
-                drawn += d;
+            match e {
+                Some(i) => {
+                    view.set_model(&scene.models[i].world);
+                    let (t, d) = render::draw_model(dev, &gpu, scene, view, i, &lights);
+                    tris += t;
+                    drawn += d;
+                }
+                None => self.particles.draw(dev, 5, &cam, dt),
             }
         }
+        // The magic follows the bumpstone light, the halos the fairy (0x44c4e0, 0x44c360).
+        if let Some(l) = scene.bumpstone {
+            let p = scene.lights[l].pos;
+            self.particles.systems[7].pos = p;
+            self.particles.systems[8].pos = p;
+        }
+        if let Some(e) = scene.expanimnull {
+            self.particles.follow_fairy(scene.models[e].world[3]);
+        }
+        let t = scene.time;
+        self.particles.systems[6].on = t > 78.0 && t < 81.5;
+        for i in [0, 1, 2, 7, 8, 3, 4, 6] {
+            self.particles.draw(dev, i, &cam, dt);
+        }
+        self.flare(dev, view);
         self.stats = (tris, drawn);
     }
 
@@ -204,6 +280,7 @@ impl Demo {
         dev.clear(7, 0xff00_0000, 1.0, 0);
         let mut view = View::new(&self.scene.camera, w as f32, h as f32, false);
         self.scene_pass(dev, &mut view, false);
+        self.halo(dev, &mut view);
         if self.fade > 0.0 {
             // The fade quad (0x44f500): black with alpha.
             let a = ((self.fade * 255.0) as u32).min(255);
@@ -310,5 +387,112 @@ impl Demo {
         dev.set_texture_stage_state(1, d3d::COLOROP, 1);
         dev.set_texture_stage_state(1, d3d::ALPHAOP, 1);
         dev.set_texture_stage_state(1, d3d::ADDRESS, 1);
+    }
+
+    /// The sun's flare (0x447a30): a square turned toward the screen centre, depth tested,
+    /// added, at the fixed point (7, 19, -62).
+    fn flare(&mut self, dev: &mut Device, view: &View) {
+        let sun = [7.0f32, 19.0, -62.0];
+        let b = view.basis;
+        let e = view.eye;
+        let d = |k: usize| b[k][0] * sun[0] + b[k][1] * sun[1] + b[k][2] * sun[2] - (b[k][2] * e[2] + b[k][0] * e[0] + b[k][1] * e[1]);
+        let z = d(2);
+        if z <= 0.5 {
+            return;
+        }
+        let half = (self.scene.camera.fov * 0.008_726_646) as f64;
+        if half.cos().abs() < 1e-4 || half.tan() < 0.01 {
+            return;
+        }
+        let f = (1.0 / half.tan()) as f32;
+        let half_w = view.w * 0.5;
+        let iz = 1.0 / z;
+        let (vx, vy) = (d(0) * iz, d(1) * iz);
+        let zs = (1.0 - iz * view.near) * 0.999;
+        let cx = half_w * f * vx + half_w;
+        let half_h = view.h * 0.5;
+        let cy = -half_w * f * vy + half_h;
+        let (dx, dy) = (cx - half_w, cy - half_h);
+        let ang = if dx == 0.0 {
+            if dy > 0.0 { 1.570_796_4 } else { 4.712_389 }
+        } else if dx > 0.0 {
+            let a = (dy / dx).atan();
+            if dy < 0.0 { a + 6.283_185_5 } else { a }
+        } else {
+            (dy / dx).atan() + std::f32::consts::PI
+        } * 0.5;
+        let l = 100.0 * half_w * 0.003_125;
+        let (a, bb) = (l * ang.cos(), l * ang.sin());
+        let asp = view.h / (view.w * 0.75);
+        let v = |x: f32, y: f32, u: f32, w: f32| {
+            let mut t = Vertex::screen(x + cx, y * asp + cy, zs, iz).color(0xffff_ffff);
+            t.uv[0] = [u, w];
+            t
+        };
+        let q = [
+            v(a - bb, -a - bb, 0.0, 0.0),
+            v(bb + a, a - bb, 1.0, 0.0),
+            v(bb - a, bb + a, 1.0, 1.0),
+            v(-bb - a, bb - a, 0.0, 1.0),
+        ];
+        dev.set_render_state(d3d::ZENABLE, 1);
+        dev.set_render_state(d3d::ZWRITEENABLE, 0);
+        dev.set_render_state(d3d::FOGENABLE, 0);
+        dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+        dev.set_render_state(d3d::SRCBLEND, 2);
+        dev.set_render_state(d3d::DESTBLEND, 2);
+        dev.set_render_state(d3d::CULLMODE, 1);
+        dev.set_texture(0, Some(self.flare_tex));
+        dev.draw(d3d::TRIANGLELIST, 0x1c4, Source::Data(&q), Some(&[0, 1, 2, 0, 2, 3]));
+    }
+
+    /// The glow on the fairy (0x450400): halo5 twice, turning two ways, added.
+    fn halo(&mut self, dev: &mut Device, view: &mut View) {
+        let Some(e) = self.scene.expanimnull else { return };
+        let t = self.scene.time;
+        let p = self.scene.models[e].world[3];
+        let r = self.scene.camera.basis[0];
+        let q = [p[0] + 0.5 * r[0], p[1] + 0.5 * r[1], p[2] + 0.5 * r[2]];
+        view.m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]];
+        view.set_model(&[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]]);
+        let (a, _) = view.project(p);
+        let (bq, _) = view.project(q);
+        let rr = bq[0] - a[0];
+        let turn = [((t * 0.03).sin() * 4.0), ((t * 0.05).sin() * -5.0)];
+        let corners = [[-1.0f32, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+        let mut vs = Vec::new();
+        let mut ang = 0.0f32;
+        for c in corners {
+            let mut v = Vertex::screen(a[0] + c[0] * rr, a[1] + c[1] * rr, a[2], a[3]).color(0xffff_ffff);
+            v.uv[0] = [(ang + turn[0]).sin() * 0.71 + 0.5, (ang + turn[0]).cos() * 0.71 + 0.5];
+            v.uv[1] = [(ang + turn[1]).sin() * 0.71 + 0.5, (ang + turn[1]).cos() * 0.71 + 0.5];
+            vs.push(v);
+            ang += 1.570_796_4;
+        }
+        dev.set_texture(0, Some(self.halo_tex));
+        dev.set_texture_stage_state(0, d3d::COLOROP, d3d::MODULATE);
+        dev.set_texture_stage_state(0, d3d::COLORARG1, 2);
+        dev.set_texture_stage_state(0, d3d::COLORARG2, 0);
+        dev.set_texture_stage_state(0, d3d::ADDRESS, 3);
+        dev.set_texture(1, Some(self.halo_tex));
+        dev.set_texture_stage_state(1, d3d::TEXCOORDINDEX, 1);
+        dev.set_texture_stage_state(1, d3d::COLOROP, d3d::MODULATE);
+        dev.set_texture_stage_state(1, d3d::COLORARG1, 2);
+        dev.set_texture_stage_state(1, d3d::COLORARG2, 1);
+        dev.set_texture_stage_state(1, d3d::ADDRESS, 3);
+        dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+        dev.set_render_state(d3d::ALPHATESTENABLE, 0);
+        dev.set_render_state(d3d::SRCBLEND, 2);
+        dev.set_render_state(d3d::DESTBLEND, 2);
+        dev.draw(d3d::TRIANGLELIST, 0x244, Source::Data(&vs), Some(&[0, 1, 2, 0, 2, 3]));
+        dev.set_texture(1, None);
+        dev.set_render_state(d3d::ALPHABLENDENABLE, 0);
+        dev.set_render_state(d3d::ALPHATESTENABLE, 1);
+        dev.set_texture(0, None);
+        dev.set_texture_stage_state(0, d3d::COLOROP, 1);
+        dev.set_texture_stage_state(1, d3d::COLOROP, 1);
+        dev.set_texture_stage_state(0, d3d::ADDRESS, 1);
+        dev.set_texture_stage_state(1, d3d::ADDRESS, 1);
+        dev.set_texture_stage_state(1, d3d::TEXCOORDINDEX, 1);
     }
 }

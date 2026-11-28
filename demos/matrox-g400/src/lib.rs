@@ -5,6 +5,7 @@ pub mod demo;
 #[macro_use]
 pub mod dk;
 pub mod dsc;
+pub mod particles;
 pub mod render;
 pub mod scene;
 pub mod tex;
