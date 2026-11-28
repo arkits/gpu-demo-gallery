@@ -17,11 +17,14 @@ pub const SOUNDS: &[&str] = &[];
 pub const BUTTONS: &[(&str, &str)] = &[
     (" ", "Pause"),
     ("r", "Restart"),
-    ("t", "Drier"),
-    ("g", "Wetter"),
+    ("t", "Wetter"),
+    ("g", "Drier"),
     ("c", "Credits"),
 ];
 pub const SLIDERS: &[(&str, f32, f32)] = &[];
+/// Keys that act again while held: the original reads T and G from WM_KEYDOWN, which
+/// Windows repeats.
+pub const REPEATS: &str = "tg";
 
 /// The scene's tables (init 0x403000).
 const FPS: f64 = 30.0;
@@ -246,9 +249,10 @@ impl Demo {
                 self.time = 0.0;
                 self.fade = FadeState::default();
             }
-            // T and G: luminance of the dry glass, 10 a press (0x432a30).
-            "t" => self.drops.dry = (self.drops.dry + 10).min(0xff),
-            "g" => self.drops.dry = (self.drops.dry - 10).max(0),
+            // T and G: luminance of the dry glass, 2 a key-down, held keys repeating
+            // (0x4151a0 calls 0x432a30 with 2 and -2). Brighter dry glass reflects like wet.
+            "t" | "T" => self.drops.dry = (self.drops.dry + 2).min(0xff),
+            "g" | "G" => self.drops.dry = (self.drops.dry - 2).max(0),
             "c" => self.start_fade(90, 0.8, 0.0, Some(self.credits)),
             _ => return false,
         }

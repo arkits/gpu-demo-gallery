@@ -335,11 +335,13 @@ impl ApplicationHandler for Shell {
                     KeyEvent {
                         logical_key,
                         state,
-                        repeat: false,
+                        repeat,
                         ..
                     },
                 ..
-            } => self.key(el, &logical_key, state == ElementState::Pressed),
+            } if !repeat || held_repeats(&logical_key) => {
+                self.key(el, &logical_key, state == ElementState::Pressed)
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 let bit = match button {
                     MouseButton::Left => 1,
@@ -369,4 +371,10 @@ impl ApplicationHandler for Shell {
             _ => {}
         }
     }
+}
+
+/// Whether a held key acts again (the demo's REPEATS).
+fn held_repeats(key: &Key) -> bool {
+    matches!(key, Key::Character(c) if c.chars().count() == 1
+        && kyro_energy::demo::REPEATS.contains(c.to_ascii_lowercase().as_str()))
 }

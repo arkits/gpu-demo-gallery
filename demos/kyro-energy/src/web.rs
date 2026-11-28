@@ -48,6 +48,12 @@ pub fn buttons() -> Vec<String> {
     all.map(String::from).collect()
 }
 
+/// Keys that act again while held.
+#[wasm_bindgen]
+pub fn repeats() -> String {
+    crate::demo::REPEATS.to_string()
+}
+
 /// The original's sliders: name, lowest and highest, in turn.
 #[wasm_bindgen]
 pub fn sliders() -> Vec<String> {
