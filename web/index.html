@@ -6,1119 +6,931 @@
 <meta name="description" content="Graphics card demos by 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA from 1997 to 2006, running in the browser.">
 <link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;800&family=Martian+Mono:wght@300;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;800;900&family=Martian+Mono:wght@300;500&display=swap">
 <style>
-  :root { color-scheme: dark; --ink: #f1ede2; --dim: #b9b4a6; --black: #0b0a09; --panel: #171510; --line: #51493b; --signal: #e5c78a; scroll-padding-top: 60px; }
+  :root {
+    color-scheme: dark;
+    --ink: #f1ede2; --dim: #aaa496; --faint: #6b6559; --black: #0b0a09; --panel: #13110d; --line: #342f26; --signal: #e5c78a;
+    --bar: 58px; --rail: 168px; --gap: 6px; --pad: clamp(16px, 3vw, 36px);
+    --ease: cubic-bezier(.2, .8, .2, 1);
+    --display: "Big Shoulders Display", Impact, sans-serif;
+    scroll-padding-top: calc(var(--bar) + 12px);
+  }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; min-height: 100svh; background: var(--black); color: var(--ink); font: 300 13px/1.6 "Martian Mono", ui-monospace, monospace; display: flex; flex-direction: column; }
-  header { display: flex; justify-content: space-between; align-items: end; gap: 12px 40px; flex-wrap: wrap; padding: 22px 28px 18px; }
-  h1 { margin: 0; font: 800 clamp(34px, 5vw, 64px)/.9 "Big Shoulders Display", Impact, sans-serif; text-transform: uppercase; }
-  header p { margin: 0; max-width: 56ch; color: var(--dim); }
-  .toolbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 6px 20px; flex-wrap: wrap; padding: 8px 28px; background: var(--panel); border-block: 1px solid var(--line); box-shadow: 0 4px 16px #0007; font-size: 11px; }
-  .filters { display: flex; gap: 8px; }
-  .filter { display: flex; align-items: center; gap: 8px; padding: 0 9px; border: 1px solid var(--line); background: var(--black); }
-  .filter span { color: var(--signal); text-transform: uppercase; letter-spacing: .08em; }
-  .filter select { min-width: 0; min-height: 34px; border: 0; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
-  .filter input { width: 20ch; min-width: 0; min-height: 34px; border: 0; background: transparent; color: var(--ink); font: inherit; outline: none; }
-  .filter input::placeholder { color: var(--dim); opacity: .7; }
-  .filter input::-webkit-search-cancel-button { filter: invert(.8); cursor: pointer; }
-  .filter:focus-within { border-color: var(--signal); }
-  .results { display: flex; align-items: center; gap: 12px; color: var(--dim); white-space: nowrap; }
-  .clear { background: transparent; border: 0; color: var(--signal); font: inherit; cursor: pointer; min-height: 32px; padding: 0 3px; text-decoration: underline; text-underline-offset: 3px; }
-  .gallery-source { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: var(--ink); text-decoration: none; white-space: nowrap; }
-  .gallery-source:hover { color: var(--signal); }
-  :where(select, button, a):focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
-  main { display: grid; gap: 2px; }
-  .empty { margin: 0; padding: 48px 28px; color: var(--dim); grid-column: 1 / -1; }
-  .row { display: flex; gap: 2px; height: clamp(400px, 62svh, 640px); }
-  .card { --c: #fff; container-type: inline-size; isolation: isolate; position: relative; display: flex; align-items: end; flex: 1 1 0; min-width: 0; overflow: hidden; border-top: 3px solid var(--c); transition: flex-grow .6s cubic-bezier(.2, .8, .2, 1); animation: rise .9s cubic-bezier(.2, .8, .2, 1) both; }
-  .card img { position: absolute; z-index: -2; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: var(--at, 50% 50%); filter: saturate(.85) brightness(.85); transition: filter .5s; }
-  .card::before { content: ""; position: absolute; z-index: -1; inset: 40% 0 0; background: linear-gradient(#0b0a0900, #0b0a09d0 55%, #0b0a09f5); }
-  .text { width: 100%; min-width: 0; padding: 0 12px 22px clamp(12px, 7cqi, 22px); }
-  h2 { margin: 0 0 8px; font: 800 clamp(23px, 17cqi, 88px)/.94 "Big Shoulders Display", Impact, sans-serif; color: var(--c); text-wrap: balance; overflow-wrap: anywhere; }
-  .by { color: var(--dim); font-size: clamp(11px, 5cqi, 13px); }
-  .year { color: var(--ink); font-weight: 500; }
-  .more { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .6s cubic-bezier(.2, .8, .2, 1), opacity .4s; }
-  .more > div { overflow: hidden; }
-  .more p { margin: 14px 0 0; width: min(46ch, 70vw); }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-  .actions a { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; padding: 0 12px; font-weight: 500; text-decoration: none; }
-  .demo { background: var(--c); color: var(--black); }
-  .demo::after { content: ""; position: absolute; inset: 0; }
-  .demo:focus-visible::after { outline: 3px solid var(--c); outline-offset: -3px; }
-  .source { position: relative; z-index: 1; border: 1px solid #f1ede261; background: #0b0a09e8; color: var(--ink); }
-  .source:hover, .source:focus-visible { border-color: var(--c); color: var(--c); }
-  .actions a:focus-visible { outline-offset: -3px; }
-  .demo:focus-visible { outline-color: var(--black); }
-  @media (min-width: 821px) {
-    .row:hover .card, .row:focus-within .card { flex-grow: .75; }
-    .row .card:hover, .row .card:focus-within { flex-grow: 3; }
-    .card:hover img, .card:focus-within img { filter: none; }
-    .card:hover .more, .card:focus-within .more { grid-template-rows: 1fr; opacity: 1; }
-    main[data-filtered] { grid-template-columns: repeat(auto-fit, minmax(max(230px, calc((100% - 6px) / 4)), 1fr)); }
-    main[data-filtered] .card { height: clamp(340px, 53svh, 540px); }
-    main[data-filtered] .more p { width: auto; }
+  html { background: var(--black); }
+  body { margin: 0; min-height: 100svh; background: var(--black); color: var(--ink); font: 300 13px/1.6 "Martian Mono", ui-monospace, monospace; }
+  /* Film grain over everything, so flat panels read as print rather than plastic. */
+  body::after { content: ""; position: fixed; inset: 0; z-index: 50; pointer-events: none; opacity: .07; mix-blend-mode: overlay;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+  a { color: inherit; }
+  :where(a, button, input):focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+
+  /* Masthead */
+  .mast { display: grid; grid-template-columns: auto 1fr auto; align-items: end; gap: 12px clamp(20px, 4vw, 56px); padding: 30px var(--pad) 24px; }
+  h1 { margin: 0; font: 900 clamp(46px, 7.2vw, 104px)/.8 var(--display); text-transform: uppercase; letter-spacing: -.01em; }
+  h1 span { display: block; color: var(--signal); font-size: .42em; font-weight: 500; letter-spacing: .02em; margin-top: .3em; }
+  .mast p { margin: 0; max-width: 46ch; color: var(--dim); }
+  .stats { display: flex; gap: clamp(16px, 2.4vw, 36px); margin: 0; }
+  .stats div { display: flex; flex-direction: column-reverse; }
+  .stats dt { color: var(--faint); font-size: 10px; text-transform: uppercase; letter-spacing: .14em; }
+  .stats dd { margin: 0; font: 800 clamp(30px, 3.4vw, 46px)/1 var(--display); }
+
+  /* Toolbar */
+  .toolbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px 18px; min-height: var(--bar); padding: 8px var(--pad);
+    background: color-mix(in srgb, var(--black) 88%, transparent); backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3);
+    border-block: 1px solid var(--line); font-size: 11px; }
+  .search { display: flex; align-items: center; gap: 8px; flex: 0 1 240px; min-width: 150px; height: 36px; padding: 0 10px; border: 1px solid var(--line); background: var(--panel); }
+  .search:focus-within { border-color: var(--signal); }
+  .search svg { flex: none; color: var(--faint); }
+  .search input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; color: var(--ink); font: inherit; outline: none; }
+  .search input::placeholder { color: var(--faint); }
+  .search input::-webkit-search-cancel-button { filter: invert(.7); cursor: pointer; }
+  .search kbd { flex: none; padding: 0 5px; border: 1px solid var(--line); color: var(--faint); font: inherit; font-size: 10px; }
+  .search:focus-within kbd { display: none; }
+  .chips { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border: 1px solid transparent; background: none; color: var(--dim); font: inherit; cursor: pointer; white-space: nowrap; }
+  .chip small { color: var(--faint); font-size: inherit; }
+  .chip:hover { color: var(--ink); border-color: var(--line); }
+  .chip[aria-pressed="true"] { color: var(--black); background: var(--signal); border-color: var(--signal); font-weight: 500; }
+  .chip[aria-pressed="true"] small { color: #0b0a09a0; }
+  .tools-end { display: flex; align-items: center; gap: 14px; margin-left: auto; white-space: nowrap; }
+  #count { color: var(--dim); }
+  .sort, .ghost { height: 32px; padding: 0 10px; border: 1px solid var(--line); background: none; color: var(--ink); font: inherit; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  .sort:hover, .ghost:hover { border-color: var(--signal); color: var(--signal); }
+
+  /* Year rail + sections */
+  .layout { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: 0 clamp(16px, 2vw, 28px); padding: 0 var(--pad); }
+  .rail { position: sticky; top: calc(var(--bar) + 20px); align-self: start; display: flex; flex-direction: column; gap: 1px; padding-top: 34px; }
+  .rail a { --w: 0; display: grid; grid-template-columns: 4.2ch 1fr 2.4ch; align-items: center; gap: 10px; height: 30px; color: var(--faint); text-decoration: none; transition: color .2s; }
+  .rail a > span:first-child { font-weight: 500; }
+  .rail i { height: 6px; width: calc(var(--w) * 100%); min-width: 2px; background: currentColor; opacity: .45; transition: width .5s var(--ease), opacity .2s; }
+  .rail b { font-weight: 300; text-align: right; }
+  .rail a:hover { color: var(--ink); }
+  .rail a[aria-current="true"] { color: var(--signal); }
+  .rail a[aria-current="true"] i { opacity: 1; }
+  .rail a.none { opacity: .35; pointer-events: none; }
+  .rail-label { margin: 0 0 8px; color: var(--faint); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+
+  main { min-width: 0; padding-bottom: 40px; }
+  .year { padding-top: 26px; }
+  .year-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 22px; margin: 0 0 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .year-head h2 { margin: 0; font: 900 clamp(64px, 9vw, 132px)/.78 var(--display); letter-spacing: -.02em; color: transparent; -webkit-text-stroke: 1.5px var(--faint); }
+  .year-head p { margin: 0; color: var(--dim); }
+  .year-head p b { color: var(--ink); font-weight: 500; }
+
+  .grid { container-type: inline-size; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); grid-auto-flow: dense; gap: var(--gap); }
+
+  /* Tile: the picture first, a name, and nothing else until you ask */
+  .tile { --c: var(--signal); position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: end; aspect-ratio: 4 / 3; min-width: 0; padding: 14px 16px 13px; overflow: hidden; background: #000; }
+  .tile img { position: absolute; z-index: -2; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: var(--at, 50% 50%); filter: saturate(.92) brightness(.92); transition: transform 1.1s var(--ease), filter .5s; }
+  .tile::before { content: ""; position: absolute; z-index: -1; inset: 42% 0 0; background: linear-gradient(#0b0a0900, #0b0a09b8 60%, #0b0a09ee); transition: opacity .4s; }
+  .tile::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; box-shadow: inset 0 0 0 0 var(--c); transition: box-shadow .25s var(--ease); }
+  .tile h3 { margin: 0; font: 800 clamp(22px, 2vw, 30px)/.95 var(--display); color: var(--c); text-wrap: balance; text-shadow: 0 1px 12px #0008; }
+  .tile .meta { margin: 6px 0 0; color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .vendor { color: var(--ink); font-weight: 500; }
+  .tile .blurb, .tile .source { display: none; }
+  .tile .links { position: absolute; top: 10px; right: 10px; z-index: 3; margin: 0; opacity: 0; transform: translateY(-4px); transition: opacity .25s, transform .25s var(--ease); }
+  .play { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; background: var(--c); color: var(--black); font-weight: 500; text-decoration: none; }
+  .play::after { content: "▶"; font-size: 9px; }
+  .open { text-decoration: none; }
+  .open::before { content: ""; position: absolute; inset: 0; z-index: 1; }
+  .open:focus-visible { outline: none; }
+  .tile:has(.open:focus-visible)::after { box-shadow: inset 0 0 0 3px var(--c); }
+  @media (hover: hover) {
+    .tile:hover img { transform: scale(1.045); filter: none; }
+    .tile:hover::after { box-shadow: inset 0 0 0 2px var(--c); }
+    .tile:hover .links, .tile:focus-within .links { opacity: 1; transform: none; }
   }
-  main[data-filtered] .row { display: contents; }
-  main[data-filtered] .card { animation: none; }
-  @media (max-width: 960px) { :root { scroll-padding-top: 110px; } }
-  @media (max-width: 820px) {
-    header { padding: 20px 16px 16px; }
-    .toolbar { padding-inline: 16px; }
-    .row { flex-direction: column; height: auto; }
-    .card { flex: none; height: 72svh; min-height: 400px; }
-    .card img { filter: none; }
-    .text { padding: 0 16px 18px; }
-    .more { grid-template-rows: 1fr; opacity: 1; }
-    .more p { width: auto; }
-    .actions a { min-height: 44px; }
+  @media (hover: none) { .tile img { filter: none; } .tile .links { opacity: 1; transform: none; } .play { height: 30px; } }
+  @container (min-width: 830px) {
+    .tile.lead { grid-column: span 2; grid-row: span 2; aspect-ratio: auto; padding: 22px 24px 20px; }
+    .tile.lead h3 { font-size: clamp(36px, 4vw, 60px); }
+    .tile.lead .meta { font-size: 12px; }
+    .tile.lead .blurb { display: block; max-width: 44ch; margin: 10px 0 0; color: var(--ink); opacity: .85; }
   }
-  @media (max-width: 540px) {
-    :root { scroll-padding-top: 190px; }
-    .toolbar { column-gap: 8px; }
-    .filters { flex: 1 0 100%; min-width: 0; }
-    .filter { flex: 1; min-width: 0; flex-direction: column; align-items: stretch; gap: 0; padding-top: 5px; }
-    .filter select, .filter input { min-height: 35px; }
-    .filters { flex-wrap: wrap; }
-    .filter.search { flex-basis: 100%; }
-    .filter input { width: 100%; }
-    .results { gap: 7px; }
-    main[data-filtered] .card { height: 56svh; min-height: 330px; }
+
+  .js .tile.rise { opacity: 0; transform: translateY(18px); }
+  .js .tile.rise.in { opacity: 1; transform: none; transition: opacity .7s var(--ease), transform .7s var(--ease); transition-delay: var(--d, 0s); }
+  .empty { padding: 60px 0; color: var(--dim); }
+  .empty button { background: none; border: 0; padding: 0; color: var(--signal); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  footer { padding: 18px var(--pad) 26px; border-top: 1px solid var(--line); color: var(--faint); }
+
+  /* Viewer */
+  .viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: #070605; color: var(--ink);
+    grid-template-columns: minmax(0, 1fr) 380px; grid-template-rows: minmax(0, 1fr) auto; }
+  .viewer[open] { display: grid; animation: fade .3s var(--ease); }
+  .viewer::backdrop { background: #000; }
+  .stage { position: relative; display: grid; place-items: center; min-height: 0; padding: clamp(12px, 2.4vw, 32px); overflow: hidden; }
+  .stage::before { content: ""; position: absolute; inset: -20%; background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 22%, transparent), transparent); opacity: .7; transition: background .6s; pointer-events: none; }
+  .stage img { position: relative; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 24px 60px #000); }
+  .stage img.swap { animation: swap .45s var(--ease); }
+  .nav { position: absolute; top: 50%; z-index: 2; display: grid; place-items: center; width: 52px; height: 52px; margin-top: -26px; border: 1px solid #f1ede233; border-radius: 50%; background: #0b0a09b0; color: var(--ink); font: 300 20px/1 "Martian Mono", monospace; cursor: pointer; transition: border-color .2s, background .2s; }
+  .nav:hover { border-color: var(--c); background: #0b0a09; }
+  .nav.prev { left: 18px; } .nav.next { right: 18px; }
+  .panel { display: flex; flex-direction: column; gap: 0; min-height: 0; padding: 26px 28px 22px; border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
+  .panel-top { display: flex; justify-content: space-between; align-items: center; color: var(--faint); }
+  .close { width: 38px; height: 38px; border: 1px solid var(--line); background: none; color: var(--ink); font: 300 18px/1 "Martian Mono", monospace; cursor: pointer; }
+  .close:hover { border-color: var(--signal); color: var(--signal); }
+  .v-year { margin: auto 0 0; padding-top: 28px; font: 900 76px/.8 var(--display); color: transparent; -webkit-text-stroke: 1.5px var(--faint); }
+  .v-title { margin: 14px 0 0; font: 800 clamp(38px, 3.4vw, 54px)/.92 var(--display); color: var(--c); text-wrap: balance; }
+  .v-meta { margin: 10px 0 0; color: var(--dim); }
+  .v-meta b { color: var(--ink); font-weight: 500; }
+  .v-blurb { margin: 18px 0 0; font-size: 13.5px; line-height: 1.7; }
+  .v-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+  .v-links .play { height: 46px; padding: 0 22px; font-size: 14px; }
+  .v-links .ghost { height: 46px; padding: 0 16px; }
+  .hint { margin: 26px 0 0; color: var(--faint); font-size: 10.5px; }
+  .hint kbd { padding: 0 4px; border: 1px solid var(--line); font: inherit; }
+  .strip { grid-column: 1 / -1; display: flex; gap: 4px; padding: 10px 12px; border-top: 1px solid var(--line); background: #0b0a09; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  .strip button { flex: none; position: relative; width: 92px; aspect-ratio: 4 / 3; padding: 0; border: 0; background: #000; cursor: pointer; opacity: .45; transition: opacity .2s; }
+  .strip button:hover { opacity: .85; }
+  .strip button[aria-current="true"] { opacity: 1; outline: 2px solid var(--c); outline-offset: -2px; }
+  .strip img { width: 100%; height: 100%; object-fit: cover; object-position: var(--at, 50% 50%); display: block; }
+
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes swap { from { opacity: .2; transform: scale(.985); } }
+
+  @media (max-width: 1100px) { .mast { grid-template-columns: auto 1fr; } .stats { grid-column: 1 / -1; } }
+  @media (max-width: 900px) {
+    :root { --bar: 104px; }
+    .toolbar { flex-wrap: wrap; }
+    .search { flex: 1 1 200px; }
+    .chips { order: 3; flex: 1 0 100%; margin-inline: calc(var(--pad) * -1); padding-inline: var(--pad); }
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .rail { position: static; flex-direction: row; gap: 2px; padding: 14px 0 0; overflow-x: auto; scrollbar-width: none; }
+    .rail-label { display: none; }
+    .rail a { flex: none; display: flex; height: 34px; padding: 0 10px; border: 1px solid var(--line); }
+    .rail i { display: none; }
+    .rail b { color: var(--faint); }
+    .viewer { grid-template-columns: minmax(0, 1fr); grid-template-rows: 52svh auto auto; overflow-y: auto; }
+    .panel { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+    .v-year { font-size: 54px; padding-top: 18px; }
+    .strip { grid-row: 3; }
+    .nav { width: 44px; height: 44px; margin-top: -22px; }
+    .nav.prev { left: 8px; } .nav.next { right: 8px; }
+    .hint { display: none; }
   }
-  footer { padding: 16px 28px 20px; color: var(--dim); }
-  @keyframes rise { from { opacity: 0; transform: translateY(40px); } }
-  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  @media (max-width: 640px) {
+    :root { --bar: 98px; --gap: 4px; }
+    .mast { grid-template-columns: 1fr; padding-top: 22px; }
+    .tools-end { margin-left: 0; gap: 8px; }
+    #count, .tools-end .ghost { display: none; }
+    .search { flex-basis: 0; }
+    .grid { grid-template-columns: 1fr 1fr; }
+    .tile { padding: 8px 9px; }
+    .tile h3 { font-size: 19px; }
+    .tile .meta { margin-top: 3px; font-size: 9.5px; }
+    .tile .meta .vendor ~ * , .tile .links { display: none; }
+    .year-head h2 { font-size: 58px; }
+    .viewer .panel-top { position: absolute; top: 10px; right: 10px; left: 10px; z-index: 3; }
+    .viewer .panel-top span { padding: 4px 8px; background: #0b0a09c0; }
+    .close { background: #0b0a09c0; }
+    .viewer .panel { position: static; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 <!-- Cloudflare Pages adds its analytics script to an explicit body. -->
 <body>
-<header>
-  <h1>GPU demos</h1>
+<header class="mast">
+  <h1>GPU Demos <span>1997 – 2006</span></h1>
   <p>What graphics cards shipped to show off with, rebuilt from the original files and running in this browser.</p>
+  <dl class="stats" hidden>
+    <div><dt>Demos</dt><dd data-stat="demos"></dd></div>
+    <div><dt>Vendors</dt><dd data-stat="vendors"></dd></div>
+    <div><dt>Years</dt><dd data-stat="years"></dd></div>
+  </dl>
 </header>
 <section class="toolbar" aria-label="Gallery controls">
-  <div class="filters" hidden>
-    <label class="filter search"><span>Search</span><input id="search" type="search" placeholder="Name, card, effect" autocomplete="off" spellcheck="false"></label>
-    <label class="filter"><span>Vendor</span><select id="vendor"><option value="">All</option></select></label>
-    <label class="filter"><span>Year</span><select id="year"><option value="">All</option></select></label>
-    <label class="filter"><span>Sort</span><select id="sort" aria-label="Sort by release year"><option value="oldest">Oldest</option><option value="newest">Newest</option></select></label>
+  <label class="search" hidden>
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 11l3.6 3.6" stroke="currentColor" stroke-width="1.6"/></svg>
+    <input id="search" type="search" placeholder="Name, card, effect" aria-label="Search demos" autocomplete="off" spellcheck="false">
+    <kbd>/</kbd>
+  </label>
+  <div class="chips" role="group" aria-label="Vendor" hidden></div>
+  <div class="tools-end">
+    <output id="count" for="search" aria-live="polite"></output>
+    <button class="sort" type="button" hidden aria-label="Sort by year">Oldest first <span aria-hidden="true">↓</span></button>
+    <a class="ghost" href="https://github.com/arkits/gpu-demo-gallery">GitHub <span aria-hidden="true">↗</span></a>
   </div>
-  <div class="results" hidden>
-    <output id="count" for="search vendor year" aria-live="polite"></output>
-    <button class="clear" type="button" aria-label="Clear filters" hidden>Clear</button>
-  </div>
-  <a class="gallery-source" href="https://github.com/arkits/gpu-demo-gallery">Gallery GitHub <span aria-hidden="true">↗</span></a>
 </section>
-<main>
-<div class="row">
-  <article class="card" style="--c:#7fc4ff;--at:50% 50%">
-    <img src="img/demoroom.jpg" alt="">
-    <div class="text">
-      <h2>Demoroom</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>An Egyptian room lit by a projector you steer: slides and a film multiplied over the walls.</p>
-        <div class="actions">
-          <a class="demo" href="https://demoroom-port.pages.dev/" aria-label="Play Demoroom">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/demoroom" aria-label="Demoroom on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#66b8ff;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/atb-tv.jpg" alt="">
-    <div class="text">
-      <h2>ATB-TV</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>A television on a marble stand turns while its 73-frame movie plays on the curved screen.</p>
-        <div class="actions">
-          <a class="demo" href="https://atb-tv-port.pages.dev/" aria-label="Play ATB-TV">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/atb-tv" aria-label="ATB-TV on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#f0a35e;--at:50% 50%;animation-delay:0.16s">
-    <img src="img/flip.jpg" alt="">
-    <div class="text">
-      <h2>Flip</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>Anubis, an AT-AT, a dragon, a chrome martini glass and more, turned with the arrow keys.</p>
-        <div class="actions">
-          <a class="demo" href="https://flip-port.pages.dev/" aria-label="Play Flip">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/flip" aria-label="Flip on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#4fc3f7;--at:50% 50%;animation-delay:0.24s">
-    <img src="img/grand-bleu.jpg" alt="">
-    <div class="text">
-      <h2>Grand Bleu</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>The dolphins, sharks, rays, turtles and fish of an underwater demo, each swimming its own animation.</p>
-        <div class="actions">
-          <a class="demo" href="https://grand-bleu-port.pages.dev/" aria-label="Play Grand Bleu">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/grand-bleu" aria-label="Grand Bleu on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#ff6b6b;--at:50% 50%;animation-delay:0.32s">
-    <img src="img/racing.jpg" alt="">
-    <div class="text">
-      <h2>Racing</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>Indy cars lapping a track along the lanes kept in the demo, with five camera views.</p>
-        <div class="actions">
-          <a class="demo" href="https://racing-port.pages.dev/" aria-label="Play Racing">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/racing" aria-label="Racing on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
+<div class="layout">
+<nav class="rail" aria-label="Years" hidden><p class="rail-label">Year</p></nav>
+<main id="gallery">
+<div class="grid">
+<article class="tile" id="demoroom" data-year="1997" data-vendor="3dfx" style="--c:#7fc4ff">
+  <img src="img/t/demoroom.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#demoroom">Demoroom</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo / ATB</p>
+  <p class="blurb">An Egyptian room lit by a projector you steer: slides and a film multiplied over the walls.</p>
+  <p class="links"><a class="play" href="https://demoroom-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/demoroom">GitHub</a></p>
+</article>
+<article class="tile" id="atb-tv" data-year="1997" data-vendor="3dfx" style="--c:#66b8ff">
+  <img src="img/t/atb-tv.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#atb-tv">ATB-TV</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo / ATB</p>
+  <p class="blurb">A television on a marble stand turns while its 73-frame movie plays on the curved screen.</p>
+  <p class="links"><a class="play" href="https://atb-tv-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/atb-tv">GitHub</a></p>
+</article>
+<article class="tile" id="flip" data-year="1997" data-vendor="3dfx" style="--c:#f0a35e">
+  <img src="img/t/flip.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#flip">Flip</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo / ATB</p>
+  <p class="blurb">Anubis, an AT-AT, a dragon, a chrome martini glass and more, turned with the arrow keys.</p>
+  <p class="links"><a class="play" href="https://flip-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/flip">GitHub</a></p>
+</article>
+<article class="tile" id="grand-bleu" data-year="1997" data-vendor="3dfx" style="--c:#4fc3f7">
+  <img src="img/t/grand-bleu.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#grand-bleu">Grand Bleu</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo / ATB</p>
+  <p class="blurb">The dolphins, sharks, rays, turtles and fish of an underwater demo, each swimming its own animation.</p>
+  <p class="links"><a class="play" href="https://grand-bleu-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/grand-bleu">GitHub</a></p>
+</article>
+<article class="tile" id="racing" data-year="1997" data-vendor="3dfx" style="--c:#ff6b6b">
+  <img src="img/t/racing.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#racing">Racing</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo / ATB</p>
+  <p class="blurb">Indy cars lapping a track along the lanes kept in the demo, with five camera views.</p>
+  <p class="links"><a class="play" href="https://racing-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/racing">GitHub</a></p>
+</article>
+<article class="tile" id="valley-of-ra" data-year="1997" data-vendor="3dfx" style="--c:#ffd166">
+  <img src="img/t/valley-of-ra.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#valley-of-ra">Valley of Ra</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo / ATB</p>
+  <p class="blurb">Anubis and Nefertiti trade punches and kicks before a pyramid, playing the demo's own move tables.</p>
+  <p class="links"><a class="play" href="https://valley-of-ra-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/valley-of-ra">GitHub</a></p>
+</article>
+<article class="tile" id="wizards-tower" data-year="1997" data-vendor="3dfx" style="--c:#b388ff">
+  <img src="img/t/wizards-tower.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#wizards-tower">Wizards Tower</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo / ATB</p>
+  <p class="blurb">A walk through five rooms of a wizard's tower, each triangle lit by its own light map.</p>
+  <p class="links"><a class="play" href="https://wizards-tower-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/wizards-tower">GitHub</a></p>
+</article>
+<article class="tile" id="s3d-victory" data-year="1997" data-vendor="ELSA" style="--c:#5fa8e8">
+  <img src="img/t/s3d-victory.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#s3d-victory">S3D Victory</a></h3>
+  <p class="meta"><span class="vendor">ELSA</span> Victory 3DX (S3 ViRGE)</p>
+  <p class="blurb">The letters of ELSA and VICTORY 3DX fly in, spin and circle a starship, run by the demo's own script interpreter.</p>
+  <p class="links"><a class="play" href="https://s3d-victory-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/s3d-victory">GitHub</a></p>
+</article>
+<article class="tile" id="borg" data-year="1998" data-vendor="3dfx" style="--c:#6fd08c;--at:52% 50%">
+  <img src="img/t/borg.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#borg">Borg</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo2</p>
+  <p class="blurb">A cube with nine textures in five passes, as the first card with two texture units drew it.</p>
+  <p class="links"><a class="play" href="https://borg-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/borg">GitHub</a></p>
+</article>
+<article class="tile" id="donut" data-year="1998" data-vendor="3dfx" style="--c:#e39a5b">
+  <img src="img/t/donut.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#donut">Donut</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo2</p>
+  <p class="blurb">A torus with embossed bumps and a reflection, in two passes.</p>
+  <p class="links"><a class="play" href="https://donut-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/donut">GitHub</a></p>
+</article>
+<article class="tile" id="surf" data-year="1998" data-vendor="3dfx" style="--c:#3f9fd0">
+  <img src="img/t/surf.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#surf">Surf</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo / ATB</p>
+  <p class="blurb">Standing in a B-spline sea whose control points ripple from four wandering wave sources.</p>
+  <p class="links"><a class="play" href="https://surf-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/surf">GitHub</a></p>
+</article>
+<article class="tile" id="sixty-hertz" data-year="1998" data-vendor="3dfx" style="--c:#89c2ff">
+  <img src="img/t/sixty-hertz.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#sixty-hertz">60Hz / 30Hz / 15Hz</a></h3>
+  <p class="meta"><span class="vendor">3dfx</span> Voodoo / ATB</p>
+  <p class="blurb">The same scene side by side, updated at different frame rates. Watch the bouncing ball.</p>
+  <p class="links"><a class="play" href="https://sixty-hertz-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/sixty-hertz">GitHub</a></p>
+</article>
+<article class="tile" id="dawning" data-year="1998" data-vendor="ATI" style="--c:#d0603a;--at:50% 55%">
+  <img src="img/t/dawning.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#dawning">Rage Dawning</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Rage 128</p>
+  <p class="blurb">Dawn over a desert canyon, a lake city in a crater, a liquid-metal guardian in a tunnel, and a room of lasers where the Rage 128 is unveiled.</p>
+  <p class="links"><a class="play" href="https://dawning-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/dawning">GitHub</a></p>
+</article>
+<article class="tile" id="mga-g200" data-year="1998" data-vendor="Matrox" style="--c:#4f8fe0;--at:50% 45%">
+  <img src="img/t/mga-g200.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#mga-g200">MGA-G200 Tech Demo</a></h3>
+  <p class="meta"><span class="vendor">Matrox</span> Millennium G200</p>
+  <p class="blurb">A flight over a fogged coast with caustics on the water, up through the clouds to a spinning earth and the Matrox logo.</p>
+  <p class="links"><a class="play" href="https://mga-g200-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/mga-g200">GitHub</a></p>
+</article>
+<article class="tile" id="bubble" data-year="1999" data-vendor="NVIDIA" style="--c:#7fb4ee;--at:47% 50%">
+  <img src="img/t/bubble.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#bubble">Bubble</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce 256</p>
+  <p class="blurb">A bubble of springs that mirrors its surroundings. Poke it.</p>
+  <p class="links"><a class="play" href="https://bubble-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/bubble">GitHub</a></p>
+</article>
+<article class="tile" id="matrox-g400" data-year="1999" data-vendor="Matrox" style="--c:#c98ee8">
+  <img src="img/t/matrox-g400.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#matrox-g400">G400 Tech Demo</a></h3>
+  <p class="meta"><span class="vendor">Matrox</span> Millennium G400</p>
+  <p class="blurb">A fairy's flight through a forest clearing at dusk, with bump-mapped water that reflects the scene.</p>
+  <p class="links"><a class="play" href="https://matrox-g400-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/matrox-g400">GitHub</a></p>
+</article>
+<article class="tile" id="lightning" data-year="2000" data-vendor="NVIDIA" style="--c:#9a8cf5;--at:52% 50%">
+  <img src="img/t/lightning.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#lightning">Lightning</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce 256</p>
+  <p class="blurb">Hold the steel plate to strike it: the bolt lights bumps, heats the metal and throws sparks.</p>
+  <p class="links"><a class="play" href="https://lightning-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/lightning">GitHub</a></p>
+</article>
+<article class="tile" id="grove" data-year="2000" data-vendor="NVIDIA" style="--c:#d9b74f">
+  <img src="img/t/grove.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#grove">Grove</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce 256</p>
+  <p class="blurb">Trees grown from a few numbers, lit by fireflies.</p>
+  <p class="links"><a class="play" href="https://grove-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/grove">GitHub</a></p>
+</article>
+<article class="tile" id="principles-of-shading" data-year="2000" data-vendor="NVIDIA" style="--c:#8fe04a;--at:38% 40%">
+  <img src="img/t/principles-of-shading.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#principles-of-shading">Principles of Shading</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce2</p>
+  <p class="blurb">A logo taken apart and shaded again in six steps, from points to bump maps and reflections.</p>
+  <p class="links"><a class="play" href="https://principles-of-shading-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/principles-of-shading">GitHub</a></p>
+</article>
+<article class="tile" id="creature" data-year="2000" data-vendor="NVIDIA" style="--c:#4fd6a4;--at:49% 30%">
+  <img src="img/t/creature.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#creature">Creature</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce2</p>
+  <p class="blurb">A sea monster under caustic light, 500 fish that avoid it, and a laser.</p>
+  <p class="links"><a class="play" href="https://creature-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/creature">GitHub</a></p>
+</article>
+<article class="tile" id="grass" data-year="2000" data-vendor="NVIDIA" style="--c:#a8c957;--at:18% 50%">
+  <img src="img/t/grass.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#grass">Grass</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce 256</p>
+  <p class="blurb">A meadow without an end: ten thousand blades bend in the wind and shine like hair.</p>
+  <p class="links"><a class="play" href="https://grass-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/grass">GitHub</a></p>
+</article>
+<article class="tile" id="pond" data-year="2000" data-vendor="NVIDIA" style="--c:#7cc4b0;--at:42% 0%">
+  <img src="img/t/pond.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#pond">Small Pond</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce2</p>
+  <p class="blurb">Ripples in a wooden pool mirror photographs of a whole day around it. Click the water.</p>
+  <p class="links"><a class="play" href="https://pond-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/pond">GitHub</a></p>
+</article>
+<article class="tile" id="toy-soldier" data-year="2000" data-vendor="NVIDIA" style="--c:#dca46f;--at:50% 59%">
+  <img src="img/t/toy-soldier.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#toy-soldier">Toy Soldier</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce2</p>
+  <p class="blurb">A tabletop regiment marches in formation until a wind-up robot scatters the soldiers.</p>
+  <p class="links"><a class="play" href="https://toy-soldier-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/toy-soldier">GitHub</a></p>
+</article>
+<article class="tile" id="crystal-ball" data-year="2000" data-vendor="NVIDIA" style="--c:#e5c78a;--at:51% 41%">
+  <img src="img/t/crystal-ball.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#crystal-ball">Crystal Ball</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce 256</p>
+  <p class="blurb">A glass globe on a griffin stand. Fly inside to a castle in the snow, and swap it for the other.</p>
+  <p class="links"><a class="play" href="https://crystal-ball-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/crystal-ball">GitHub</a></p>
+</article>
+<article class="tile" id="radeons-ark" data-year="2000" data-vendor="ATI" style="--c:#4fb3c9">
+  <img src="img/t/radeons-ark.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#radeons-ark">Radeon's Ark</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon</p>
+  <p class="blurb">A four-minute flight with Noelle through an ark of animals: reflecting floors, chrome, rippling pools and an aquarium under moving caustics.</p>
+  <p class="links"><a class="play" href="https://radeons-ark-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeons-ark">GitHub</a></p>
+</article>
+<article class="tile" id="dolphin" data-year="2001" data-vendor="ATI" style="--c:#7ac2db;--at:44% 61%">
+  <img src="img/t/dolphin.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#dolphin">ATI Dolphin</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 8500</p>
+  <p class="blurb">Three dolphins swim through a shipwreck. TruForm curved triangles smooth the animated meshes.</p>
+  <p class="links"><a class="play" href="https://radeon-8500-port.pages.dev/dolphin/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500">GitHub</a></p>
+</article>
+<article class="tile" id="nature" data-year="2001" data-vendor="ATI" style="--c:#94c180">
+  <img src="img/t/nature.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#nature">ATI Nature</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 8500</p>
+  <p class="blurb">A camera follows streams and waterfalls, with rippling reflections and refracted light.</p>
+  <p class="links"><a class="play" href="https://radeon-8500-port.pages.dev/nature/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500">GitHub</a></p>
+</article>
+<article class="tile" id="rachel" data-year="2001" data-vendor="ATI" style="--c:#d59375;--at:58% 43%">
+  <img src="img/t/rachel.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#rachel">ATI Rachel</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 8500</p>
+  <p class="blurb">Animated facial geometry, mapped skin detail, and separate materials for hair and eyes.</p>
+  <p class="links"><a class="play" href="https://radeon-8500-port.pages.dev/rachel/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500">GitHub</a></p>
+</article>
+<article class="tile" id="island1" data-year="2001" data-vendor="ATI" style="--c:#c67cb4">
+  <img src="img/t/island1.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#island1">ATI Island 1</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 8500</p>
+  <p class="blurb">Follow the original fly-through across alien terrain, organic structures and teleporters.</p>
+  <p class="links"><a class="play" href="https://radeon-8500-port.pages.dev/island1/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500">GitHub</a></p>
+</article>
+<article class="tile" id="island2" data-year="2001" data-vendor="ATI" style="--c:#80c0bc;--at:52% 51%">
+  <img src="img/t/island2.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#island2">ATI Island 2</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 8500</p>
+  <p class="blurb">An alien lake with animated life and reflections that move with the water.</p>
+  <p class="links"><a class="play" href="https://radeon-8500-port.pages.dev/island2/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500">GitHub</a></p>
+</article>
+<article class="tile" id="island3" data-year="2001" data-vendor="ATI" style="--c:#cab175;--at:54% 52%">
+  <img src="img/t/island3.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#island3">ATI Island 3</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 8500</p>
+  <p class="blurb">The final island tour brings the camera through temples and past the island’s inhabitants.</p>
+  <p class="links"><a class="play" href="https://radeon-8500-port.pages.dev/island3/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500">GitHub</a></p>
+</article>
+<article class="tile" id="treasure-chest" data-year="2001" data-vendor="ATI" style="--c:#e2a561;--at:53% 51%">
+  <img src="img/t/treasure-chest.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#treasure-chest">ATI Treasure Chest</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 8500</p>
+  <p class="blurb">Moving lights pick out the wood grain, gold bands, stone walls and stained glass.</p>
+  <p class="links"><a class="play" href="https://radeon-8500-port.pages.dev/treasure-chest/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500">GitHub</a></p>
+</article>
+<article class="tile" id="chameleon" data-year="2001" data-vendor="NVIDIA" style="--c:#8dac4f;--at:50% 47%">
+  <img src="img/t/chameleon.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#chameleon">Chameleon</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce3</p>
+  <p class="blurb">A chameleon walks along a vine and changes into each of its seven skins in turn.</p>
+  <p class="links"><a class="play" href="https://chameleon-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/chameleon">GitHub</a></p>
+</article>
+<article class="tile" id="zoltar" data-year="2001" data-vendor="NVIDIA" style="--c:#c39072;--at:51% 30%">
+  <img src="img/t/zoltar.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#zoltar">Zoltar</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce3</p>
+  <p class="blurb">A fortune teller speaks using the original animated face and voice recordings.</p>
+  <p class="links"><a class="play" href="https://zoltar-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/zoltar">GitHub</a></p>
+</article>
+<article class="tile" id="kyro-toon" data-year="2001" data-vendor="STMicroelectronics" style="--c:#ff9a3c">
+  <img src="img/t/kyro-toon.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#kyro-toon">KyroToon</a></h3>
+  <p class="meta"><span class="vendor">STMicroelectronics</span> Kyro II</p>
+  <p class="blurb">A cartoon figure walks among orange arches and bouncing balls, shaded in flat tones with black outlines and stencil shadows.</p>
+  <p class="links"><a class="play" href="https://kyro-toon-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/kyro-toon">GitHub</a></p>
+</article>
+<article class="tile" id="still-life" data-year="2001" data-vendor="STMicroelectronics" style="--c:#d8c49a">
+  <img src="img/t/still-life.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#still-life">Still Life</a></h3>
+  <p class="meta"><span class="vendor">STMicroelectronics</span> Kyro II</p>
+  <p class="blurb">Fruit, a bowl and a lamp under a moving spotlight, with a window that redraws the scene as a pencil sketch.</p>
+  <p class="links"><a class="play" href="https://still-life-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/still-life">GitHub</a></p>
+</article>
+<article class="tile" id="bugs" data-year="2002" data-vendor="NVIDIA" style="--c:#e9825b;--at:51% 66%">
+  <img src="img/t/bugs.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#bugs">Bugs</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce4 Ti</p>
+  <p class="blurb">Sixty alien insects swarm across a junkyard. Toggle Depth Vision to see overdraw.</p>
+  <p class="links"><a class="play" href="https://bugs-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/bugs">GitHub</a></p>
+</article>
+<article class="tile" id="wolfman" data-year="2002" data-vendor="NVIDIA" style="--c:#c7ab92;--at:51% 44%">
+  <img src="img/t/wolfman.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#wolfman">Wolfman</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce4 Ti</p>
+  <p class="blurb">A werewolf with eight shells of fur breathes, howls, walks and runs down a night street, following the original routine until you pick an action.</p>
+  <p class="links"><a class="play" href="https://wolfman-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/wolfman">GitHub</a></p>
+</article>
+<article class="tile" id="squid" data-year="2002" data-vendor="NVIDIA" style="--c:#75c4bb;--at:52% 51%">
+  <img src="img/t/squid.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#squid">Squid</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce4 Ti</p>
+  <p class="blurb">A mechanical squid swims by itself among kelp, fish, bubbles and silt, morphing between its skins. Steer it for a while.</p>
+  <p class="links"><a class="play" href="https://squid-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/squid">GitHub</a></p>
+</article>
+<article class="tile" id="tidepool" data-year="2002" data-vendor="NVIDIA" style="--c:#a3c984;--at:50% 58%">
+  <img src="img/t/tidepool.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#tidepool">Tidepool</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce4 Ti</p>
+  <p class="blurb">Light bends through a rock pool in a cave. Click the water to drop a drip into it.</p>
+  <p class="links"><a class="play" href="https://tidepool-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/tidepool">GitHub</a></p>
+</article>
+<article class="tile" id="car-paint" data-year="2002" data-vendor="ATI" style="--c:#ff7a2e;--at:20% 30%">
+  <img src="img/t/car-paint.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#car-paint">Car Paint</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 9700</p>
+  <p class="blurb">Two-tone paint with metal flakes and clear coat, and how it is built up layer by layer.</p>
+  <p class="links"><a class="play" href="https://car-paint-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/car-paint">GitHub</a></p>
+</article>
+<article class="tile" id="npr-hatching" data-year="2002" data-vendor="ATI" style="--c:#8fa4e8;--at:52% 40%">
+  <img src="img/t/npr-hatching.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#npr-hatching">NPR Hatching</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 9700</p>
+  <p class="blurb">A still life in pencil: hatching by tone, ink outlines, shadows in strokes.</p>
+  <p class="links"><a class="play" href="https://npr-hatching-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/npr-hatching">GitHub</a></p>
+</article>
+<article class="tile" id="natural-light" data-year="2002" data-vendor="ATI" style="--c:#f0c27a;--at:62% 40%">
+  <img src="img/t/natural-light.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#natural-light">Natural Light</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 9700</p>
+  <p class="blurb">Paul Debevec’s balls of glass and gold, lit by a forest in high dynamic range.</p>
+  <p class="links"><a class="play" href="https://natural-light-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/natural-light">GitHub</a></p>
+</article>
+<article class="tile" id="bear" data-year="2002" data-vendor="ATI" style="--c:#d98f52;--at:40% 40%">
+  <img src="img/t/bear.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#bear">Bear</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 9700</p>
+  <p class="blurb">Fur of shells and fins, lit along each hair, and a roar.</p>
+  <p class="links"><a class="play" href="https://bear-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/bear">GitHub</a></p>
+</article>
+<article class="tile" id="dawn" data-year="2002" data-vendor="NVIDIA" style="--c:#b9d36a;--at:60% 34%">
+  <img src="img/t/dawn.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#dawn">Dawn</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce FX</p>
+  <p class="blurb">A fairy dances on a branch. Change her expression, or watch her rest in the sun.</p>
+  <p class="links"><a class="play" href="https://dawn-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/dawn">GitHub</a></p>
+</article>
+<article class="tile" id="kyro-energy" data-year="2002" data-vendor="STMicroelectronics" style="--c:#6fc7e0">
+  <img src="img/t/kyro-energy.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#kyro-energy">Kyro Energy</a></h3>
+  <p class="meta"><span class="vendor">STMicroelectronics</span> Kyro II</p>
+  <p class="blurb">A cold bottle on a marble table, its label beaded with condensation that is drawn into a bump map every step.</p>
+  <p class="links"><a class="play" href="https://kyro-energy-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/kyro-energy">GitHub</a></p>
+</article>
+<article class="tile" id="light-scattering" data-year="2002" data-vendor="ATI" style="--c:#f2a65a">
+  <img src="img/t/light-scattering.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#light-scattering">Light Scattering</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 8500</p>
+  <p class="blurb">Hills and sky coloured by Rayleigh and Mie scattering from dawn to dusk, with the original's sliders.</p>
+  <p class="links"><a class="play" href="https://light-scattering-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/light-scattering">GitHub</a></p>
+</article>
+<article class="tile" id="parhelia-reef" data-year="2002" data-vendor="Matrox" style="--c:#3fc1b0">
+  <img src="img/t/parhelia-reef.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#parhelia-reef">Parhelia Reef</a></h3>
+  <p class="meta"><span class="vendor">Matrox</span> Parhelia-512</p>
+  <p class="blurb">A 95-second tour of a coral reef with schools of fish, rays, a shark and an angler in its cave, under moving caustics.</p>
+  <p class="links"><a class="play" href="https://parhelia-reef-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/parhelia-reef">GitHub</a></p>
+</article>
+<article class="tile" id="timbury" data-year="2003" data-vendor="NVIDIA" style="--c:#86b04a;--at:50% 40%">
+  <img src="img/t/timbury.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#timbury">Timbury</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce FX</p>
+  <p class="blurb">A dancing fairy, a 40-bug swarm and a clickable menu: skinned and morphed, HDR-bloomed, with grass and hair.</p>
+  <p class="links"><a class="play" href="https://timbury-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/timbury">GitHub</a></p>
+</article>
+<article class="tile" id="ogre" data-year="2003" data-vendor="NVIDIA" style="--c:#a8b08f;--at:50% 45%">
+  <img src="img/t/ogre.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#ogre">Ogre</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce FX</p>
+  <p class="blurb">An ogre boss dances with his creeps, then climbs a rope: subdivision surfaces, ambient occlusion and a shadow map from a light you can move.</p>
+  <p class="links"><a class="play" href="https://ogre-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/ogre">GitHub</a></p>
+</article>
+<article class="tile" id="clear-sailing" data-year="2004" data-vendor="NVIDIA" style="--c:#c9905e;--at:50% 45%">
+  <img src="img/t/clear-sailing.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#clear-sailing">Clear Sailing</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce FX</p>
+  <p class="blurb">A pirate galleon rides a projected-grid ocean of 45 Gerstner waves at sunset: buoyancy, wake and foam, morphing sails, cannon smoke and HDR glow.</p>
+  <p class="links"><a class="play" href="https://clear-sailing-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/clear-sailing">GitHub</a></p>
+</article>
+<article class="tile" id="pipe-dream" data-year="2003" data-vendor="ATI" style="--c:#e8c34a;--at:52% 50%">
+  <img src="img/t/pipe-dream.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#pipe-dream">Pipe Dream</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 9700</p>
+  <p class="blurb">Animusic's machine plays itself: every note is a ball that has to land on time.</p>
+  <p class="links"><a class="play" href="https://pipedream-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/pipedream">GitHub</a></p>
+</article>
+<article class="tile" id="chimp" data-year="2003" data-vendor="ATI" style="--c:#c9a15a;--at:50% 45%">
+  <img src="img/t/chimp.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#chimp">Chimp</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon 9800</p>
+  <p class="blurb">A chimpanzee by a jungle stream, with fur of shells and fins, changing expressions and water that reflects and refracts.</p>
+  <p class="links"><a class="play" href="https://chimp-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/chimp">GitHub</a></p>
+</article>
+<article class="tile" id="blobby-dancer" data-year="2003" data-vendor="NVIDIA" style="--c:#e86fb0">
+  <img src="img/t/blobby-dancer.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#blobby-dancer">Blobby Dancer</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce FX</p>
+  <p class="blurb">A hundred blobs on springs melt into one dancing body on a mirrored floor and change material every few seconds.</p>
+  <p class="links"><a class="play" href="https://blobby-dancer-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/blobby-dancer">GitHub</a></p>
+</article>
+<article class="tile" id="gas-station" data-year="2003" data-vendor="NVIDIA" style="--c:#e0a050">
+  <img src="img/t/gas-station.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#gas-station">Last Chance Gas</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce FX</p>
+  <p class="blurb">A desert gas station from dawn to dusk, with shadows that soften with the sun, a Preetham sky and an HDR glow.</p>
+  <p class="links"><a class="play" href="https://gas-station-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/gas-station">GitHub</a></p>
+</article>
+<article class="tile" id="double-cross" data-year="2004" data-vendor="ATI" style="--c:#e38e7c;--at:54% 48%">
+  <img src="img/t/double-cross.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#double-cross">Double Cross</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon X800</p>
+  <p class="blurb">Ruby's first mission showcases layered hair, reflections, and cinematic depth of field.</p>
+  <p class="links"><a class="play" href="https://double-cross-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/double-cross">GitHub</a></p>
+</article>
+<article class="tile" id="crowd" data-year="2004" data-vendor="ATI" style="--c:#c48a5a">
+  <img src="img/t/crowd.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#crowd">Crowd</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon X800</p>
+  <p class="blurb">An army of skinned, instanced soldiers charges out of canyon caves past trenches and barbed wire.</p>
+  <p class="links"><a class="play" href="https://crowd-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/crowd">GitHub</a></p>
+</article>
+<article class="tile" id="subsurface-scattering" data-year="2004" data-vendor="ATI" style="--c:#e9c9a0">
+  <img src="img/t/subsurface-scattering.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#subsurface-scattering">Subsurface Scattering</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon X800</p>
+  <p class="blurb">A marble statue in a domed temple at sunset, lit by precomputed radiance transfer that scatters light inside the stone.</p>
+  <p class="links"><a class="play" href="https://subsurface-scattering-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/subsurface-scattering">GitHub</a></p>
+</article>
+<article class="tile" id="dangerous-curves" data-year="2005" data-vendor="ATI" style="--c:#dfb480;--at:68% 55%">
+  <img src="img/t/dangerous-curves.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#dangerous-curves">Dangerous Curves</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon X850</p>
+  <p class="blurb">A motorcycle chase through tunnels with motion blur and global illumination comparison modes.</p>
+  <p class="links"><a class="play" href="https://dangerous-curves-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/dangerous-curves">GitHub</a></p>
+</article>
+<article class="tile" id="the-assassin" data-year="2005" data-vendor="ATI" style="--c:#9eb9db;--at:62% 44%">
+  <img src="img/t/the-assassin.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#the-assassin">The Assassin</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon X1800</p>
+  <p class="blurb">A high-rise confrontation with shadow maps, glowing plasma, and a ten-bit frame buffer.</p>
+  <p class="links"><a class="play" href="https://the-assassin-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/the-assassin">GitHub</a></p>
+</article>
+<article class="tile" id="mad-mod-mike" data-year="2005" data-vendor="NVIDIA" style="--c:#c98a5e">
+  <img src="img/t/mad-mod-mike.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#mad-mod-mike">Mad Mod Mike</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce 7</p>
+  <p class="blurb">A character with morphed expressions and grown hair acts out the storyboard in a bedroom and a workshop, with rocket flames and sparks.</p>
+  <p class="links"><a class="play" href="https://mad-mod-mike-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/mad-mod-mike">GitHub</a></p>
+</article>
+<article class="tile" id="toy-shop" data-year="2005" data-vendor="ATI" style="--c:#7ea7d8">
+  <img src="img/t/toy-shop.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#toy-shop">Toy Shop</a></h3>
+  <p class="meta"><span class="vendor">ATI</span> Radeon X1800</p>
+  <p class="blurb">A rainy night outside a toy shop: rain and ripples simulated on the GPU, streaking window water, wet streets and parallax-mapped walls.</p>
+  <p class="links"><a class="play" href="https://toy-shop-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/toy-shop">GitHub</a></p>
+</article>
+<article class="tile" id="geoforms" data-year="2006" data-vendor="NVIDIA" style="--c:#83cac0;--at:49% 47%">
+  <img src="img/t/geoforms.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#geoforms">GeoForms</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce 7</p>
+  <p class="blurb">Liquid shapes pulse to audio, with refraction, Fresnel reflections and the original stencil images.</p>
+  <p class="links"><a class="play" href="https://radeon-8500-port.pages.dev/geoforms/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500">GitHub</a></p>
+</article>
+<article class="tile" id="box-of-smoke" data-year="2006" data-vendor="NVIDIA" style="--c:#c7b1e6;--at:54% 50%">
+  <img src="img/t/box-of-smoke.jpg" alt="" loading="lazy" decoding="async">
+  <h3><a class="open" href="#box-of-smoke">Box of Smoke</a></h3>
+  <p class="meta"><span class="vendor">NVIDIA</span> GeForce 8</p>
+  <p class="blurb">Smoke and water simulated on the card itself. Stir it with the pointer.</p>
+  <p class="links"><a class="play" href="https://box-of-smoke-port.pages.dev/">Play</a> <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/box-of-smoke">GitHub</a></p>
+</article>
 </div>
-<div class="row">
-  <article class="card" style="--c:#ffd166;--at:50% 50%">
-    <img src="img/valley-of-ra.jpg" alt="">
-    <div class="text">
-      <h2>Valley of Ra</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>Anubis and Nefertiti trade punches and kicks before a pyramid, playing the demo's own move tables.</p>
-        <div class="actions">
-          <a class="demo" href="https://valley-of-ra-port.pages.dev/" aria-label="Play Valley of Ra">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/valley-of-ra" aria-label="Valley of Ra on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#b388ff;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/wizards-tower.jpg" alt="">
-    <div class="text">
-      <h2>Wizards Tower</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>A walk through five rooms of a wizard's tower, each triangle lit by its own light map.</p>
-        <div class="actions">
-          <a class="demo" href="https://wizards-tower-port.pages.dev/" aria-label="Play Wizards Tower">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/wizards-tower" aria-label="Wizards Tower on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#5fa8e8;--at:50% 50%;animation-delay:0.16s">
-    <img src="img/s3d-victory.jpg" alt="">
-    <div class="text">
-      <h2>S3D Victory</h2>
-      <div class="by"><span class="year">1997</span> · <span class="vendor">ELSA</span>, Victory 3DX (S3 ViRGE)</div>
-      <div class="more"><div>
-        <p>The letters of ELSA and VICTORY 3DX fly in, spin and circle a starship, run by the demo's own script interpreter.</p>
-        <div class="actions">
-          <a class="demo" href="https://s3d-victory-port.pages.dev/" aria-label="Play S3D Victory">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/s3d-victory" aria-label="S3D Victory on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#6fd08c;--at:52% 50%;animation-delay:0.24s">
-    <img src="img/borg.jpg" alt="">
-    <div class="text">
-      <h2>Borg</h2>
-      <div class="by"><span class="year">1998</span> · <span class="vendor">3dfx</span>, Voodoo2</div>
-      <div class="more"><div>
-        <p>A cube with nine textures in five passes, as the first card with two texture units drew it.</p>
-        <div class="actions">
-          <a class="demo" href="https://borg-port.pages.dev/" aria-label="Play Borg">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/borg" aria-label="Borg on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#e39a5b;--at:50% 50%;animation-delay:0.32s">
-    <img src="img/donut.jpg" alt="">
-    <div class="text">
-      <h2>Donut</h2>
-      <div class="by"><span class="year">1998</span> · <span class="vendor">3dfx</span>, Voodoo2</div>
-      <div class="more"><div>
-        <p>A torus with embossed bumps and a reflection, in two passes.</p>
-        <div class="actions">
-          <a class="demo" href="https://donut-port.pages.dev/" aria-label="Play Donut">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/donut" aria-label="Donut on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#3f9fd0;--at:50% 50%">
-    <img src="img/surf.jpg" alt="">
-    <div class="text">
-      <h2>Surf</h2>
-      <div class="by"><span class="year">1998</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>Standing in a B-spline sea whose control points ripple from four wandering wave sources.</p>
-        <div class="actions">
-          <a class="demo" href="https://surf-port.pages.dev/" aria-label="Play Surf">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/surf" aria-label="Surf on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#89c2ff;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/sixty-hertz.jpg" alt="">
-    <div class="text">
-      <h2>60Hz / 30Hz / 15Hz</h2>
-      <div class="by"><span class="year">1998</span> · <span class="vendor">3dfx</span>, Voodoo / ATB</div>
-      <div class="more"><div>
-        <p>The same scene side by side, updated at different frame rates. Watch the bouncing ball.</p>
-        <div class="actions">
-          <a class="demo" href="https://sixty-hertz-port.pages.dev/" aria-label="Play 60Hz / 30Hz / 15Hz">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/sixty-hertz" aria-label="60Hz / 30Hz / 15Hz on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#d0603a;--at:50% 55%;animation-delay:0.12s">
-    <img src="img/dawning.jpg" alt="">
-    <div class="text">
-      <h2>Rage Dawning</h2>
-      <div class="by"><span class="year">1998</span> · <span class="vendor">ATI</span>, Rage 128</div>
-      <div class="more"><div>
-        <p>Dawn over a desert canyon, a lake city in a crater, a liquid-metal guardian in a tunnel, and a room of lasers where the Rage 128 is unveiled.</p>
-        <div class="actions">
-          <a class="demo" href="https://dawning-port.pages.dev/" aria-label="Play Rage Dawning">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/dawning" aria-label="Rage Dawning on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#4f8fe0;--at:50% 45%;animation-delay:0.12s">
-    <img src="img/mga-g200.jpg" alt="">
-    <div class="text">
-      <h2>MGA-G200 Tech Demo</h2>
-      <div class="by"><span class="year">1998</span> · <span class="vendor">Matrox</span>, Millennium G200</div>
-      <div class="more"><div>
-        <p>A flight over a fogged coast with caustics on the water, up through the clouds to a spinning earth and the Matrox logo.</p>
-        <div class="actions">
-          <a class="demo" href="https://mga-g200-port.pages.dev/" aria-label="Play MGA-G200 Tech Demo">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/mga-g200" aria-label="MGA-G200 Tech Demo on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#7fb4ee;--at:47% 50%;animation-delay:0.16s">
-    <img src="img/bubble.jpg" alt="">
-    <div class="text">
-      <h2>Bubble</h2>
-      <div class="by"><span class="year">1999</span> · <span class="vendor">NVIDIA</span>, GeForce 256</div>
-      <div class="more"><div>
-        <p>A bubble of springs that mirrors its surroundings. Poke it.</p>
-        <div class="actions">
-          <a class="demo" href="https://bubble-port.pages.dev/" aria-label="Play Bubble">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/bubble" aria-label="Bubble on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#c98ee8;--at:50% 50%;animation-delay:0.2s">
-    <img src="img/matrox-g400.jpg" alt="">
-    <div class="text">
-      <h2>G400 Tech Demo</h2>
-      <div class="by"><span class="year">1999</span> · <span class="vendor">Matrox</span>, Millennium G400</div>
-      <div class="more"><div>
-        <p>A fairy's flight through a forest clearing at dusk, with bump-mapped water that reflects the scene.</p>
-        <div class="actions">
-          <a class="demo" href="https://matrox-g400-port.pages.dev/" aria-label="Play G400 Tech Demo">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/matrox-g400" aria-label="G400 Tech Demo on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#9a8cf5;--at:52% 50%;animation-delay:0.24s">
-    <img src="img/lightning.jpg" alt="">
-    <div class="text">
-      <h2>Lightning</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce 256</div>
-      <div class="more"><div>
-        <p>Hold the steel plate to strike it: the bolt lights bumps, heats the metal and throws sparks.</p>
-        <div class="actions">
-          <a class="demo" href="https://lightning-port.pages.dev/" aria-label="Play Lightning">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/lightning" aria-label="Lightning on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#d9b74f;--at:50% 50%;animation-delay:0.32s">
-    <img src="img/grove.jpg" alt="">
-    <div class="text">
-      <h2>Grove</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce 256</div>
-      <div class="more"><div>
-        <p>Trees grown from a few numbers, lit by fireflies.</p>
-        <div class="actions">
-          <a class="demo" href="https://grove-port.pages.dev/" aria-label="Play Grove">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/grove" aria-label="Grove on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#8fe04a;--at:38% 40%">
-    <img src="img/principles-of-shading.jpg" alt="">
-    <div class="text">
-      <h2>Principles of Shading</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce2</div>
-      <div class="more"><div>
-        <p>A logo taken apart and shaded again in six steps, from points to bump maps and reflections.</p>
-        <div class="actions">
-          <a class="demo" href="https://principles-of-shading-port.pages.dev/" aria-label="Play Principles of Shading">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/principles-of-shading" aria-label="Principles of Shading on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#4fd6a4;--at:49% 30%;animation-delay:0.08s">
-    <img src="img/creature.jpg" alt="">
-    <div class="text">
-      <h2>Creature</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce2</div>
-      <div class="more"><div>
-        <p>A sea monster under caustic light, 500 fish that avoid it, and a laser.</p>
-        <div class="actions">
-          <a class="demo" href="https://creature-port.pages.dev/" aria-label="Play Creature">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/creature" aria-label="Creature on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#a8c957;--at:18% 50%;animation-delay:0.16s">
-    <img src="img/grass.jpg" alt="">
-    <div class="text">
-      <h2>Grass</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce 256</div>
-      <div class="more"><div>
-        <p>A meadow without an end: ten thousand blades bend in the wind and shine like hair.</p>
-        <div class="actions">
-          <a class="demo" href="https://grass-port.pages.dev/" aria-label="Play Grass">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/grass" aria-label="Grass on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#7cc4b0;--at:42% 0%;animation-delay:0.24s">
-    <img src="img/pond.jpg" alt="">
-    <div class="text">
-      <h2>Small Pond</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce2</div>
-      <div class="more"><div>
-        <p>Ripples in a wooden pool mirror photographs of a whole day around it. Click the water.</p>
-        <div class="actions">
-          <a class="demo" href="https://pond-port.pages.dev/" aria-label="Play Small Pond">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/pond" aria-label="Small Pond on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#dca46f;--at:50% 59%;animation-delay:0.32s">
-    <img src="img/toy-soldier.jpg" alt="">
-    <div class="text">
-      <h2>Toy Soldier</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce2</div>
-      <div class="more"><div>
-        <p>A tabletop regiment marches in formation until a wind-up robot scatters the soldiers.</p>
-        <div class="actions">
-          <a class="demo" href="https://toy-soldier-port.pages.dev/" aria-label="Play Toy Soldier">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/toy-soldier" aria-label="Toy Soldier on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#e5c78a;--at:51% 41%">
-    <img src="img/crystal-ball.jpg" alt="">
-    <div class="text">
-      <h2>Crystal Ball</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">NVIDIA</span>, GeForce 256</div>
-      <div class="more"><div>
-        <p>A glass globe on a griffin stand. Fly inside to a castle in the snow, and swap it for the other.</p>
-        <div class="actions">
-          <a class="demo" href="https://crystal-ball-port.pages.dev/" aria-label="Play Crystal Ball">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/crystal-ball" aria-label="Crystal Ball on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#4fb3c9;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/radeons-ark.jpg" alt="">
-    <div class="text">
-      <h2>Radeon's Ark</h2>
-      <div class="by"><span class="year">2000</span> · <span class="vendor">ATI</span>, Radeon</div>
-      <div class="more"><div>
-        <p>A four-minute flight with Noelle through an ark of animals: reflecting floors, chrome, rippling pools and an aquarium under moving caustics.</p>
-        <div class="actions">
-          <a class="demo" href="https://radeons-ark-port.pages.dev/" aria-label="Play Radeon's Ark">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeons-ark" aria-label="Radeon's Ark on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#7ac2db;--at:44% 61%;animation-delay:0.16s">
-    <img src="img/dolphin.jpg" alt="">
-    <div class="text">
-      <h2>ATI Dolphin</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">ATI</span>, Radeon 8500</div>
-      <div class="more"><div>
-        <p>Three dolphins swim through a shipwreck. TruForm curved triangles smooth the animated meshes.</p>
-        <div class="actions">
-          <a class="demo" href="https://radeon-8500-port.pages.dev/dolphin/" aria-label="Play ATI Dolphin">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500" aria-label="ATI Dolphin on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#94c180;--at:50% 50%;animation-delay:0.24s">
-    <img src="img/nature.jpg" alt="">
-    <div class="text">
-      <h2>ATI Nature</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">ATI</span>, Radeon 8500</div>
-      <div class="more"><div>
-        <p>A camera follows streams and waterfalls, with rippling reflections and refracted light.</p>
-        <div class="actions">
-          <a class="demo" href="https://radeon-8500-port.pages.dev/nature/" aria-label="Play ATI Nature">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500" aria-label="ATI Nature on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#d59375;--at:58% 43%;animation-delay:0.32s">
-    <img src="img/rachel.jpg" alt="">
-    <div class="text">
-      <h2>ATI Rachel</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">ATI</span>, Radeon 8500</div>
-      <div class="more"><div>
-        <p>Animated facial geometry, mapped skin detail, and separate materials for hair and eyes.</p>
-        <div class="actions">
-          <a class="demo" href="https://radeon-8500-port.pages.dev/rachel/" aria-label="Play ATI Rachel">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500" aria-label="ATI Rachel on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#c67cb4;--at:50% 50%">
-    <img src="img/island1.jpg" alt="">
-    <div class="text">
-      <h2>ATI Island 1</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">ATI</span>, Radeon 8500</div>
-      <div class="more"><div>
-        <p>Follow the original fly-through across alien terrain, organic structures and teleporters.</p>
-        <div class="actions">
-          <a class="demo" href="https://radeon-8500-port.pages.dev/island1/" aria-label="Play ATI Island 1">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500" aria-label="ATI Island 1 on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#80c0bc;--at:52% 51%;animation-delay:0.08s">
-    <img src="img/island2.jpg" alt="">
-    <div class="text">
-      <h2>ATI Island 2</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">ATI</span>, Radeon 8500</div>
-      <div class="more"><div>
-        <p>An alien lake with animated life and reflections that move with the water.</p>
-        <div class="actions">
-          <a class="demo" href="https://radeon-8500-port.pages.dev/island2/" aria-label="Play ATI Island 2">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500" aria-label="ATI Island 2 on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#cab175;--at:54% 52%;animation-delay:0.16s">
-    <img src="img/island3.jpg" alt="">
-    <div class="text">
-      <h2>ATI Island 3</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">ATI</span>, Radeon 8500</div>
-      <div class="more"><div>
-        <p>The final island tour brings the camera through temples and past the island’s inhabitants.</p>
-        <div class="actions">
-          <a class="demo" href="https://radeon-8500-port.pages.dev/island3/" aria-label="Play ATI Island 3">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500" aria-label="ATI Island 3 on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#e2a561;--at:53% 51%;animation-delay:0.24s">
-    <img src="img/treasure-chest.jpg" alt="">
-    <div class="text">
-      <h2>ATI Treasure Chest</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">ATI</span>, Radeon 8500</div>
-      <div class="more"><div>
-        <p>Moving lights pick out the wood grain, gold bands, stone walls and stained glass.</p>
-        <div class="actions">
-          <a class="demo" href="https://radeon-8500-port.pages.dev/treasure-chest/" aria-label="Play ATI Treasure Chest">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500" aria-label="ATI Treasure Chest on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#8dac4f;--at:50% 47%;animation-delay:0.32s">
-    <img src="img/chameleon.jpg" alt="">
-    <div class="text">
-      <h2>Chameleon</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">NVIDIA</span>, GeForce3</div>
-      <div class="more"><div>
-        <p>A chameleon walks along a vine and changes into each of its seven skins in turn.</p>
-        <div class="actions">
-          <a class="demo" href="https://chameleon-port.pages.dev/" aria-label="Play Chameleon">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/chameleon" aria-label="Chameleon on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#c39072;--at:51% 30%">
-    <img src="img/zoltar.jpg" alt="">
-    <div class="text">
-      <h2>Zoltar</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">NVIDIA</span>, GeForce3</div>
-      <div class="more"><div>
-        <p>A fortune teller speaks using the original animated face and voice recordings.</p>
-        <div class="actions">
-          <a class="demo" href="https://zoltar-port.pages.dev/" aria-label="Play Zoltar">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/zoltar" aria-label="Zoltar on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#ff9a3c;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/kyro-toon.jpg" alt="">
-    <div class="text">
-      <h2>KyroToon</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">STMicroelectronics</span>, Kyro II</div>
-      <div class="more"><div>
-        <p>A cartoon figure walks among orange arches and bouncing balls, shaded in flat tones with black outlines and stencil shadows.</p>
-        <div class="actions">
-          <a class="demo" href="https://kyro-toon-port.pages.dev/" aria-label="Play KyroToon">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/kyro-toon" aria-label="KyroToon on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#d8c49a;--at:50% 50%;animation-delay:0.16s">
-    <img src="img/still-life.jpg" alt="">
-    <div class="text">
-      <h2>Still Life</h2>
-      <div class="by"><span class="year">2001</span> · <span class="vendor">STMicroelectronics</span>, Kyro II</div>
-      <div class="more"><div>
-        <p>Fruit, a bowl and a lamp under a moving spotlight, with a window that redraws the scene as a pencil sketch.</p>
-        <div class="actions">
-          <a class="demo" href="https://still-life-port.pages.dev/" aria-label="Play Still Life">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/still-life" aria-label="Still Life on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#e9825b;--at:51% 66%;animation-delay:0.24s">
-    <img src="img/bugs.jpg" alt="">
-    <div class="text">
-      <h2>Bugs</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">NVIDIA</span>, GeForce4 Ti</div>
-      <div class="more"><div>
-        <p>Sixty alien insects swarm across a junkyard. Toggle Depth Vision to see overdraw.</p>
-        <div class="actions">
-          <a class="demo" href="https://bugs-port.pages.dev/" aria-label="Play Bugs">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/bugs" aria-label="Bugs on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#c7ab92;--at:51% 44%;animation-delay:0.32s">
-    <img src="img/wolfman.jpg" alt="">
-    <div class="text">
-      <h2>Wolfman</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">NVIDIA</span>, GeForce4 Ti</div>
-      <div class="more"><div>
-        <p>A werewolf with eight shells of fur breathes, howls, walks and runs down a night street, following the original routine until you pick an action.</p>
-        <div class="actions">
-          <a class="demo" href="https://wolfman-port.pages.dev/" aria-label="Play Wolfman">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/wolfman" aria-label="Wolfman on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#75c4bb;--at:52% 51%">
-    <img src="img/squid.jpg" alt="">
-    <div class="text">
-      <h2>Squid</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">NVIDIA</span>, GeForce4 Ti</div>
-      <div class="more"><div>
-        <p>A mechanical squid swims by itself among kelp, fish, bubbles and silt, morphing between its skins. Steer it for a while.</p>
-        <div class="actions">
-          <a class="demo" href="https://squid-port.pages.dev/" aria-label="Play Squid">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/squid" aria-label="Squid on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#a3c984;--at:50% 58%;animation-delay:0.08s">
-    <img src="img/tidepool.jpg" alt="">
-    <div class="text">
-      <h2>Tidepool</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">NVIDIA</span>, GeForce4 Ti</div>
-      <div class="more"><div>
-        <p>Light bends through a rock pool in a cave. Click the water to drop a drip into it.</p>
-        <div class="actions">
-          <a class="demo" href="https://tidepool-port.pages.dev/" aria-label="Play Tidepool">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/tidepool" aria-label="Tidepool on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#ff7a2e;--at:20% 30%;animation-delay:0.16s">
-    <img src="img/car-paint.jpg" alt="">
-    <div class="text">
-      <h2>Car Paint</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">ATI</span>, Radeon 9700</div>
-      <div class="more"><div>
-        <p>Two-tone paint with metal flakes and clear coat, and how it is built up layer by layer.</p>
-        <div class="actions">
-          <a class="demo" href="https://car-paint-port.pages.dev/" aria-label="Play Car Paint">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/car-paint" aria-label="Car Paint on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#8fa4e8;--at:52% 40%;animation-delay:0.24s">
-    <img src="img/npr-hatching.jpg" alt="">
-    <div class="text">
-      <h2>NPR Hatching</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">ATI</span>, Radeon 9700</div>
-      <div class="more"><div>
-        <p>A still life in pencil: hatching by tone, ink outlines, shadows in strokes.</p>
-        <div class="actions">
-          <a class="demo" href="https://npr-hatching-port.pages.dev/" aria-label="Play NPR Hatching">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/npr-hatching" aria-label="NPR Hatching on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#f0c27a;--at:62% 40%;animation-delay:0.32s">
-    <img src="img/natural-light.jpg" alt="">
-    <div class="text">
-      <h2>Natural Light</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">ATI</span>, Radeon 9700</div>
-      <div class="more"><div>
-        <p>Paul Debevec’s balls of glass and gold, lit by a forest in high dynamic range.</p>
-        <div class="actions">
-          <a class="demo" href="https://natural-light-port.pages.dev/" aria-label="Play Natural Light">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/natural-light" aria-label="Natural Light on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#d98f52;--at:40% 40%">
-    <img src="img/bear.jpg" alt="">
-    <div class="text">
-      <h2>Bear</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">ATI</span>, Radeon 9700</div>
-      <div class="more"><div>
-        <p>Fur of shells and fins, lit along each hair, and a roar.</p>
-        <div class="actions">
-          <a class="demo" href="https://bear-port.pages.dev/" aria-label="Play Bear">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/bear" aria-label="Bear on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#b9d36a;--at:60% 34%;animation-delay:0.08s">
-    <img src="img/dawn.jpg" alt="">
-    <div class="text">
-      <h2>Dawn</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">NVIDIA</span>, GeForce FX</div>
-      <div class="more"><div>
-        <p>A fairy dances on a branch. Change her expression, or watch her rest in the sun.</p>
-        <div class="actions">
-          <a class="demo" href="https://dawn-port.pages.dev/" aria-label="Play Dawn">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/dawn" aria-label="Dawn on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#6fc7e0;--at:50% 50%;animation-delay:0.16s">
-    <img src="img/kyro-energy.jpg" alt="">
-    <div class="text">
-      <h2>Kyro Energy</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">STMicroelectronics</span>, Kyro II</div>
-      <div class="more"><div>
-        <p>A cold bottle on a marble table, its label beaded with condensation that is drawn into a bump map every step.</p>
-        <div class="actions">
-          <a class="demo" href="https://kyro-energy-port.pages.dev/" aria-label="Play Kyro Energy">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/kyro-energy" aria-label="Kyro Energy on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#f2a65a;--at:50% 50%;animation-delay:0.24s">
-    <img src="img/light-scattering.jpg" alt="">
-    <div class="text">
-      <h2>Light Scattering</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">ATI</span>, Radeon 8500</div>
-      <div class="more"><div>
-        <p>Hills and sky coloured by Rayleigh and Mie scattering from dawn to dusk, with the original's sliders.</p>
-        <div class="actions">
-          <a class="demo" href="https://light-scattering-port.pages.dev/" aria-label="Play Light Scattering">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/light-scattering" aria-label="Light Scattering on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#3fc1b0;--at:50% 50%;animation-delay:0.32s">
-    <img src="img/parhelia-reef.jpg" alt="">
-    <div class="text">
-      <h2>Parhelia Reef</h2>
-      <div class="by"><span class="year">2002</span> · <span class="vendor">Matrox</span>, Parhelia-512</div>
-      <div class="more"><div>
-        <p>A 95-second tour of a coral reef with schools of fish, rays, a shark and an angler in its cave, under moving caustics.</p>
-        <div class="actions">
-          <a class="demo" href="https://parhelia-reef-port.pages.dev/" aria-label="Play Parhelia Reef">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/parhelia-reef" aria-label="Parhelia Reef on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#86b04a;--at:50% 40%">
-    <img src="img/timbury.jpg" alt="">
-    <div class="text">
-      <h2>Timbury</h2>
-      <div class="by"><span class="year">2003</span> · <span class="vendor">NVIDIA</span>, GeForce FX</div>
-      <div class="more"><div>
-        <p>A dancing fairy, a 40-bug swarm and a clickable menu: skinned and morphed, HDR-bloomed, with grass and hair.</p>
-        <div class="actions">
-          <a class="demo" href="https://timbury-port.pages.dev/" aria-label="Play Timbury">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/timbury" aria-label="Timbury on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#a8b08f;--at:50% 45%;animation-delay:0.04s">
-    <img src="img/ogre.jpg" alt="">
-    <div class="text">
-      <h2>Ogre</h2>
-      <div class="by"><span class="year">2003</span> · <span class="vendor">NVIDIA</span>, GeForce FX</div>
-      <div class="more"><div>
-        <p>An ogre boss dances with his creeps, then climbs a rope: subdivision surfaces, ambient occlusion and a shadow map from a light you can move.</p>
-        <div class="actions">
-          <a class="demo" href="https://ogre-port.pages.dev/" aria-label="Play Ogre">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/ogre" aria-label="Ogre on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#c9905e;--at:50% 45%">
-    <img src="img/clear-sailing.jpg" alt="">
-    <div class="text">
-      <h2>Clear Sailing</h2>
-      <div class="by"><span class="year">2004</span> · <span class="vendor">NVIDIA</span>, GeForce FX</div>
-      <div class="more"><div>
-        <p>A pirate galleon rides a projected-grid ocean of 45 Gerstner waves at sunset: buoyancy, wake and foam, morphing sails, cannon smoke and HDR glow.</p>
-        <div class="actions">
-          <a class="demo" href="https://clear-sailing-port.pages.dev/" aria-label="Play Clear Sailing">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/clear-sailing" aria-label="Clear Sailing on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#e8c34a;--at:52% 50%;animation-delay:0.08s">
-    <img src="img/pipe-dream.jpg" alt="">
-    <div class="text">
-      <h2>Pipe Dream</h2>
-      <div class="by"><span class="year">2003</span> · <span class="vendor">ATI</span>, Radeon 9700</div>
-      <div class="more"><div>
-        <p>Animusic's machine plays itself: every note is a ball that has to land on time.</p>
-        <div class="actions">
-          <a class="demo" href="https://pipedream-port.pages.dev/" aria-label="Play Pipe Dream">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/pipedream" aria-label="Pipe Dream on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#c9a15a;--at:50% 45%;animation-delay:0.16s">
-    <img src="img/chimp.jpg" alt="">
-    <div class="text">
-      <h2>Chimp</h2>
-      <div class="by"><span class="year">2003</span> · <span class="vendor">ATI</span>, Radeon 9800</div>
-      <div class="more"><div>
-        <p>A chimpanzee by a jungle stream, with fur of shells and fins, changing expressions and water that reflects and refracts.</p>
-        <div class="actions">
-          <a class="demo" href="https://chimp-port.pages.dev/" aria-label="Play Chimp">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/chimp" aria-label="Chimp on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#e86fb0;--at:50% 50%;animation-delay:0.24s">
-    <img src="img/blobby-dancer.jpg" alt="">
-    <div class="text">
-      <h2>Blobby Dancer</h2>
-      <div class="by"><span class="year">2003</span> · <span class="vendor">NVIDIA</span>, GeForce FX</div>
-      <div class="more"><div>
-        <p>A hundred blobs on springs melt into one dancing body on a mirrored floor and change material every few seconds.</p>
-        <div class="actions">
-          <a class="demo" href="https://blobby-dancer-port.pages.dev/" aria-label="Play Blobby Dancer">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/blobby-dancer" aria-label="Blobby Dancer on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#e0a050;--at:50% 50%;animation-delay:0.32s">
-    <img src="img/gas-station.jpg" alt="">
-    <div class="text">
-      <h2>Last Chance Gas</h2>
-      <div class="by"><span class="year">2003</span> · <span class="vendor">NVIDIA</span>, GeForce FX</div>
-      <div class="more"><div>
-        <p>A desert gas station from dawn to dusk, with shadows that soften with the sun, a Preetham sky and an HDR glow.</p>
-        <div class="actions">
-          <a class="demo" href="https://gas-station-port.pages.dev/" aria-label="Play Last Chance Gas">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/gas-station" aria-label="Last Chance Gas on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#e38e7c;--at:54% 48%">
-    <img src="img/double-cross.jpg" alt="">
-    <div class="text">
-      <h2>Double Cross</h2>
-      <div class="by"><span class="year">2004</span> · <span class="vendor">ATI</span>, Radeon X800</div>
-      <div class="more"><div>
-        <p>Ruby's first mission showcases layered hair, reflections, and cinematic depth of field.</p>
-        <div class="actions">
-          <a class="demo" href="https://double-cross-port.pages.dev/" aria-label="Play Double Cross">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/double-cross" aria-label="Double Cross on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#c48a5a;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/crowd.jpg" alt="">
-    <div class="text">
-      <h2>Crowd</h2>
-      <div class="by"><span class="year">2004</span> · <span class="vendor">ATI</span>, Radeon X800</div>
-      <div class="more"><div>
-        <p>An army of skinned, instanced soldiers charges out of canyon caves past trenches and barbed wire.</p>
-        <div class="actions">
-          <a class="demo" href="https://crowd-port.pages.dev/" aria-label="Play Crowd">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/crowd" aria-label="Crowd on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#e9c9a0;--at:50% 50%;animation-delay:0.16s">
-    <img src="img/subsurface-scattering.jpg" alt="">
-    <div class="text">
-      <h2>Subsurface Scattering</h2>
-      <div class="by"><span class="year">2004</span> · <span class="vendor">ATI</span>, Radeon X800</div>
-      <div class="more"><div>
-        <p>A marble statue in a domed temple at sunset, lit by precomputed radiance transfer that scatters light inside the stone.</p>
-        <div class="actions">
-          <a class="demo" href="https://subsurface-scattering-port.pages.dev/" aria-label="Play Subsurface Scattering">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/subsurface-scattering" aria-label="Subsurface Scattering on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#dfb480;--at:68% 55%;animation-delay:0.24s">
-    <img src="img/dangerous-curves.jpg" alt="">
-    <div class="text">
-      <h2>Dangerous Curves</h2>
-      <div class="by"><span class="year">2005</span> · <span class="vendor">ATI</span>, Radeon X850</div>
-      <div class="more"><div>
-        <p>A motorcycle chase through tunnels with motion blur and global illumination comparison modes.</p>
-        <div class="actions">
-          <a class="demo" href="https://dangerous-curves-port.pages.dev/" aria-label="Play Dangerous Curves">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/dangerous-curves" aria-label="Dangerous Curves on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#9eb9db;--at:62% 44%;animation-delay:0.32s">
-    <img src="img/the-assassin.jpg" alt="">
-    <div class="text">
-      <h2>The Assassin</h2>
-      <div class="by"><span class="year">2005</span> · <span class="vendor">ATI</span>, Radeon X1800</div>
-      <div class="more"><div>
-        <p>A high-rise confrontation with shadow maps, glowing plasma, and a ten-bit frame buffer.</p>
-        <div class="actions">
-          <a class="demo" href="https://the-assassin-port.pages.dev/" aria-label="Play The Assassin">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/the-assassin" aria-label="The Assassin on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-<div class="row">
-  <article class="card" style="--c:#c98a5e;--at:50% 50%">
-    <img src="img/mad-mod-mike.jpg" alt="">
-    <div class="text">
-      <h2>Mad Mod Mike</h2>
-      <div class="by"><span class="year">2005</span> · <span class="vendor">NVIDIA</span>, GeForce 7</div>
-      <div class="more"><div>
-        <p>A character with morphed expressions and grown hair acts out the storyboard in a bedroom and a workshop, with rocket flames and sparks.</p>
-        <div class="actions">
-          <a class="demo" href="https://mad-mod-mike-port.pages.dev/" aria-label="Play Mad Mod Mike">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/mad-mod-mike" aria-label="Mad Mod Mike on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#7ea7d8;--at:50% 50%;animation-delay:0.08s">
-    <img src="img/toy-shop.jpg" alt="">
-    <div class="text">
-      <h2>Toy Shop</h2>
-      <div class="by"><span class="year">2005</span> · <span class="vendor">ATI</span>, Radeon X1800</div>
-      <div class="more"><div>
-        <p>A rainy night outside a toy shop: rain and ripples simulated on the GPU, streaking window water, wet streets and parallax-mapped walls.</p>
-        <div class="actions">
-          <a class="demo" href="https://toy-shop-port.pages.dev/" aria-label="Play Toy Shop">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/toy-shop" aria-label="Toy Shop on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#83cac0;--at:49% 47%;animation-delay:0.16s">
-    <img src="img/geoforms.jpg" alt="">
-    <div class="text">
-      <h2>GeoForms</h2>
-      <div class="by"><span class="year">2006</span> · <span class="vendor">NVIDIA</span>, GeForce 7</div>
-      <div class="more"><div>
-        <p>Liquid shapes pulse to audio, with refraction, Fresnel reflections and the original stencil images.</p>
-        <div class="actions">
-          <a class="demo" href="https://radeon-8500-port.pages.dev/geoforms/" aria-label="Play GeoForms">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/radeon-8500" aria-label="GeoForms on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-  <article class="card" style="--c:#c7b1e6;--at:54% 50%;animation-delay:0.24s">
-    <img src="img/box-of-smoke.jpg" alt="">
-    <div class="text">
-      <h2>Box of Smoke</h2>
-      <div class="by"><span class="year">2006</span> · <span class="vendor">NVIDIA</span>, GeForce 8</div>
-      <div class="more"><div>
-        <p>Smoke and water simulated on the card itself. Stir it with the pointer.</p>
-        <div class="actions">
-          <a class="demo" href="https://box-of-smoke-port.pages.dev/" aria-label="Play Box of Smoke">Play</a>
-          <a class="source" href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/box-of-smoke" aria-label="Box of Smoke on GitHub">GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-      </div></div>
-    </div>
-  </article>
-</div>
-  <p class="empty" hidden>No demos match these filters.</p>
+<p class="empty" hidden>No demos match. <button type="button">Clear the search</button></p>
 </main>
-<footer>The demos and their art belong to 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics, ELSA and Animusic. The ports are unofficial. Best with sound.</footer>
+</div>
+<footer>The demos and their art belong to 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics, ELSA and Animusic. The ports are unofficial. Best with sound. Source on <a href="https://github.com/arkits/gpu-demo-gallery">GitHub</a>.</footer>
+
+<dialog class="viewer" aria-label="Demo viewer">
+  <div class="stage">
+    <img alt="">
+    <button class="nav prev" type="button" aria-label="Previous demo">←</button>
+    <button class="nav next" type="button" aria-label="Next demo">→</button>
+  </div>
+  <div class="panel">
+    <div class="panel-top"><span class="v-index"></span><button class="close" type="button" aria-label="Close">✕</button></div>
+    <p class="v-year" aria-hidden="true"></p>
+    <h2 class="v-title"></h2>
+    <p class="v-meta"></p>
+    <p class="v-blurb"></p>
+    <div class="v-links"><a class="play">Play</a><a class="ghost source">GitHub <span aria-hidden="true">↗</span></a></div>
+    <p class="hint"><kbd>←</kbd> <kbd>→</kbd> browse · <kbd>Esc</kbd> close</p>
+  </div>
+  <div class="strip" aria-label="All demos in view"></div>
+</dialog>
+
 <script>
-  const toolbar = document.querySelector('.toolbar');
-  const gallery = document.querySelector('main');
-  const vendor = document.querySelector('#vendor');
-  const year = document.querySelector('#year');
-  const sort = document.querySelector('#sort');
-  const search = document.querySelector('#search');
-  const count = document.querySelector('#count');
-  const clear = toolbar.querySelector('.clear');
-  const empty = gallery.querySelector('.empty');
-  const rows = Array.from(gallery.querySelectorAll('.row'), element => ({
-    element,
-    size: element.children.length,
+  document.documentElement.classList.add('js');
+  const $ = (s, el = document) => el.querySelector(s);
+  const gallery = $('#gallery');
+  const flat = $('.grid', gallery);
+  const empty = $('.empty', gallery);
+  const search = $('#search');
+  const chipsBox = $('.chips');
+  const sortButton = $('.sort');
+  const count = $('#count');
+  const rail = $('.rail');
+
+  const demos = [...document.querySelectorAll('.tile')].map(el => ({
+    el,
+    id: el.id,
+    year: el.dataset.year,
+    vendor: el.dataset.vendor,
+    title: $('h3', el).textContent,
+    card: $('.meta', el).textContent.slice(el.dataset.vendor.length).trim(),
+    blurb: $('.blurb', el).textContent,
+    play: $('.play', el).href,
+    source: $('.source', el).href,
+    thumb: $('img', el).getAttribute('src'),
+    style: el.getAttribute('style') || '',
+    text: el.textContent.replace(/\s+/g, ' ').toLowerCase(),
   }));
-  const cards = Array.from(gallery.querySelectorAll('.card'), element => ({
-    element,
-    vendor: element.querySelector('.vendor').textContent,
-    year: element.querySelector('.year').textContent,
-    text: [...element.querySelectorAll('h2, .by, .more p')].map(e => e.textContent).join(' ').replace(/\s+/g, ' ').toLowerCase(),
-  }));
+  const byId = new Map(demos.map(d => [d.id, d]));
+  const full = d => d.thumb.replace('img/t/', 'img/');
 
-  for (const select of [vendor, year]) {
-    const options = [...new Set(cards.map(card => card[select.id]))].sort();
-    for (const option of options) select.add(new Option(option));
-  }
-
-  function updateGallery() {
-    const galleryOffset = gallery.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom;
-    const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const filtered = Boolean(vendor.value || year.value || terms.length);
-    let visible = 0;
-
-    for (const card of cards) {
-      const matches = (!vendor.value || card.vendor === vendor.value) &&
-        (!year.value || card.year === year.value) &&
-        terms.every(term => card.text.includes(term));
-      card.element.hidden = !matches;
-      if (matches) visible++;
-    }
-
-    for (const { element } of rows) element.hidden = !element.querySelector('.card:not([hidden])');
-    gallery.toggleAttribute('data-filtered', filtered);
-    empty.hidden = visible !== 0;
-    clear.hidden = !filtered;
-    count.value = filtered ? `${visible} of ${cards.length} demos` : `${cards.length} demos`;
-
-    if (galleryOffset < 0) scrollBy(0, gallery.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom);
-  }
-
-  function sortGallery() {
-    const direction = sort.value === 'newest' ? -1 : 1;
-    const ordered = [...cards].sort((a, b) => direction * (a.year - b.year));
-    let start = 0;
-
-    for (const { element, size } of rows) {
-      element.append(...ordered.slice(start, start + size).map(card => card.element));
-      start += size;
-    }
-
-    updateGallery();
-  }
-
-  search.addEventListener('input', updateGallery);
-  search.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && search.value) { search.value = ''; updateGallery(); }
+  // Group the flat list of tiles into one section per year.
+  const years = [...new Set(demos.map(d => d.year))].sort();
+  const sections = years.map(year => {
+    const section = document.createElement('section');
+    section.className = 'year';
+    section.id = 'y' + year;
+    section.setAttribute('aria-labelledby', 'h' + year);
+    section.innerHTML = `<header class="year-head"><h2 id="h${year}">${year}</h2><p></p></header><div class="grid"></div>`;
+    const grid = $('.grid', section);
+    const members = demos.filter(d => d.year === year);
+    grid.append(...members.map(d => d.el));
+    const link = document.createElement('a');
+    link.href = '#' + section.id;
+    link.innerHTML = `<span>${year}</span><i></i><b></b>`;
+    rail.append(link);
+    return { year, section, grid, members, link, note: $('.year-head p', section) };
   });
-  addEventListener('keydown', event => {
-    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.target.closest('input, select, textarea')) {
-      event.preventDefault();
+  flat.replaceWith(...sections.map(s => s.section));
+
+  // Vendor chips, busiest first.
+  const vendorCounts = demos.reduce((m, d) => m.set(d.vendor, (m.get(d.vendor) || 0) + 1), new Map());
+  const vendors = [...vendorCounts].sort((a, b) => b[1] - a[1]);
+  let vendor = '';
+  for (const [name, n] of [['', demos.length], ...vendors]) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'chip';
+    chip.dataset.vendor = name;
+    chip.setAttribute('aria-pressed', String(name === vendor));
+    chip.innerHTML = `${name || 'All'} <small>${n}</small>`;
+    chip.addEventListener('click', () => { vendor = name; update(); });
+    chipsBox.append(chip);
+  }
+
+  $('[data-stat="demos"]').textContent = demos.length;
+  $('[data-stat="vendors"]').textContent = vendorCounts.size;
+  $('[data-stat="years"]').textContent = years.length;
+
+  let newest = false;
+  let visible = demos;
+
+  function update() {
+    const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    for (const chip of chipsBox.children) chip.setAttribute('aria-pressed', String(chip.dataset.vendor === vendor));
+    const most = Math.max(...sections.map(s => s.members.length));
+    for (const s of sections) {
+      let shown = 0;
+      const names = new Set();
+      for (const d of s.members) {
+        const match = (!vendor || d.vendor === vendor) && terms.every(t => d.text.includes(t));
+        d.el.hidden = !match;
+        d.el.classList.remove('lead');
+        if (match) { shown++; names.add(d.vendor); }
+      }
+      // A year with enough demos opens on one large picture.
+      const first = s.members.find(d => !d.el.hidden);
+      if (first && shown >= 5) first.el.classList.add('lead');
+      s.section.hidden = shown === 0;
+      s.note.innerHTML = `<b>${shown}</b> demo${shown === 1 ? '' : 's'} · ${[...names].join(', ')}`;
+      s.link.style.setProperty('--w', shown / most);
+      $('b', s.link).textContent = shown;
+      s.link.classList.toggle('none', shown === 0);
+    }
+    const order = newest ? [...sections].reverse() : sections;
+    visible = order.flatMap(s => (newest ? [...s.members].reverse() : s.members).filter(d => !d.el.hidden));
+    empty.hidden = visible.length > 0;
+    const filtered = vendor || terms.length;
+    count.value = filtered ? `${visible.length} of ${demos.length}` : `${demos.length} demos`;
+    if (viewer.open) buildStrip();
+  }
+
+  function sort() {
+    newest = !newest;
+    sortButton.firstChild.textContent = newest ? 'Newest first ' : 'Oldest first ';
+    $('span', sortButton).textContent = newest ? '↑' : '↓';
+    const order = newest ? [...sections].reverse() : sections;
+    gallery.prepend(...order.map(s => s.section));
+    rail.append(...order.map(s => s.link));
+    for (const s of sections) s.grid.append(...(newest ? [...s.members].reverse() : s.members).map(d => d.el));
+    update();
+  }
+
+  // Tiles rise in as they scroll into view.
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) {
+    const rise = new IntersectionObserver(entries => {
+      let k = 0;
+      for (const e of entries) if (e.isIntersecting) {
+        e.target.style.setProperty('--d', `${Math.min(k++, 8) * 55}ms`);
+        e.target.classList.add('in');
+        rise.unobserve(e.target);
+      }
+    }, { rootMargin: '0px 0px -40px' });
+    for (const d of demos) { d.el.classList.add('rise'); rise.observe(d.el); }
+  }
+
+  // The rail follows the year on screen.
+  const spy = new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting) {
+      for (const s of sections) s.link.setAttribute('aria-current', String(s.section === e.target));
+    }
+  }, { rootMargin: '-35% 0px -60% 0px' });
+  for (const s of sections) spy.observe(s.section);
+
+  /* Viewer */
+  const viewer = $('.viewer');
+  const stageImg = $('.stage img', viewer);
+  const strip = $('.strip', viewer);
+  let current = null;
+
+  function buildStrip() {
+    strip.replaceChildren(...visible.map(d => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('style', d.style);
+      b.setAttribute('aria-label', d.title);
+      b.innerHTML = `<img src="${d.thumb}" alt="" loading="lazy" decoding="async">`;
+      b.addEventListener('click', () => show(d));
+      b.dataset.id = d.id;
+      return b;
+    }));
+    if (current) markStrip();
+  }
+  function markStrip() {
+    for (const b of strip.children) {
+      const on = b.dataset.id === current.id;
+      b.setAttribute('aria-current', String(on));
+      if (on) {
+        const left = b.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft;
+        strip.scrollTo({ left: left - (strip.clientWidth - b.offsetWidth) / 2, behavior: strip.dataset.ready ? 'smooth' : 'instant' });
+        strip.dataset.ready = '1';
+      }
+    }
+  }
+  function show(d) {
+    const changed = current && current !== d;
+    current = d;
+    viewer.setAttribute('style', d.style);
+    const list = visible.includes(d) ? visible : demos;
+    $('.v-index', viewer).textContent = `${String(list.indexOf(d) + 1).padStart(2, '0')} / ${String(list.length).padStart(2, '0')}`;
+    $('.v-year', viewer).textContent = d.year;
+    $('.v-title', viewer).textContent = d.title;
+    $('.v-meta', viewer).replaceChildren(Object.assign(document.createElement('b'), { textContent: d.vendor }), ' · ' + d.card);
+    $('.v-blurb', viewer).textContent = d.blurb;
+    $('.v-links .play', viewer).href = d.play;
+    $('.v-links .play', viewer).setAttribute('aria-label', 'Play ' + d.title);
+    $('.v-links .source', viewer).href = d.source;
+    // Show the thumbnail at once, then the full frame when it arrives.
+    stageImg.src = d.thumb;
+    stageImg.alt = d.title;
+    const big = new Image();
+    big.onload = () => { if (current === d) stageImg.src = big.src; };
+    big.src = full(d);
+    if (changed) { stageImg.classList.remove('swap'); void stageImg.offsetWidth; stageImg.classList.add('swap'); }
+    for (const n of [step(1, true), step(-1, true)]) if (n) new Image().src = full(n);
+    markStrip();
+    history.replaceState(null, '', '#' + d.id);
+  }
+  function step(dir, peek) {
+    const list = visible.includes(current) ? visible : demos;
+    const n = list[(list.indexOf(current) + dir + list.length) % list.length];
+    return peek ? n : show(n);
+  }
+  function open(d) {
+    if (!viewer.open) { delete strip.dataset.ready; viewer.showModal(); buildStrip(); }
+    show(d);
+    $('.v-links .play', viewer).focus({ preventScroll: true });
+  }
+  function closed() {
+    history.replaceState(null, '', location.pathname + location.search);
+    if (current) { current.el.scrollIntoView({ block: 'nearest' }); $('.open', current.el).focus({ preventScroll: true }); }
+  }
+
+  gallery.addEventListener('click', e => {
+    const link = e.target.closest('.open');
+    if (!link || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    open(byId.get(link.closest('.tile').id));
+  });
+  $('.prev', viewer).addEventListener('click', () => step(-1));
+  $('.next', viewer).addEventListener('click', () => step(1));
+  $('.close', viewer).addEventListener('click', () => viewer.close());
+  viewer.addEventListener('close', closed);
+  viewer.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+  });
+  // Swipe between demos on touch screens.
+  let touchX = null;
+  $('.stage', viewer).addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, { passive: true });
+  $('.stage', viewer).addEventListener('touchend', e => {
+    if (touchX === null) return;
+    const dx = e.changedTouches[0].clientX - touchX;
+    if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
+    touchX = null;
+  });
+
+  search.addEventListener('input', update);
+  search.addEventListener('keydown', e => { if (e.key === 'Escape' && search.value) { search.value = ''; update(); } });
+  addEventListener('keydown', e => {
+    if (e.key === '/' && !viewer.open && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest('input, textarea')) {
+      e.preventDefault();
       search.focus();
     }
   });
-  vendor.addEventListener('change', updateGallery);
-  year.addEventListener('change', updateGallery);
-  sort.addEventListener('change', sortGallery);
-  clear.addEventListener('click', () => {
-    search.value = '';
-    vendor.value = '';
-    year.value = '';
-    search.focus({ preventScroll: true });
-    updateGallery();
-  });
+  sortButton.addEventListener('click', sort);
+  $('button', empty).addEventListener('click', () => { search.value = ''; vendor = ''; update(); search.focus(); });
 
-  sortGallery();
-  toolbar.querySelector('.filters').hidden = false;
-  toolbar.querySelector('.results').hidden = false;
+  for (const el of [$('.search'), chipsBox, sortButton, rail, $('.stats')]) el.hidden = false;
+  update();
+  const start = byId.get(decodeURIComponent(location.hash.slice(1)));
+  if (start) open(start);
 </script>
 </body>
 </html>

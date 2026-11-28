@@ -107,5 +107,11 @@ shot wizards-tower 1 2
 for demo in dolphin nature rachel island1 island2 island3 treasure-chest geoforms; do
   make "$demo" "radeon-8500/target/shots/$demo.png" in_w:in_h
 done
+# Grid and filmstrip thumbnails; the viewer loads the full frame.
+mkdir -p dist/img/t
+for f in dist/img/*.jpg; do
+  t=dist/img/t/${f##*/}
+  [ "$t" -nt "$f" ] || ffmpeg -v error -y -i "$f" -vf "scale=720:-2:flags=lanczos" -q:v 5 "$t"
+done
 echo '<!doctype html><title>Not found</title><p>Not found.' > dist/404.html
 ls -l dist/img

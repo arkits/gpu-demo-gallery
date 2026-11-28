@@ -119,7 +119,7 @@ Wrangler handles the Cloudflare project and deployment. You need to authenticate
 ## Add a demo
 
 1. Add the port under `demos/<name>/`. New ports belong here rather than in separate repositories.
-2. Add a card to `web/index.html` with the demo's name, year, vendor, hardware, description and links.
+2. Add an `<article class="tile">` to `web/index.html` with the demo's name, year, vendor, hardware, description and links. Tiles can go in any order: the page groups them by year. The `id` must match the image name in `dist/img/`.
 3. Add a screenshot rule to `scripts/build.sh`.
 4. Run `scripts/build.sh` and check the generated gallery in `dist/`.
 
