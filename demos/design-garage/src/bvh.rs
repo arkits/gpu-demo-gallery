@@ -22,7 +22,10 @@ struct Aabb {
 }
 
 impl Aabb {
-    const EMPTY: Aabb = Aabb { lo: [f32::INFINITY; 3], hi: [f32::NEG_INFINITY; 3] };
+    const EMPTY: Aabb = Aabb {
+        lo: [f32::INFINITY; 3],
+        hi: [f32::NEG_INFINITY; 3],
+    };
     fn grow(&mut self, o: &Aabb) {
         for k in 0..3 {
             self.lo[k] = self.lo[k].min(o.lo[k]);
@@ -36,7 +39,11 @@ impl Aabb {
         }
     }
     fn area(&self) -> f32 {
-        let d = [self.hi[0] - self.lo[0], self.hi[1] - self.lo[1], self.hi[2] - self.lo[2]];
+        let d = [
+            self.hi[0] - self.lo[0],
+            self.hi[1] - self.lo[1],
+            self.hi[2] - self.lo[2],
+        ];
         if d[0] < 0.0 {
             return 0.0;
         }
@@ -62,11 +69,20 @@ pub fn build(positions: &[[f32; 3]], tris: &[[u32; 3]]) -> Bvh {
         for &i in t {
             b.grow_p(positions[i as usize]);
         }
-        cent.push([(b.lo[0] + b.hi[0]) * 0.5, (b.lo[1] + b.hi[1]) * 0.5, (b.lo[2] + b.hi[2]) * 0.5]);
+        cent.push([
+            (b.lo[0] + b.hi[0]) * 0.5,
+            (b.lo[1] + b.hi[1]) * 0.5,
+            (b.lo[2] + b.hi[2]) * 0.5,
+        ]);
         boxes.push(b);
     }
     let mut order: Vec<u32> = (0..n as u32).collect();
-    let mut nodes = vec![Node { lo: [0.0; 3], a: 0, hi: [0.0; 3], n: 0 }];
+    let mut nodes = vec![Node {
+        lo: [0.0; 3],
+        a: 0,
+        hi: [0.0; 3],
+        n: 0,
+    }];
     // (node index, start, end)
     let mut work = vec![(0usize, 0usize, n)];
     while let Some((ni, s, e)) = work.pop() {
@@ -90,7 +106,8 @@ pub fn build(positions: &[[f32; 3]], tris: &[[u32; 3]]) -> Bvh {
                 let mut bins = [(Aabb::EMPTY, 0usize); BINS];
                 let scale = BINS as f32 / ext;
                 for &t in &order[s..e] {
-                    let b = (((cent[t as usize][axis] - cb.lo[axis]) * scale) as usize).min(BINS - 1);
+                    let b =
+                        (((cent[t as usize][axis] - cb.lo[axis]) * scale) as usize).min(BINS - 1);
                     bins[b].0.grow(&boxes[t as usize]);
                     bins[b].1 += 1;
                 }
@@ -142,8 +159,18 @@ pub fn build(positions: &[[f32; 3]], tris: &[[u32; 3]]) -> Bvh {
         match split {
             Some(m) => {
                 let l = nodes.len();
-                nodes.push(Node { lo: [0.0; 3], a: 0, hi: [0.0; 3], n: 0 });
-                nodes.push(Node { lo: [0.0; 3], a: 0, hi: [0.0; 3], n: 0 });
+                nodes.push(Node {
+                    lo: [0.0; 3],
+                    a: 0,
+                    hi: [0.0; 3],
+                    n: 0,
+                });
+                nodes.push(Node {
+                    lo: [0.0; 3],
+                    a: 0,
+                    hi: [0.0; 3],
+                    n: 0,
+                });
                 nodes[ni].a = l as u32;
                 nodes[ni].n = 0;
                 work.push((l + 1, m, e));
@@ -168,7 +195,12 @@ pub fn build(positions: &[[f32; 3]], tris: &[[u32; 3]]) -> Bvh {
 /// `tri_offset_b` is added to the leaf triangle indices of `b`.
 pub fn join(a: &[Node], b: &[Node], tri_offset_b: u32) -> Vec<Node> {
     let mut out = Vec::with_capacity(a.len() + b.len() + 1);
-    let mut root = Node { lo: [0.0; 3], a: 1, hi: [0.0; 3], n: 0 };
+    let mut root = Node {
+        lo: [0.0; 3],
+        a: 1,
+        hi: [0.0; 3],
+        n: 0,
+    };
     for k in 0..3 {
         root.lo[k] = a[0].lo[k].min(b[0].lo[k]);
         root.hi[k] = a[0].hi[k].max(b[0].hi[k]);

@@ -61,7 +61,11 @@ pub fn cast(models: &[&GpuModel], o: Vec3, d: Vec3) -> Option<Hit> {
                     let tri = m.tris[i as usize];
                     let tmax = best.as_ref().map(|b| b.t).unwrap_or(f32::INFINITY);
                     if let Some(t) = tri_t(m, tri, o, d, tmax) {
-                        best = Some(Hit { t, element: mi, material: tri[3] as usize });
+                        best = Some(Hit {
+                            t,
+                            element: mi,
+                            material: tri[3] as usize,
+                        });
                     }
                 }
             } else if n.lo[0] <= n.hi[0] {

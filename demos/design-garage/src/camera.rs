@@ -78,7 +78,11 @@ pub struct Manipulator {
 
 impl Default for Manipulator {
     fn default() -> Self {
-        Manipulator { speed: SPEED, drag: None, last: (0.0, 0.0) }
+        Manipulator {
+            speed: SPEED,
+            drag: None,
+            last: (0.0, 0.0),
+        }
     }
 }
 
@@ -100,8 +104,18 @@ impl Manipulator {
             // 0x4061f0: orbit about world Y, then camera X, 90 degrees per half window.
             Drag::Orbit => {
                 let (dx, dy) = (x1 - x0, y1 - y0);
-                v.orbit(Vec3::Y, v.target_dist, -dx * std::f32::consts::FRAC_PI_2, false);
-                v.orbit(Vec3::X, v.target_dist, dy * std::f32::consts::FRAC_PI_2, true);
+                v.orbit(
+                    Vec3::Y,
+                    v.target_dist,
+                    -dx * std::f32::consts::FRAC_PI_2,
+                    false,
+                );
+                v.orbit(
+                    Vec3::X,
+                    v.target_dist,
+                    dy * std::f32::consts::FRAC_PI_2,
+                    true,
+                );
             }
             // 0x405da0: turn in place (moves the pivot with the view).
             Drag::Pan => {
@@ -138,7 +152,13 @@ impl Manipulator {
 
     /// 0x405800: wheel dolly; shift = x4, ctrl = x0.25.
     pub fn wheel(&mut self, v: &mut View, notches: f32, shift: bool, ctrl: bool) {
-        let mult = if shift { 4.0 } else if ctrl { 0.25 } else { 1.0 };
+        let mult = if shift {
+            4.0
+        } else if ctrl {
+            0.25
+        } else {
+            1.0
+        };
         let delta = self.speed * mult * v.target_dist * notches * WHEEL_TICKS;
         v.dolly(delta);
     }

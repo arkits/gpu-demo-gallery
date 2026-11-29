@@ -1,9 +1,9 @@
 //! A loaded .sbf model flattened for the ray tracer: one vertex array, triangles ordered by
 //! their BVH leaves, the SBF materials and textures.
 
+use crate::Error;
 use crate::bvh::{self, Node};
 use crate::sbf;
-use crate::Error;
 
 pub const VATTR: usize = 10;
 
@@ -44,12 +44,25 @@ impl GpuModel {
             }
         }
         let b = bvh::build(&ptri, &idx3);
-        let tris: Vec<[u32; 4]> = b.order.iter().map(|&i| {
-            let t = idx3[i as usize];
-            [t[0], t[1], t[2], tris[i as usize]]
-        }).collect();
+        let tris: Vec<[u32; 4]> = b
+            .order
+            .iter()
+            .map(|&i| {
+                let t = idx3[i as usize];
+                [t[0], t[1], t[2], tris[i as usize]]
+            })
+            .collect();
         let (lo, hi) = (b.nodes[0].lo, b.nodes[0].hi);
-        GpuModel { nodes: b.nodes, tris, pos, vattr, textures: m.textures, materials: m.materials, lo, hi }
+        GpuModel {
+            nodes: b.nodes,
+            tris,
+            pos,
+            vattr,
+            textures: m.textures,
+            materials: m.materials,
+            lo,
+            hi,
+        }
     }
 
     pub fn write(&self) -> Vec<u8> {
@@ -111,12 +124,22 @@ impl GpuModel {
         let mut textures = Vec::new();
         for _ in 0..nt {
             let (width, height, w0, w1) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
-            textures.push(sbf::Texture { width, height, wrap: [w0, w1], rgba: r.blob()?.to_vec() });
+            textures.push(sbf::Texture {
+                width,
+                height,
+                wrap: [w0, w1],
+                rgba: r.blob()?.to_vec(),
+            });
         }
         let nm = r.u32()?;
         let mut materials = Vec::new();
         for _ in 0..nm {
-            let mut m = sbf::Material { name: r.str()?, rtfx_name: r.str()?, annotation: r.str()?, params: Vec::new() };
+            let mut m = sbf::Material {
+                name: r.str()?,
+                rtfx_name: r.str()?,
+                annotation: r.str()?,
+                params: Vec::new(),
+            };
             let np = r.u32()?;
             for _ in 0..np {
                 let name = r.str()?;
@@ -132,7 +155,16 @@ impl GpuModel {
             }
             materials.push(m);
         }
-        Ok(GpuModel { nodes, tris, pos, vattr, textures, materials, lo, hi })
+        Ok(GpuModel {
+            nodes,
+            tris,
+            pos,
+            vattr,
+            textures,
+            materials,
+            lo,
+            hi,
+        })
     }
 }
 

@@ -4,12 +4,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::Error;
 use crate::content::Files;
 use crate::model::GpuModel;
 use crate::render::{Context, PostParams};
 use crate::scene::{self, Camera, Lens, Material, SceneFile, Sky};
 use crate::shader::Sources;
-use crate::Error;
 
 pub fn models_path(v: &str) -> String {
     v.replace("$models$", "res/models")
@@ -39,7 +39,11 @@ impl View {
             dir: glam::Vec3::from(c.direction).normalize(),
             up: glam::Vec3::from(c.up).normalize(),
             target_dist: c.target_dist,
-            lens: Lens { focal_length: c.focal_length, f_number: c.f_number, focus: c.focus_dist },
+            lens: Lens {
+                focal_length: c.focal_length,
+                f_number: c.f_number,
+                focus: c.focus_dist,
+            },
         }
     }
 }
@@ -73,32 +77,69 @@ pub struct Session {
 }
 
 fn state1(sf: &SceneFile, k: &str, d: f32) -> f32 {
-    sf.state.get(k).and_then(|v| v.first().copied()).unwrap_or(d)
+    sf.state
+        .get(k)
+        .and_then(|v| v.first().copied())
+        .unwrap_or(d)
 }
 
 impl Session {
     pub fn new(src: &Sources) -> Session {
         let defaults = src.materials.iter().map(scene::program_defaults).collect();
-        let cam = Camera { direction: [0.0, 0.0, -1.0], up: [0.0, 1.0, 0.0], focus_dist: 1.0, target_dist: 1.0, fov: 0.785398, focal_length: 4.0, f_number: 32.0, ..Default::default() };
+        let cam = Camera {
+            direction: [0.0, 0.0, -1.0],
+            up: [0.0, 1.0, 0.0],
+            focus_dist: 1.0,
+            target_dist: 1.0,
+            fov: 0.785398,
+            focal_length: 4.0,
+            f_number: 32.0,
+            ..Default::default()
+        };
         Session {
             defaults,
             env: None,
             vehicle: None,
             cameras: Vec::new(),
             view: View::from_camera(&cam),
-            lighting: Lighting { sun_phi: 0.0, sun_theta: 0.0, turbidity: 2.0, overcast: 0.0 },
-            tone: Tone { exposure: 2.2, bloom: 0.07, vignetting: 0.3, gamma: 2.2 },
+            lighting: Lighting {
+                sun_phi: 0.0,
+                sun_theta: 0.0,
+                turbidity: 2.0,
+                overcast: 0.0,
+            },
+            tone: Tone {
+                exposure: 2.2,
+                bloom: 0.07,
+                vignetting: 0.3,
+                gamma: 2.2,
+            },
             edits: Vec::new(),
         }
     }
 
     /// Load an element .mf (environment or vehicle) and its .sbf.
-    pub fn load_element(&self, files: &dyn Files, mf: &str, cache: &mut dyn FnMut(&str) -> Result<Rc<GpuModel>, Error>) -> Result<Element, Error> {
+    pub fn load_element(
+        &self,
+        files: &dyn Files,
+        mf: &str,
+        cache: &mut dyn FnMut(&str) -> Result<Rc<GpuModel>, Error>,
+    ) -> Result<Element, Error> {
         let text = String::from_utf8_lossy(&files.read(mf)?).into_owned();
         let sf = scene::parse_scene(&text);
-        let sbf = sf.elements.iter().find(|(n, _)| n == "modelfile").map(|(_, v)| models_path(v)).ok_or_else(|| format!("{mf} names no model file"))?;
+        let sbf = sf
+            .elements
+            .iter()
+            .find(|(n, _)| n == "modelfile")
+            .map(|(_, v)| models_path(v))
+            .ok_or_else(|| format!("{mf} names no model file"))?;
         let model = cache(&sbf)?;
-        let mut el = Element { mf: mf.to_string(), sbf, model, materials: Vec::new() };
+        let mut el = Element {
+            mf: mf.to_string(),
+            sbf,
+            model,
+            materials: Vec::new(),
+        };
         self.restyle(&mut el, &sf);
         Ok(el)
     }
@@ -112,7 +153,14 @@ impl Session {
             .materials
             .iter()
             .map(|m| {
-                let p = style.materials.iter().rev().chain(self.edits.iter().rev()).find(|o| o.name == m.rtfx_name).and_then(|o| o.program.as_deref()).map(scene::program_id);
+                let p = style
+                    .materials
+                    .iter()
+                    .rev()
+                    .chain(self.edits.iter().rev())
+                    .find(|o| o.name == m.rtfx_name)
+                    .and_then(|o| o.program.as_deref())
+                    .map(scene::program_id);
                 Material::from_sbf(m, &self.defaults, 0, p)
             })
             .collect();
@@ -143,9 +191,19 @@ impl Session {
         }
     }
 
-    pub fn load_scene(&mut self, files: &dyn Files, sf_path: &str, cache: &mut dyn FnMut(&str) -> Result<Rc<GpuModel>, Error>) -> Result<(), Error> {
+    pub fn load_scene(
+        &mut self,
+        files: &dyn Files,
+        sf_path: &str,
+        cache: &mut dyn FnMut(&str) -> Result<Rc<GpuModel>, Error>,
+    ) -> Result<(), Error> {
         let sf = scene::parse_scene(&String::from_utf8_lossy(&files.read(sf_path)?));
-        let get = |n: &str| sf.elements.iter().find(|(k, _)| k == n).map(|(_, v)| models_path(v));
+        let get = |n: &str| {
+            sf.elements
+                .iter()
+                .find(|(k, _)| k == n)
+                .map(|(_, v)| models_path(v))
+        };
         self.edits = sf.materials.clone();
         if let Some(env) = get("environment") {
             self.env = Some(self.load_element(files, &env, cache)?);
@@ -160,7 +218,10 @@ impl Session {
 
     pub fn apply_edits(&mut self) {
         let edits = self.edits.clone();
-        for el in [self.env.as_mut(), self.vehicle.as_mut()].into_iter().flatten() {
+        for el in [self.env.as_mut(), self.vehicle.as_mut()]
+            .into_iter()
+            .flatten()
+        {
             for o in &edits {
                 for m in el.materials.iter_mut().filter(|m| m.name == o.name) {
                     m.apply(o, &self.defaults);
@@ -173,12 +234,21 @@ impl Session {
     /// texture indices moved past the environment's textures.
     pub fn material_words(&self) -> Vec<u32> {
         let mut out = Vec::new();
-        let tex_base = self.env.as_ref().map(|e| e.model.textures.len() as u32).unwrap_or(0);
+        let tex_base = self
+            .env
+            .as_ref()
+            .map(|e| e.model.textures.len() as u32)
+            .unwrap_or(0);
         for (el, base) in [(self.env.as_ref(), 0u32), (self.vehicle.as_ref(), tex_base)] {
             let Some(el) = el else { continue };
             for m in &el.materials {
                 let mut w = m.words();
-                for name in ["diffuseTexture", "specularTexture", "bumpTexture", "transparentTexture"] {
+                for name in [
+                    "diffuseTexture",
+                    "specularTexture",
+                    "bumpTexture",
+                    "transparentTexture",
+                ] {
                     let o = crate::ptx::slot(crate::ptx::MAT, name).unwrap();
                     if w[o] != 0xffff_ffff {
                         w[o] += base;
@@ -206,7 +276,11 @@ impl Session {
         c.set_f("camLensRadius", &[v.lens.lens_radius()]);
         c.set_f("camSensorDistance", &[v.lens.sensor_distance()]);
         let _ = aspect;
-        let sky = Sky::new(self.lighting.sun_phi, self.lighting.sun_theta, self.lighting.turbidity);
+        let sky = Sky::new(
+            self.lighting.sun_phi,
+            self.lighting.sun_theta,
+            self.lighting.turbidity,
+        );
         c.set_f("sunDirection", &sky.sun_direction());
         c.set_f("sunColor", &sky.sun_color());
         c.set_f("inv_divisor_Yxy", &sky.inv_divisor_yxy);

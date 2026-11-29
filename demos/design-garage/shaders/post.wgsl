@@ -66,7 +66,7 @@ fn tex2d_linear(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
 }
 
 fn isfinite3(v: vec4<f32>) -> bool {
-  let m = 3.4028235e38;
+  let m = bitcast<f32>(0x7f7fffffu);
   return abs(v.x) <= m && abs(v.y) <= m && abs(v.z) <= m;
 }
 
@@ -136,7 +136,7 @@ fn tonemap(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
   // DETECT_NANS: NaN shows cyan, Inf yellow.
   let o = original;
   if (o.x != o.x || o.y != o.y || o.z != o.z || o.w != o.w) { mapped_rgb = vec3<f32>(0.0, 1.0, 1.0); }
-  else if (!isfinite3(o) || abs(o.w) > 3.4028235e38) { mapped_rgb = vec3<f32>(1.0, 1.0, 0.0); }
+  else if (!isfinite3(o) || abs(o.w) > bitcast<f32>(0x7f7fffffu)) { mapped_rgb = vec3<f32>(1.0, 1.0, 0.0); }
   return vec4<f32>(vign * pow(max(mapped_rgb, vec3<f32>(0.0)), vec3<f32>(P.inv_gamma)), 1.0);
 }
 

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Design Garage · GPU Demo Gallery</title>
+<meta name="description" content="NVIDIA's 2010 OptiX ray-traced car configurator, ported to Rust and WebGPU.">
+<style>
+  :root { color-scheme: dark; --ink:#cccccc; --dim:#8a8a8a; --green:#76b900; --panel:#2b2b2bdd; --base:#111 }
+  * { box-sizing:border-box }
+  html, body { height:100%; margin:0; overflow:hidden; background:var(--base); color:var(--ink) }
+  body { font: 12px/1.35 "Trebuchet MS", "Segoe UI", sans-serif; user-select:none; -webkit-user-select:none }
+  canvas { position:absolute; inset:0; display:block; width:100%; height:100%; outline:none; touch-action:none }
+  #ui { position:absolute; inset:0; pointer-events:none }
+  #ui > * { pointer-events:auto }
+  .hidden { display:none !important }
+
+  /* Ribbon: tabs and the 175px panel (QML Ribbon / RibbonTab / RibbonPanel / RibbonGroup). */
+  #ribbon { position:absolute; left:0; right:0; top:0 }
+  #tabs { display:flex; gap:2px; padding:4px 6px 0; align-items:flex-end }
+  .tab { padding:5px 14px 4px; border-radius:6px 6px 0 0; background:#262626cc; color:var(--ink); cursor:pointer; font-size:13px; border:1px solid #444; border-bottom:none }
+  .tab:hover { color:#fff } .tab.on { background:var(--panel); color:var(--green) }
+  #panel { height:175px; background:var(--panel); border-bottom:1px solid #555; display:flex; gap:0; overflow:hidden }
+  .group { display:flex; flex-direction:column; border-right:1px solid #555; padding:8px 10px 4px; min-width:150px }
+  .group > .body { flex:1; min-height:0; display:flex; flex-direction:column; justify-content:center; gap:6px }
+  .group > .label { text-align:center; color:var(--dim); font-size:11px; padding-top:4px }
+  .wide { flex:1 }
+  .gallery { display:flex; gap:10px; overflow-x:auto; overflow-y:hidden; padding:2px 2px 6px; height:100% }
+  .item { flex:none; width:128px; text-align:center; cursor:pointer; border:2px solid transparent; border-radius:4px; padding:2px }
+  .item img { width:120px; height:90px; object-fit:cover; display:block; margin:0 auto; background:#444; border-radius:2px }
+  .item div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-top:3px }
+  .item:hover { border-color:#666 } .item.on { border-color:var(--green) }
+  .prop { display:grid; grid-template-columns:110px 1fr 46px; align-items:center; gap:8px; min-width:280px }
+  .prop .v { text-align:right; color:#fff }
+  .slider { position:relative; height:20px; cursor:pointer }
+  .slider::before { content:""; position:absolute; left:0; right:0; top:8px; height:4px; border-radius:2px; background:linear-gradient(#000 30%, #555) }
+  .slider i { position:absolute; top:0; width:10px; height:20px; margin-left:-5px; background:url(local/ui/ui-01.png) center/contain no-repeat }
+  #sun { width:114px; height:115px; position:relative; background:url(local/ui/ui-28.png) center/contain no-repeat; cursor:crosshair; border-radius:50% }
+  #sun .caret { position:absolute; left:50%; top:50%; width:12px; height:6px; margin:-3px 0 0 -6px; background:url(local/ui/ui-16.png) no-repeat }
+  #sun .handle { position:absolute; width:19px; height:19px; margin:-9.5px; background:url(local/ui/ui-32.png) no-repeat; pointer-events:none }
+  .swatch { width:62px; height:62px; border:1px solid #777; border-radius:3px; cursor:pointer }
+  .colors { display:flex; gap:12px; overflow-x:auto }
+  .color { width:116px; text-align:center }
+  .hsv { display:flex; justify-content:center; gap:6px; color:var(--dim); font-size:10px }
+  #picker { position:absolute; width:180px; padding:8px; background:#222e; border:1px solid #666; border-radius:4px; z-index:5 }
+  #picker canvas { position:static; width:164px; height:120px; cursor:crosshair; display:block }
+  #picker .hue { height:14px; margin-top:6px; background:linear-gradient(90deg,red,#ff0,lime,cyan,blue,#f0f,red); cursor:crosshair; position:relative }
+
+  /* Toolbar (top right). */
+  #toolbar { position:absolute; right:6px; top:4px; display:flex; gap:3px; align-items:center }
+  .tb { height:28px; min-width:30px; padding:0 6px; display:flex; align-items:center; justify-content:center; gap:3px; background:#262626cc; border:1px solid #444; border-radius:4px; cursor:pointer; color:var(--ink) }
+  .tb img { width:22px; height:22px } .tb .g { display:none }
+  .tb:hover img.w, .tb.on img.w { display:none } .tb:hover img.g, .tb.on img.g { display:block }
+  .tb.on { border-color:var(--green) } .tb b { font-style:italic } .tb.on b { color:var(--green) }
+  .menu { position:absolute; top:32px; right:0; min-width:140px; background:#262626f0; border:1px solid #555; border-radius:4px; padding:4px 0; z-index:6 }
+  .menu div { padding:5px 12px; cursor:pointer } .menu div:hover { color:var(--green) }
+  .menu small { color:var(--dim) }
+
+  /* Status bar (bottom). */
+  #status { position:absolute; left:0; right:0; bottom:0; height:24px; background:#1e1e1ecc; border-top:1px solid #444; display:flex; align-items:center; gap:18px; padding:0 10px }
+  #status b { color:#ccc } #status .help { flex:1; text-align:center; opacity:.4 }
+  #indicator { width:14px; height:14px; border-radius:50%; background:radial-gradient(circle at 35% 35%, #9f9, #3a0 55%, #130); box-shadow:0 0 4px #000 }
+  #indicator.off { background:radial-gradient(circle at 35% 35%, #ccc, #555 55%, #222) }
+  #res { position:absolute; border:1px solid var(--green); pointer-events:none; color:var(--green); font-size:11px; padding:2px 4px }
+
+  #help { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(560px, calc(100% - 24px)); max-height:80%; overflow:auto; background:#222d; border:1px solid #666; border-radius:6px; padding:16px 20px }
+  #help h2 { margin:0 0 8px; color:var(--green); font-size:16px } #help dl { display:grid; grid-template-columns:auto 1fr; gap:4px 16px; margin:0 } #help dt { color:#fff }
+  #loading { position:absolute; inset:0; display:grid; place-items:center; background:#000 }
+  #loading img { max-width:100%; max-height:100%; opacity:.9 }
+  #loading p { position:absolute; bottom:12%; left:0; right:0; text-align:center; color:#ddd; font-size:15px }
+  #busy { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:239px; height:114px; background:url(local/ui/ui-11.png); display:grid; place-items:center; color:#ddd; font-size:14px; text-align:center; padding:0 18px }
+  #err { position:absolute; inset:0; display:grid; place-content:center; text-align:center; background:#000; padding:24px }
+  #err h1 { color:var(--green); font-weight:600 } #err p { max-width:60ch; color:#ccc }
+  @media (max-width:700px) { .prop { min-width:220px; grid-template-columns:80px 1fr 40px } #toolbar { top:auto; bottom:30px } }
+</style>
+<script type="module" src="./player.js"></script>
+</head>
+<body>
+<canvas id="view" aria-label="Design Garage ray traced view" tabindex="0"></canvas>
+<div id="ui" class="hidden">
+  <div id="ribbon">
+    <div id="tabs"></div>
+    <div id="panel" class="hidden"></div>
+  </div>
+  <div id="toolbar"></div>
+  <div id="status">
+    <span><b>FPS:</b> <span id="fps">n/a</span></span>
+    <span><b>Elapsed:</b> <span id="elapsed">0.0</span></span>
+    <span><b>Iterations:</b> <span id="iters">0</span></span>
+    <span class="help">Press F1 for help</span>
+    <span id="mode"></span>
+    <div id="indicator" title="Rendering (space toggles)"></div>
+  </div>
+</div>
+<div id="busy" class="hidden">Loading…</div>
+<div id="help" class="hidden">
+  <h2>NVIDIA Design Garage</h2>
+  <dl>
+    <dt>Left drag</dt><dd>Orbit the camera</dd>
+    <dt>Ctrl + left drag</dt><dd>Pan</dd>
+    <dt>Middle drag, Shift + left drag</dt><dd>Truck</dd>
+    <dt>Ctrl + middle drag</dt><dd>Roll</dd>
+    <dt>Wheel</dt><dd>Dolly (Shift quickly, Ctrl slowly)</dd>
+    <dt>W / S</dt><dd>Double / halve dolly speed</dd>
+    <dt>Right click</dt><dd>Set the orbit point</dd>
+    <dt>Ctrl + right click</dt><dd>Set the focus point</dd>
+    <dt>Alt + right click</dt><dd>Get material</dd>
+    <dt>1 – 4</dt><dd>Camera presets (Ctrl stores)</dd>
+    <dt>A</dt><dd>Zoom all</dd>
+    <dt>Space</dt><dd>Rendering on / off</dd>
+    <dt>F</dt><dd>Full screen</dd>
+    <dt>F2</dt><dd>Cycle camera presets</dd>
+    <dt>F3</dt><dd>Statistics</dd>
+    <dt>Esc</dt><dd>Hide the interface</dd>
+  </dl>
+  <p>Interactive ray tracing while you navigate; with <b><i>HQ</i></b> on, path tracing refines the view whenever the camera rests. Port of NVIDIA's 2010 GeForce GTX 480 demo; the OptiX programs are translated from the original PTX.</p>
+</div>
+<div id="loading"><img src="local/ui/ui-14.png" alt=""><p id="progress">Loading Design Garage…</p></div>
+<div id="err" class="hidden"><h1>Design Garage</h1><p id="errmsg"></p></div>
+</body>
+</html>

@@ -90,7 +90,12 @@ impl<'a> Sbf<'a> {
         }
         let key = u32::from_le_bytes(b[0x22..0x26].try_into()?);
         let xb = b[0x26];
-        let mut s = Self { b, key, xb, scene: 0 };
+        let mut s = Self {
+            b,
+            key,
+            xb,
+            scene: 0,
+        };
         s.scene = s.off(s.u32(0x2c)?)?;
         Ok(s)
     }
@@ -117,7 +122,11 @@ impl<'a> Sbf<'a> {
 
     fn bytes(&self, o: usize, n: usize, xor: bool) -> Result<Vec<u8>, Error> {
         let v = self.b.get(o..o + n).ok_or("SBF array past the end")?;
-        Ok(if xor { v.iter().map(|c| c ^ self.xb).collect() } else { v.to_vec() })
+        Ok(if xor {
+            v.iter().map(|c| c ^ self.xb).collect()
+        } else {
+            v.to_vec()
+        })
     }
 
     fn string_at(&self, s: usize) -> Result<String, Error> {
@@ -157,7 +166,11 @@ impl<'a> Sbf<'a> {
         let code = self.u32(o + 4)?;
         match code {
             GROUP | LOD | SWITCH | TRANSFORM | ANIMATED_TRANSFORM => {
-                let xf = if code == TRANSFORM { xf * self.trafo(o + 0x48)? } else { xf };
+                let xf = if code == TRANSFORM {
+                    xf * self.trafo(o + 0x48)?
+                } else {
+                    xf
+                };
                 for child in self.offsets(o + 0x30)? {
                     self.node(child, xf, st)?;
                 }
@@ -165,11 +178,19 @@ impl<'a> Sbf<'a> {
             GEO_NODE => {
                 // 0x460de0: {StateSet, drawable count, drawables} per entry.
                 let n = self.u32(o + 0x30)? as usize;
-                let base = if n > 0 { self.off(self.u32(o + 0x34)?)? } else { 0 };
+                let base = if n > 0 {
+                    self.off(self.u32(o + 0x34)?)?
+                } else {
+                    0
+                };
                 for i in 0..n {
                     let e = base + 12 * i;
                     let ss = self.u32(e)?;
-                    let material = if ss == 0 { None } else { Some(self.material(self.off(ss)?, st)?) };
+                    let material = if ss == 0 {
+                        None
+                    } else {
+                        Some(self.material(self.off(ss)?, st)?)
+                    };
                     for d in self.offsets(e + 4)? {
                         self.triangles(d, material.unwrap_or(0), xf, st)?;
                     }
@@ -183,14 +204,24 @@ impl<'a> Sbf<'a> {
     /// nvmath::Trafo from the 17-float trafo_t (0x4477c0): orientation, scaling, translation,
     /// center, scale orientation.
     fn trafo(&self, o: usize) -> Result<glam::Mat4, Error> {
-        let v: Vec<f32> = (0..17).map(|i| self.f32(o + 4 * i)).collect::<Result<_, _>>()?;
+        let v: Vec<f32> = (0..17)
+            .map(|i| self.f32(o + 4 * i))
+            .collect::<Result<_, _>>()?;
         let q = glam::Quat::from_xyzw(v[0], v[1], v[2], v[3]);
         let s = glam::Vec3::new(v[4], v[5], v[6]);
         let t = glam::Vec3::new(v[7], v[8], v[9]);
         let c = glam::Vec3::new(v[10], v[11], v[12]);
         let so = glam::Quat::from_xyzw(v[13], v[14], v[15], v[16]);
-        let so = if so.length_squared() > 0.0 { so.normalize() } else { glam::Quat::IDENTITY };
-        let q = if q.length_squared() > 0.0 { q.normalize() } else { glam::Quat::IDENTITY };
+        let so = if so.length_squared() > 0.0 {
+            so.normalize()
+        } else {
+            glam::Quat::IDENTITY
+        };
+        let q = if q.length_squared() > 0.0 {
+            q.normalize()
+        } else {
+            glam::Quat::IDENTITY
+        };
         Ok(glam::Mat4::from_translation(t + c)
             * glam::Mat4::from_quat(q)
             * glam::Mat4::from_quat(so)
@@ -203,7 +234,10 @@ impl<'a> Sbf<'a> {
         if let Some(&i) = st.materials.get(&o) {
             return Ok(i);
         }
-        let mut m = Material { name: self.string_ref(o + 0x14)?, ..Default::default() };
+        let mut m = Material {
+            name: self.string_ref(o + 0x14)?,
+            ..Default::default()
+        };
         // StateSet (0x461320) -> variants {key, variant}; StateVariant (0x460ff0) -> passes;
         // StatePass (0x45f880) -> attributes.
         let nv = self.u32(o + 0x24)? as usize;
@@ -250,7 +284,9 @@ impl<'a> Sbf<'a> {
                 5 | 6 => {
                     let words = (size / 4) as usize;
                     let vo = if words > 0 { self.off(val)? } else { 0 };
-                    let raw: Vec<u32> = (0..words).map(|k| self.u32(vo + 4 * k)).collect::<Result<_, _>>()?;
+                    let raw: Vec<u32> = (0..words)
+                        .map(|k| self.u32(vo + 4 * k))
+                        .collect::<Result<_, _>>()?;
                     if typ == 6 {
                         Value::Floats(raw.into_iter().map(f32::from_bits).collect())
                     } else {
@@ -271,18 +307,34 @@ impl<'a> Sbf<'a> {
         }
         let image = self.u32(o + 0x20)?;
         let wrap = [self.u32(o + 0x40)?, self.u32(o + 0x44)?];
-        let t = if image == 0 { None } else { self.texture_image(self.off(image)?, wrap, st)? };
+        let t = if image == 0 {
+            None
+        } else {
+            self.texture_image(self.off(image)?, wrap, st)?
+        };
         st.textures.insert(o, t);
         Ok(t)
     }
 
     /// TextureImage (0x457580): {flags, gpu format, image count, images}; image =
     /// {width, height, depth, pixel format, data type, pixels, mip count, mips}.
-    fn texture_image(&self, o: usize, wrap: [u32; 2], st: &mut Load) -> Result<Option<usize>, Error> {
+    fn texture_image(
+        &self,
+        o: usize,
+        wrap: [u32; 2],
+        st: &mut Load,
+    ) -> Result<Option<usize>, Error> {
         let images = self.offsets(o + 8)?;
-        let Some(&im) = images.first() else { return Ok(None) };
-        let (w, h, d, fmt, typ) =
-            (self.u32(im)?, self.u32(im + 4)?, self.u32(im + 8)?, self.u32(im + 12)?, self.u32(im + 16)?);
+        let Some(&im) = images.first() else {
+            return Ok(None);
+        };
+        let (w, h, d, fmt, typ) = (
+            self.u32(im)?,
+            self.u32(im + 4)?,
+            self.u32(im + 8)?,
+            self.u32(im + 12)?,
+            self.u32(im + 16)?,
+        );
         if typ > 1 || d != 1 {
             return Err(format!("unsupported texture data type {typ} depth {d}").into());
         }
@@ -313,12 +365,23 @@ impl<'a> Sbf<'a> {
             }
         }
         let i = st.model.textures.len();
-        st.model.textures.push(Texture { width: w, height: h, rgba, wrap });
+        st.model.textures.push(Texture {
+            width: w,
+            height: h,
+            rgba,
+            wrap,
+        });
         Ok(Some(i))
     }
 
     /// Triangles (0x45ef40 -> 0x461d00): +0x20 VertexAttributeSet, +0x28 index count/offset.
-    fn triangles(&self, o: usize, material: usize, xf: glam::Mat4, st: &mut Load) -> Result<(), Error> {
+    fn triangles(
+        &self,
+        o: usize,
+        material: usize,
+        xf: glam::Mat4,
+        st: &mut Load,
+    ) -> Result<(), Error> {
         let code = self.u32(o + 4)?;
         if code != TRIANGLES {
             return Err(format!("unsupported SBF drawable 0x{code:x}").into());
@@ -333,7 +396,11 @@ impl<'a> Sbf<'a> {
         // VertexAttributeSet (0x4452f0): 16 slots of {size, type, count, offset} at +0x28.
         let slot = |k: usize| -> Result<Option<(usize, Vec<f32>)>, Error> {
             let s = vas + 0x28 + 16 * k;
-            let (size, typ, count) = (self.u32(s)? as usize, self.u32(s + 4)?, self.u32(s + 8)? as usize);
+            let (size, typ, count) = (
+                self.u32(s)? as usize,
+                self.u32(s + 4)?,
+                self.u32(s + 8)? as usize,
+            );
             if count == 0 {
                 return Ok(None);
             }
@@ -344,7 +411,10 @@ impl<'a> Sbf<'a> {
             Ok(Some((size, bytemuck::pod_collect_to_vec(&raw))))
         };
         let pos = slot(0)?;
-        let n = pos.as_ref().map(|(s, d)| d.len() / s).ok_or("triangles without positions")?;
+        let n = pos
+            .as_ref()
+            .map(|(s, d)| d.len() / s)
+            .ok_or("triangles without positions")?;
         let get3 = |v: &Option<(usize, Vec<f32>)>, i: usize| -> [f32; 3] {
             match v {
                 Some((s, d)) => {
@@ -361,15 +431,27 @@ impl<'a> Sbf<'a> {
         let (nrm, tc0, tc1, tan) = (slot(2)?, slot(8)?, slot(9)?, slot(14)?);
         let nm = glam::Mat3::from_mat4(xf).inverse().transpose();
         let identity = xf == glam::Mat4::IDENTITY;
-        let mut mesh = Mesh { material, indices, ..Default::default() };
+        let mut mesh = Mesh {
+            material,
+            indices,
+            ..Default::default()
+        };
         mesh.positions.reserve(n);
         for i in 0..n {
             let p = get3(&pos, i);
-            let (p, nn, t) = (glam::Vec3::from(p), glam::Vec3::from(get3(&nrm, i)), glam::Vec3::from(get3(&tan, i)));
+            let (p, nn, t) = (
+                glam::Vec3::from(p),
+                glam::Vec3::from(get3(&nrm, i)),
+                glam::Vec3::from(get3(&tan, i)),
+            );
             let (p, nn, t) = if identity {
                 (p, nn, t)
             } else {
-                (xf.transform_point3(p), nm * nn, glam::Mat3::from_mat4(xf) * t)
+                (
+                    xf.transform_point3(p),
+                    nm * nn,
+                    glam::Mat3::from_mat4(xf) * t,
+                )
             };
             mesh.positions.push(p.into());
             mesh.normals.push(nn.into());

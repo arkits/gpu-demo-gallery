@@ -10,6 +10,10 @@ pub mod sbf;
 pub mod scene;
 pub mod session;
 pub mod shader;
+pub mod ui;
+
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;

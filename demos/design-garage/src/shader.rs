@@ -22,7 +22,13 @@ pub struct Sources {
 
 impl Sources {
     pub fn parse(raygen: &str, materials: &[&str]) -> Result<Self, Error> {
-        Ok(Self { raygen: ptx::parse(raygen)?, materials: materials.iter().map(|s| ptx::parse(s)).collect::<Result<_, _>>()? })
+        Ok(Self {
+            raygen: ptx::parse(raygen)?,
+            materials: materials
+                .iter()
+                .map(|s| ptx::parse(s))
+                .collect::<Result<_, _>>()?,
+        })
     }
 
     /// Word bases of the constant tables in the `consts` buffer and their contents.
@@ -91,6 +97,8 @@ fn tex2d(ti: u32, u: f32, v: f32) -> vec4<f32> {
   let b = mix(texel(t, x0, y0 + 1), texel(t, x0 + 1, y0 + 1), ax);
   return mix(a, b, ay);
 }
+
+fn opaque(x: u32) -> u32 { return x; }
 
 fn vpos(i: u32) -> vec3<f32> { return vec3<f32>(pos[3u * i], pos[3u * i + 1u], pos[3u * i + 2u]); }
 
@@ -216,15 +224,33 @@ pub fn build(src: &Sources) -> Result<String, Error> {
     let (const_base, _) = src.constants();
     let mut body = String::new();
     let program_slot = ptx::slot(ptx::MAT, "__program").unwrap();
-    let techs: Vec<ptx::Technique> = src.materials.iter().map(|m| ptx::technique(&m.technique, m)).collect();
+    let techs: Vec<ptx::Technique> = src
+        .materials
+        .iter()
+        .map(|m| ptx::technique(&m.technique, m))
+        .collect();
     let rg = ptx::technique(&src.raygen.technique, &src.raygen);
     let (mut loc_words, mut saved_words) = (1usize, 1usize);
 
     // Translated programs.
     for (pi, (m, t)) in src.materials.iter().zip(&techs).enumerate() {
         let prefix = PROGRAMS[pi];
-        let emit = |entry: &str, kind: Kind, ray_type: usize, out: &mut String| -> Result<(usize, usize), Error> {
-            Gen { module: m, prefix, entry, kind, ray_type, depth: 0, const_base: &const_base }.emit(out).map_err(|e| format!("{prefix} {entry}: {e}").into())
+        let emit = |entry: &str,
+                    kind: Kind,
+                    ray_type: usize,
+                    out: &mut String|
+         -> Result<(usize, usize), Error> {
+            Gen {
+                module: m,
+                prefix,
+                entry,
+                kind,
+                ray_type,
+                depth: 0,
+                const_base: &const_base,
+            }
+            .emit(out)
+            .map_err(|e| format!("{prefix} {entry}: {e}").into())
         };
         if let Some(e) = &t.closest[0] {
             emit(e, Kind::Closest, 0, &mut body)?;
@@ -242,17 +268,39 @@ pub fn build(src: &Sources) -> Result<String, Error> {
     }
     for (i, e) in rg.raygen.iter().enumerate() {
         if i < 2 {
-            Gen { module: &src.raygen, prefix: "rg", entry: e, kind: Kind::RayGen, ray_type: 0, depth: 0, const_base: &const_base }.emit(&mut body)?;
+            Gen {
+                module: &src.raygen,
+                prefix: "rg",
+                entry: e,
+                kind: Kind::RayGen,
+                ray_type: 0,
+                depth: 0,
+                const_base: &const_base,
+            }
+            .emit(&mut body)?;
         }
     }
     for rt in [0usize, 2] {
         if let Some(e) = &rg.miss[rt] {
-            Gen { module: &src.raygen, prefix: "rg", entry: e, kind: Kind::Miss, ray_type: rt, depth: 0, const_base: &const_base }.emit(&mut body)?;
+            Gen {
+                module: &src.raygen,
+                prefix: "rg",
+                entry: e,
+                kind: Kind::Miss,
+                ray_type: rt,
+                depth: 0,
+                const_base: &const_base,
+            }
+            .emit(&mut body)?;
         }
     }
 
     let mut out = String::new();
-    out.push_str(&RUNTIME.replace("MAT_STRIDE", &ptx::MAT_STRIDE.to_string()).replace("PROGRAM_SLOT", &program_slot.to_string()));
+    out.push_str(
+        &RUNTIME
+            .replace("MAT_STRIDE", &ptx::MAT_STRIDE.to_string())
+            .replace("PROGRAM_SLOT", &program_slot.to_string()),
+    );
     writeln!(
         out,
         "struct Frame {{ pc: u32, prog: u32, mb: u32, req_local: u32, pl: array<u32, 5>, ray: array<u32, 9>, attr: array<u32, 20>, t: f32, req: array<f32, 8>, loc: array<u32, {loc_words}>, saved: array<u32, {saved_words}> }}\n"
@@ -262,32 +310,56 @@ pub fn build(src: &Sources) -> Result<String, Error> {
     // Dispatchers.
     for rt in 0..3 {
         let w = PAYLOAD_WORDS[rt];
-        writeln!(out, "fn has_ah_r{rt}(prog: u32) -> bool {{\n  switch prog {{")?;
+        writeln!(
+            out,
+            "fn has_ah_r{rt}(prog: u32) -> bool {{\n  switch prog {{"
+        )?;
         for (pi, t) in techs.iter().enumerate() {
             if t.any[rt].is_some() {
                 writeln!(out, "    case {pi}u: {{ return true; }}")?;
             }
         }
         writeln!(out, "    default: {{ return false; }}\n  }}\n}}\n")?;
-        writeln!(out, "fn ah_r{rt}(prog: u32, pl: array<u32, {w}>, mb: u32) -> AH{w} {{\n  switch prog {{")?;
+        writeln!(
+            out,
+            "fn ah_r{rt}(prog: u32, pl: array<u32, {w}>, mb: u32) -> AH{w} {{\n  switch prog {{"
+        )?;
         for (pi, t) in techs.iter().enumerate() {
             if let Some(e) = &t.any[rt] {
-                writeln!(out, "    case {pi}u: {{ return {}(pl, mb); }}", ptx::fn_name(PROGRAMS[pi], e, Kind::AnyHit, 0))?;
+                writeln!(
+                    out,
+                    "    case {pi}u: {{ return {}(pl, mb); }}",
+                    ptx::fn_name(PROGRAMS[pi], e, Kind::AnyHit, 0)
+                )?;
             }
         }
         writeln!(out, "    default: {{ return AH{w}(pl, 0u); }}\n  }}\n}}\n")?;
     }
-    writeln!(out, "fn ch_r0(prog: u32, pl: array<u32, 14>, mb: u32) -> array<u32, 14> {{\n  switch prog {{")?;
+    writeln!(
+        out,
+        "fn ch_r0(prog: u32, pl: array<u32, 14>, mb: u32) -> array<u32, 14> {{\n  switch prog {{"
+    )?;
     for (pi, t) in techs.iter().enumerate() {
         if let Some(e) = &t.closest[0] {
-            writeln!(out, "    case {pi}u: {{ return {}(pl, mb); }}", ptx::fn_name(PROGRAMS[pi], e, Kind::Closest, 0))?;
+            writeln!(
+                out,
+                "    case {pi}u: {{ return {}(pl, mb); }}",
+                ptx::fn_name(PROGRAMS[pi], e, Kind::Closest, 0)
+            )?;
         }
     }
     writeln!(out, "    default: {{ return pl; }}\n  }}\n}}\n")?;
-    writeln!(out, "fn step_r2(fr: ptr<function, Frame>) -> u32 {{\n  switch (*fr).prog {{")?;
+    writeln!(
+        out,
+        "fn step_r2(fr: ptr<function, Frame>) -> u32 {{\n  switch (*fr).prog {{"
+    )?;
     for (pi, t) in techs.iter().enumerate() {
         if let Some(e) = &t.closest[2] {
-            writeln!(out, "    case {pi}u: {{ return {}(fr); }}", ptx::fn_name(PROGRAMS[pi], e, Kind::Closest, 0))?;
+            writeln!(
+                out,
+                "    case {pi}u: {{ return {}(fr); }}",
+                ptx::fn_name(PROGRAMS[pi], e, Kind::Closest, 0)
+            )?;
         }
     }
     writeln!(out, "    default: {{ return 0u; }}\n  }}\n}}\n")?;
@@ -309,11 +381,33 @@ pub fn build(src: &Sources) -> Result<String, Error> {
         "if (best == 0xffffffffu) {{ return {}; }}\n  let tri = tris[best]; set_hit(tri, bc); h_ray = ray_save; h_ray[8] = bitcast<u32>(tmax);\n  let mb = mat_base(tri);\n  pl = ch_r0(mat_prog(mb), pl, mb);",
         miss(0)
     );
-    out.push_str(&TRAVERSE.replace("NAME", "r0").replace("HITOUT", "").replace("PLW", "14").replace("RT", "0").replace("ANYHIT", &any_call(0)).replace("CLOSEST", &closest0));
-    out.push_str(&TRAVERSE.replace("NAME", "r1").replace("PLW", "4").replace("RT", "1").replace("ANYHIT", &any_call(1)).replace("CLOSEST", ""));
+    out.push_str(
+        &TRAVERSE
+            .replace("NAME", "r0")
+            .replace("HITOUT", "")
+            .replace("PLW", "14")
+            .replace("RT", "0")
+            .replace("ANYHIT", &any_call(0))
+            .replace("CLOSEST", &closest0),
+    );
+    out.push_str(
+        &TRAVERSE
+            .replace("NAME", "r1")
+            .replace("PLW", "4")
+            .replace("RT", "1")
+            .replace("ANYHIT", &any_call(1))
+            .replace("CLOSEST", ""),
+    );
     // Whitted rays: traversal reports the hit; trace_r2 drives the closest-hit coroutines.
     let closest2 = "hit_best = best; if (best != 0xffffffffu) { let tri = tris[best]; set_hit(tri, bc); h_ray = ray_save; h_ray[8] = bitcast<u32>(tmax); }";
-    out.push_str(&TRAVERSE.replace("NAME", "r2_find").replace("PLW", "5").replace("RT", "2").replace("ANYHIT", &any_call(2)).replace("CLOSEST", closest2));
+    out.push_str(
+        &TRAVERSE
+            .replace("NAME", "r2_find")
+            .replace("PLW", "5")
+            .replace("RT", "2")
+            .replace("ANYHIT", &any_call(2))
+            .replace("CLOSEST", closest2),
+    );
     writeln!(
         out,
         r#"var<private> hit_best: u32;

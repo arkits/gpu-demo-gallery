@@ -4,10 +4,10 @@
 
 use wgpu::util::DeviceExt;
 
+use crate::Error;
 use crate::model::GpuModel;
 use crate::ptx;
 use crate::shader;
-use crate::Error;
 
 pub const ACCUM: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 pub const LDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -99,42 +99,79 @@ pub struct Tracer {
 }
 
 fn storage(device: &wgpu::Device, label: &str, data: &[u8]) -> wgpu::Buffer {
-    let data = if data.is_empty() { &[0u8; 16][..] } else { data };
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: data, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST })
+    let data = if data.is_empty() {
+        &[0u8; 16][..]
+    } else {
+        data
+    };
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: data,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    })
 }
 
 fn target(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: None,
-        size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width: w.max(1),
+            height: h.max(1),
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     })
 }
 
 impl Tracer {
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, src: &shader::Sources, out_format: wgpu::TextureFormat) -> Result<Tracer, Error> {
+    pub fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        src: &shader::Sources,
+        out_format: wgpu::TextureFormat,
+    ) -> Result<Tracer, Error> {
         let wgsl = shader::build(src)?;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("trace"), source: wgpu::ShaderSource::Wgsl(wgsl.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("trace"),
+            source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+        });
         let ro = |b: u32| wgpu::BindGroupLayoutEntry {
             binding: b,
             visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
             count: None,
         };
         let mut entries: Vec<_> = (0..9).map(ro).collect();
         entries.push(wgpu::BindGroupLayoutEntry {
             binding: 9,
             visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None },
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
             count: None,
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("trace"), entries: &entries });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("trace"),
+            entries: &entries,
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
         let compute = |entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
@@ -151,33 +188,82 @@ impl Tracer {
         let consts = storage(&device, "consts", bytemuck::cast_slice(&consts_words));
         let ctx = storage(&device, "ctx", bytemuck::cast_slice(&Context::default().0));
         let matp = storage(&device, "matp", &[0u8; 256]);
-        let deposit = device.create_buffer(&wgpu::BufferDescriptor { label: Some("deposit"), size: 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        let deposit = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("deposit"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
 
         // Post.
-        let post = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/post.wgsl").into()) });
+        let post = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("post"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/post.wgsl").into()),
+        });
         let tex_entry = |b: u32, filterable: bool| wgpu::BindGroupLayoutEntry {
             binding: b,
             visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
             count: None,
         };
         let post_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("post"),
             entries: &[
-                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
                 tex_entry(2, false),
                 tex_entry(3, false),
-                wgpu::BindGroupLayoutEntry { binding: 4, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering), count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    count: None,
+                },
             ],
         });
-        let ppl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&post_layout)], immediate_size: 0 });
+        let ppl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&post_layout)],
+            immediate_size: 0,
+        });
         let pipe = |fs: &str, format: wgpu::TextureFormat| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
                 layout: Some(&ppl),
-                vertex: wgpu::VertexState { module: &post, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
-                fragment: Some(wgpu::FragmentState { module: &post, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(format.into())] }),
+                vertex: wgpu::VertexState {
+                    module: &post,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &post,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(format.into())],
+                }),
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
@@ -190,37 +276,101 @@ impl Tracer {
         let p_tonemap_ldr = pipe("tonemap", LDR);
         let p_tonemap_out = pipe("tonemap", out_format);
         let p_fxaa_out = pipe("fxaa", out_format);
-        let post_params = device.create_buffer(&wgpu::BufferDescriptor { label: Some("post"), size: 48, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let post_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("post"),
+            size: 48,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         // FXAA samples the RGBA8 image with GL_LINEAR, which a non-filtering sampler cannot do;
         // the FXAA pass gets its own bind group with a filtering sampler (see `post_group`).
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let accum = [target(&device, 1, 1, ACCUM), target(&device, 1, 1, ACCUM)];
         let blur = target(&device, 1, 1, ACCUM);
         let ldr = target(&device, 1, 1, LDR);
         let dummy = target(&device, 1, 1, ACCUM);
         Ok(Tracer {
-            device, queue, mc, wh, layout, ctx, matp, consts, deposit, deposit_size: (0, 0), scene: None, group: None, post_layout, post_params,
-            p_deposit, p_bloom, p_tonemap_ldr, p_tonemap_out, p_fxaa_out, sampler, accum, blur, ldr, ping: 0, out_format, dummy,
+            device,
+            queue,
+            mc,
+            wh,
+            layout,
+            ctx,
+            matp,
+            consts,
+            deposit,
+            deposit_size: (0, 0),
+            scene: None,
+            group: None,
+            post_layout,
+            post_params,
+            p_deposit,
+            p_bloom,
+            p_tonemap_ldr,
+            p_tonemap_out,
+            p_fxaa_out,
+            sampler,
+            accum,
+            blur,
+            ldr,
+            ping: 0,
+            out_format,
+            dummy,
         })
     }
 
-    /// Upload environment + vehicle as one structure (root -> [environment, vehicle]).
+    /// Upload environment + vehicle as one structure (root -> [environment, vehicle]), writing
+    /// each model's arrays straight into the shared buffers.
     pub fn set_scene(&mut self, env: &GpuModel, veh: &GpuModel) {
         let d = &self.device;
+        let q = &self.queue;
+        let two = |label: &str, a: &[u8], b: &[u8]| -> wgpu::Buffer {
+            let size = ((a.len() + b.len()).max(16) as u64).div_ceil(4) * 4;
+            let buf = d.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            if !a.is_empty() {
+                q.write_buffer(&buf, 0, a);
+            }
+            if !b.is_empty() {
+                q.write_buffer(&buf, a.len() as u64, b);
+            }
+            buf
+        };
         let nodes = crate::bvh::join(&env.nodes, &veh.nodes, env.tris.len() as u32);
         let ev = (env.pos.len() / 3) as u32;
         let em = env.materials.len() as u32;
-        let mut tris: Vec<[u32; 4]> = env.tris.clone();
-        tris.extend(veh.tris.iter().map(|t| [t[0] + ev, t[1] + ev, t[2] + ev, t[3] + em]));
-        let mut pos = env.pos.clone();
-        pos.extend(&veh.pos);
-        let mut vattr = env.vattr.clone();
-        vattr.extend(&veh.vattr);
+        let vtris: Vec<[u32; 4]> = veh
+            .tris
+            .iter()
+            .map(|t| [t[0] + ev, t[1] + ev, t[2] + ev, t[3] + em])
+            .collect();
         let mut texinfo: Vec<[u32; 4]> = Vec::new();
-        let mut texels: Vec<u32> = Vec::new();
+        let mut words = 0u32;
         for t in env.textures.iter().chain(veh.textures.iter()) {
-            texinfo.push([texels.len() as u32, t.width, t.height, (t.wrap[0] != 0) as u32 | (((t.wrap[1] != 0) as u32) << 1)]);
-            texels.extend(bytemuck::cast_slice::<u8, u32>(&t.rgba));
+            texinfo.push([
+                words,
+                t.width,
+                t.height,
+                (t.wrap[0] != 0) as u32 | (((t.wrap[1] != 0) as u32) << 1),
+            ]);
+            words += t.width * t.height;
+        }
+        let texels = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("texels"),
+            size: (words as u64 * 4).max(16),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        for (t, info) in env.textures.iter().chain(veh.textures.iter()).zip(&texinfo) {
+            q.write_buffer(&texels, info[0] as u64 * 4, &t.rgba);
         }
         let mut lo = [0f32; 3];
         let mut hi = [0f32; 3];
@@ -228,16 +378,35 @@ impl Tracer {
             lo[k] = env.lo[k].min(veh.lo[k]);
             hi[k] = env.hi[k].max(veh.hi[k]);
         }
-        let r = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt() * 0.5;
+        let r = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
+            .sqrt()
+            * 0.5;
         let buffers = vec![
             storage(d, "nodes", bytemuck::cast_slice(&nodes)),
-            storage(d, "tris", bytemuck::cast_slice(&tris)),
-            storage(d, "pos", bytemuck::cast_slice(&pos)),
-            storage(d, "vattr", bytemuck::cast_slice(&vattr)),
+            two(
+                "tris",
+                bytemuck::cast_slice(&env.tris),
+                bytemuck::cast_slice(&vtris),
+            ),
+            two(
+                "pos",
+                bytemuck::cast_slice(&env.pos),
+                bytemuck::cast_slice(&veh.pos),
+            ),
+            two(
+                "vattr",
+                bytemuck::cast_slice(&env.vattr),
+                bytemuck::cast_slice(&veh.vattr),
+            ),
             storage(d, "texinfo", bytemuck::cast_slice(&texinfo)),
-            storage(d, "texels", bytemuck::cast_slice(&texels)),
+            texels,
         ];
-        self.scene = Some(Scene { buffers, radius: r, lo, hi });
+        self.scene = Some(Scene {
+            buffers,
+            radius: r,
+            lo,
+            hi,
+        });
         self.group = None;
     }
 
@@ -250,7 +419,8 @@ impl Tracer {
             self.matp = storage(&self.device, "matp", bytemuck::cast_slice(words));
             self.group = None;
         } else {
-            self.queue.write_buffer(&self.matp, 0, bytemuck::cast_slice(words));
+            self.queue
+                .write_buffer(&self.matp, 0, bytemuck::cast_slice(words));
         }
     }
 
@@ -259,8 +429,16 @@ impl Tracer {
             return;
         }
         self.deposit_size = (w, h);
-        self.deposit = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("deposit"), size: (w as u64 * h as u64 * 16).max(16), usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
-        self.accum = [target(&self.device, w, h, ACCUM), target(&self.device, w, h, ACCUM)];
+        self.deposit = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("deposit"),
+            size: (w as u64 * h as u64 * 16).max(16),
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        self.accum = [
+            target(&self.device, w, h, ACCUM),
+            target(&self.device, w, h, ACCUM),
+        ];
         self.blur = target(&self.device, w, h, ACCUM);
         self.group = None;
     }
@@ -272,55 +450,142 @@ impl Tracer {
     }
 
     /// One OptiX launch plus deposition into the accumulation buffer (`iteration` 0 restarts).
-    pub fn launch(&mut self, entry: Entry, ctx: &Context, w: u32, h: u32, iteration: u32, enc: &mut wgpu::CommandEncoder) {
+    pub fn launch(
+        &mut self,
+        entry: Entry,
+        ctx: &Context,
+        w: u32,
+        h: u32,
+        iteration: u32,
+        enc: &mut wgpu::CommandEncoder,
+    ) {
         self.ensure_size(w, h);
         let Some(scene) = &self.scene else { return };
         let mut ctx = ctx.clone();
         ctx.set_u("__launch_w", w);
         ctx.set_u("__launch_h", h);
         ctx.set_u("iterationIndex", iteration);
-        self.queue.write_buffer(&self.ctx, 0, bytemuck::cast_slice(&ctx.0));
+        self.queue
+            .write_buffer(&self.ctx, 0, bytemuck::cast_slice(&ctx.0));
         if self.group.is_none() {
-            fn b(i: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding: i, resource: buf.as_entire_binding() } }
+            fn b(i: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+                wgpu::BindGroupEntry {
+                    binding: i,
+                    resource: buf.as_entire_binding(),
+                }
+            }
             let s = &scene.buffers;
             self.group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("trace"),
                 layout: &self.layout,
-                entries: &[b(0, &self.ctx), b(1, &self.matp), b(2, &self.consts), b(3, &s[0]), b(4, &s[1]), b(5, &s[2]), b(6, &s[3]), b(7, &s[4]), b(8, &s[5]), b(9, &self.deposit)],
+                entries: &[
+                    b(0, &self.ctx),
+                    b(1, &self.matp),
+                    b(2, &self.consts),
+                    b(3, &s[0]),
+                    b(4, &s[1]),
+                    b(5, &s[2]),
+                    b(6, &s[3]),
+                    b(7, &s[4]),
+                    b(8, &s[5]),
+                    b(9, &self.deposit),
+                ],
             }));
         }
         {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("launch"), timestamp_writes: None });
-            pass.set_pipeline(if entry == Entry::MonteCarlo { &self.mc } else { &self.wh });
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("launch"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(if entry == Entry::MonteCarlo {
+                &self.mc
+            } else {
+                &self.wh
+            });
             pass.set_bind_group(0, self.group.as_ref().unwrap(), &[]);
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
         }
         // Deposition: accum[next] = mix(accum[prev], deposit, 1/(i+1)).
         let prev = self.ping;
         let next = 1 - self.ping;
-        let p = PostParams { iteration: iteration as f32, src_w: w, src_h: h, ..Default::default() };
-        self.post_pass(enc, &self.p_deposit, &p, &self.accum[prev], &self.dummy, &self.accum[next].create_view(&Default::default()));
+        let p = PostParams {
+            iteration: iteration as f32,
+            src_w: w,
+            src_h: h,
+            ..Default::default()
+        };
+        self.post_pass(
+            enc,
+            &self.p_deposit,
+            &p,
+            &self.accum[prev],
+            &self.dummy,
+            &self.accum[next].create_view(&Default::default()),
+        );
         self.ping = next;
     }
 
-    fn post_pass(&self, enc: &mut wgpu::CommandEncoder, pipe: &wgpu::RenderPipeline, p: &PostParams, a: &wgpu::Texture, b: &wgpu::Texture, view: &wgpu::TextureView) {
+    fn post_pass(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        pipe: &wgpu::RenderPipeline,
+        p: &PostParams,
+        a: &wgpu::Texture,
+        b: &wgpu::Texture,
+        view: &wgpu::TextureView,
+    ) {
         // Each pass gets its own uniform buffer slot by writing before encoding a new buffer.
-        let ubuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("post"), contents: bytemuck::bytes_of(p), usage: wgpu::BufferUsages::UNIFORM });
-        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor::default());
+        let ubuf = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("post"),
+                contents: bytemuck::bytes_of(p),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let sampler = self
+            .device
+            .create_sampler(&wgpu::SamplerDescriptor::default());
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.post_layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.deposit.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&a.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&b.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: ubuf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.deposit.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(
+                        &a.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        &b.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
             ],
         });
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
@@ -332,68 +597,214 @@ impl Tracer {
     }
 
     /// Bloom + tone mapping (+ FXAA after a Whitted launch) of the accumulated image into `out`.
-    pub fn present(&mut self, enc: &mut wgpu::CommandEncoder, entry: Entry, tone: &PostParams, out: &wgpu::TextureView, out_w: u32, out_h: u32) {
+    pub fn present(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        entry: Entry,
+        tone: &PostParams,
+        out: &wgpu::TextureView,
+        out_w: u32,
+        out_h: u32,
+    ) {
         let (w, h) = self.deposit_size;
         if w == 0 {
             return;
         }
         let cur = &self.accum[self.ping];
-        let p = PostParams { src_w: w, src_h: h, dst_w: w, dst_h: h, ..*tone };
-        self.post_pass(enc, &self.p_bloom, &p, cur, &self.dummy, &self.blur.create_view(&Default::default()));
+        let p = PostParams {
+            src_w: w,
+            src_h: h,
+            dst_w: w,
+            dst_h: h,
+            ..*tone
+        };
+        self.post_pass(
+            enc,
+            &self.p_bloom,
+            &p,
+            cur,
+            &self.dummy,
+            &self.blur.create_view(&Default::default()),
+        );
         if entry == Entry::Whitted {
             self.ensure_ldr(out_w, out_h);
             let cur = &self.accum[self.ping];
-            let p = PostParams { src_w: w, src_h: h, dst_w: out_w, dst_h: out_h, flip: 0, ..*tone };
-            self.post_pass(enc, &self.p_tonemap_ldr, &p, cur, &self.blur, &self.ldr.create_view(&Default::default()));
-            let p = PostParams { dst_w: out_w, dst_h: out_h, flip: 1, ..*tone };
+            let p = PostParams {
+                src_w: w,
+                src_h: h,
+                dst_w: out_w,
+                dst_h: out_h,
+                flip: 0,
+                ..*tone
+            };
+            self.post_pass(
+                enc,
+                &self.p_tonemap_ldr,
+                &p,
+                cur,
+                &self.blur,
+                &self.ldr.create_view(&Default::default()),
+            );
+            let p = PostParams {
+                dst_w: out_w,
+                dst_h: out_h,
+                flip: 1,
+                ..*tone
+            };
             self.fxaa_pass(enc, &p, out);
         } else {
-            let p = PostParams { src_w: w, src_h: h, dst_w: out_w, dst_h: out_h, flip: 1, ..*tone };
+            let p = PostParams {
+                src_w: w,
+                src_h: h,
+                dst_w: out_w,
+                dst_h: out_h,
+                flip: 1,
+                ..*tone
+            };
             self.post_pass(enc, &self.p_tonemap_out, &p, cur, &self.blur, out);
         }
     }
 
     fn fxaa_pass(&self, enc: &mut wgpu::CommandEncoder, p: &PostParams, out: &wgpu::TextureView) {
         // FXAA needs GL_LINEAR on the RGBA8 image: filterable layout.
-        let layout = self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("fxaa"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 4, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
-            ],
-        });
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("fxaa"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
         let _ = &self.p_fxaa_out;
-        let post = self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/post.wgsl").into()) });
-        let ppl = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let pipe = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("fxaa"),
-            layout: Some(&ppl),
-            vertex: wgpu::VertexState { module: &post, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
-            fragment: Some(wgpu::FragmentState { module: &post, entry_point: Some("fxaa"), compilation_options: Default::default(), targets: &[Some(self.out_format.into())] }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        let ubuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("post"), contents: bytemuck::bytes_of(p), usage: wgpu::BufferUsages::UNIFORM });
+        let post = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("post"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/post.wgsl").into()),
+            });
+        let ppl = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            });
+        let pipe = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("fxaa"),
+                layout: Some(&ppl),
+                vertex: wgpu::VertexState {
+                    module: &post,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &post,
+                    entry_point: Some("fxaa"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(self.out_format.into())],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+        let ubuf = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("post"),
+                contents: bytemuck::bytes_of(p),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.deposit.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.ldr.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.dummy.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: ubuf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.deposit.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(
+                        &self.ldr.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        &self.dummy.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
             ],
         });
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: out, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: out,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,

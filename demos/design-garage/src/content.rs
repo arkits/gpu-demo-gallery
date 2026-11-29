@@ -15,7 +15,10 @@ pub trait Files {
 }
 
 pub fn norm(p: &str) -> String {
-    p.replace('\\', "/").trim_start_matches("./").trim_start_matches('/').to_ascii_lowercase()
+    p.replace('\\', "/")
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .to_ascii_lowercase()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -42,7 +45,10 @@ impl Dir {
         if !index.contains_key("designgarage.exe") {
             return Err(format!("{} does not hold DesignGarage.exe", root.display()).into());
         }
-        Ok(Self { root: root.to_path_buf(), index })
+        Ok(Self {
+            root: root.to_path_buf(),
+            index,
+        })
     }
 
     pub fn root(&self) -> &std::path::Path {
@@ -53,7 +59,10 @@ impl Dir {
 #[cfg(not(target_arch = "wasm32"))]
 impl Files for Dir {
     fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
-        let p = self.index.get(&norm(path)).ok_or_else(|| format!("missing file {path}"))?;
+        let p = self
+            .index
+            .get(&norm(path))
+            .ok_or_else(|| format!("missing file {path}"))?;
         Ok(std::fs::read(p)?)
     }
     fn list(&self, dir: &str) -> Vec<String> {
@@ -61,14 +70,27 @@ impl Files for Dir {
         let mut v: Vec<String> = self
             .index
             .iter()
-            .filter(|(k, _)| k.starts_with(&d) && !k[d.len()..].trim_start_matches('/').contains('/'))
-            .map(|(_, p)| p.strip_prefix(&self.root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default())
+            .filter(|(k, _)| {
+                k.starts_with(&d) && !k[d.len()..].trim_start_matches('/').contains('/')
+            })
+            .map(|(_, p)| {
+                p.strip_prefix(&self.root)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default()
+            })
             .collect();
         v.sort();
         v
     }
     fn paths(&self) -> Vec<String> {
-        self.index.values().filter_map(|p| p.strip_prefix(&self.root).ok().map(|r| r.to_string_lossy().replace('\\', "/"))).collect()
+        self.index
+            .values()
+            .filter_map(|p| {
+                p.strip_prefix(&self.root)
+                    .ok()
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+            })
+            .collect()
     }
 }
 
@@ -86,10 +108,13 @@ impl Memory {
     /// Pack format: repeated {u32 name length, name, u32 data length, data}.
     pub fn unpack(&mut self, b: &[u8]) -> Result<(), Error> {
         let mut o = 0;
-        let u32_at = |o: usize| -> Result<usize, Error> { Ok(u32::from_le_bytes(b.get(o..o + 4).ok_or("truncated pack")?.try_into()?) as usize) };
+        let u32_at = |o: usize| -> Result<usize, Error> {
+            Ok(u32::from_le_bytes(b.get(o..o + 4).ok_or("truncated pack")?.try_into()?) as usize)
+        };
         while o < b.len() {
             let n = u32_at(o)?;
-            let name = String::from_utf8(b.get(o + 4..o + 4 + n).ok_or("truncated pack")?.to_vec())?;
+            let name =
+                String::from_utf8(b.get(o + 4..o + 4 + n).ok_or("truncated pack")?.to_vec())?;
             o += 4 + n;
             let len = u32_at(o)?;
             let data = b.get(o + 4..o + 4 + len).ok_or("truncated pack")?.to_vec();
@@ -113,12 +138,21 @@ impl Memory {
 
 impl Files for Memory {
     fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
-        self.files.get(&norm(path)).map(|(_, d)| d.clone()).ok_or_else(|| format!("missing file {path}").into())
+        self.files
+            .get(&norm(path))
+            .map(|(_, d)| d.clone())
+            .ok_or_else(|| format!("missing file {path}").into())
     }
     fn list(&self, dir: &str) -> Vec<String> {
         let d = norm(dir);
-        let mut v: Vec<String> =
-            self.files.iter().filter(|(k, _)| k.starts_with(&d) && !k[d.len()..].trim_start_matches('/').contains('/')).map(|(_, (n, _))| n.clone()).collect();
+        let mut v: Vec<String> = self
+            .files
+            .iter()
+            .filter(|(k, _)| {
+                k.starts_with(&d) && !k[d.len()..].trim_start_matches('/').contains('/')
+            })
+            .map(|(_, (n, _))| n.clone())
+            .collect();
         v.sort();
         v
     }
@@ -143,7 +177,10 @@ pub fn resources(exe: &[u8]) -> Result<Resources, Error> {
     let mut i = 0;
     while i + 2 < exe.len() {
         if exe[i] == 0x78 && exe[i + 1] == 0x9c {
-            if let Ok(out) = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&exe[i..(i + 4 << 20).min(exe.len())], 8 << 20) {
+            if let Ok(out) = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
+                &exe[i..(i + 4 << 20).min(exe.len())],
+                8 << 20,
+            ) {
                 if out.len() > 200 {
                     let t = String::from_utf8_lossy(&out).into_owned();
                     let key = if t.contains(".entry _Z25montecarlo_ray_generationv") {
@@ -169,6 +206,17 @@ pub fn resources(exe: &[u8]) -> Result<Resources, Error> {
         }
         i += 1;
     }
-    let mut take = |k: &str| found.remove(k).ok_or_else(|| format!("program {k} not found in DesignGarage.exe"));
-    Ok(Resources { raygen: take("raygen")?, uber: take("uber")?, phong: take("phong")?, metal: take("metal")?, glass: take("glass")?, carpaint: take("carpaint")? })
+    let mut take = |k: &str| {
+        found
+            .remove(k)
+            .ok_or_else(|| format!("program {k} not found in DesignGarage.exe"))
+    };
+    Ok(Resources {
+        raygen: take("raygen")?,
+        uber: take("uber")?,
+        phong: take("phong")?,
+        metal: take("metal")?,
+        glass: take("glass")?,
+        carpaint: take("carpaint")?,
+    })
 }
