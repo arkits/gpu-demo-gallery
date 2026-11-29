@@ -10,9 +10,9 @@ use crate::ptx::{self, Gen, Kind, Module, PAYLOAD_WORDS};
 
 /// Program ids stored in a material's `__program` word.
 pub const PROGRAMS: [&str; 5] = ["uber", "phong", "metal", "glass", "carpaint"];
-/// Whitted closest-hit programs are unrolled to this nesting depth (maxReflectionDepth and
-/// maxRefractionDepth are 3 in scenixrt8's RTTraverser).
-pub const WHITTED_DEPTH: usize = 5;
+/// Frames of suspended Whitted closest-hit invocations (DesignGarage sets maxReflectionDepth
+/// and maxRefractionDepth to 5; the depth counter allows at most 6 nested invocations).
+pub const WHITTED_DEPTH: usize = 8;
 
 pub struct Sources {
     pub raygen: Module,

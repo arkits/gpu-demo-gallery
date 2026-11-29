@@ -10,6 +10,8 @@ use crate::Error;
 pub trait Files {
     fn read(&self, path: &str) -> Result<Vec<u8>, Error>;
     fn list(&self, dir: &str) -> Vec<String>;
+    /// Every file, with its original spelling.
+    fn paths(&self) -> Vec<String>;
 }
 
 pub fn norm(p: &str) -> String {
@@ -65,6 +67,9 @@ impl Files for Dir {
         v.sort();
         v
     }
+    fn paths(&self) -> Vec<String> {
+        self.index.values().filter_map(|p| p.strip_prefix(&self.root).ok().map(|r| r.to_string_lossy().replace('\\', "/"))).collect()
+    }
 }
 
 /// In-memory files (the web pack).
@@ -116,6 +121,9 @@ impl Files for Memory {
             self.files.iter().filter(|(k, _)| k.starts_with(&d) && !k[d.len()..].trim_start_matches('/').contains('/')).map(|(_, (n, _))| n.clone()).collect();
         v.sort();
         v
+    }
+    fn paths(&self) -> Vec<String> {
+        self.files.values().map(|(n, _)| n.clone()).collect()
     }
 }
 

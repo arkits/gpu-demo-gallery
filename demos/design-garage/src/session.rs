@@ -2,6 +2,7 @@
 //! loaded from .sf / .mf files like the original (Default.sf at start).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::content::Files;
 use crate::model::GpuModel;
@@ -18,7 +19,7 @@ pub struct Element {
     /// Path of the .mf that selected this element.
     pub mf: String,
     pub sbf: String,
-    pub model: GpuModel,
+    pub model: Rc<GpuModel>,
     pub materials: Vec<Material>,
 }
 
@@ -92,7 +93,7 @@ impl Session {
     }
 
     /// Load an element .mf (environment or vehicle) and its .sbf.
-    pub fn load_element(&self, files: &dyn Files, mf: &str, cache: &mut dyn FnMut(&str) -> Result<GpuModel, Error>) -> Result<Element, Error> {
+    pub fn load_element(&self, files: &dyn Files, mf: &str, cache: &mut dyn FnMut(&str) -> Result<Rc<GpuModel>, Error>) -> Result<Element, Error> {
         let text = String::from_utf8_lossy(&files.read(mf)?).into_owned();
         let sf = scene::parse_scene(&text);
         let sbf = sf.elements.iter().find(|(n, _)| n == "modelfile").map(|(_, v)| models_path(v)).ok_or_else(|| format!("{mf} names no model file"))?;
@@ -142,7 +143,7 @@ impl Session {
         }
     }
 
-    pub fn load_scene(&mut self, files: &dyn Files, sf_path: &str, cache: &mut dyn FnMut(&str) -> Result<GpuModel, Error>) -> Result<(), Error> {
+    pub fn load_scene(&mut self, files: &dyn Files, sf_path: &str, cache: &mut dyn FnMut(&str) -> Result<Rc<GpuModel>, Error>) -> Result<(), Error> {
         let sf = scene::parse_scene(&String::from_utf8_lossy(&files.read(sf_path)?));
         let get = |n: &str| sf.elements.iter().find(|(k, _)| k == n).map(|(_, v)| models_path(v));
         self.edits = sf.materials.clone();
@@ -213,10 +214,11 @@ impl Session {
             c.set_f(name, &sky.c[k]);
         }
         c.set_f("overcast", &[self.lighting.overcast]);
-        // RTTraverser: sceneEpsilon = 16 * FLT_EPSILON * bounding sphere radius; depths 3/3.
+        // RTTraverser: sceneEpsilon = 16 * FLT_EPSILON * bounding sphere radius; DesignGarage sets
+        // both depths to 5 every frame (0x41bd60).
         c.set_f("sceneEpsilon", &[16.0 * 1.192_092_9e-7 * scene_radius]);
-        c.set_u("maxReflectionDepth", 3);
-        c.set_u("maxRefractionDepth", 3);
+        c.set_u("maxReflectionDepth", 5);
+        c.set_u("maxRefractionDepth", 5);
         c.set_u("stereoIndicator", 0);
         c
     }

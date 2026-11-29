@@ -1,7 +1,9 @@
 pub mod app;
 pub mod bvh;
+pub mod camera;
 pub mod content;
 pub mod model;
+pub mod pick;
 pub mod ptx;
 pub mod render;
 pub mod sbf;
