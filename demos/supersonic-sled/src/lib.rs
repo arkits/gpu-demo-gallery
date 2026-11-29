@@ -11,6 +11,7 @@ pub mod native;
 pub mod nma;
 pub mod nmb;
 pub mod pack;
+pub mod particles;
 pub mod render;
 pub mod scene;
 pub mod shader;

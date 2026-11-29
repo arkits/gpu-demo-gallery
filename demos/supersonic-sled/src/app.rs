@@ -51,6 +51,7 @@ pub struct Demo {
     /// Sound file contents by `audio::SOUNDS` index.
     pub sounds: Vec<Option<Vec<u8>>>,
     cam_pos: Vec3,
+    pub particles: crate::particles::Particles,
 }
 
 /// Shadow rigs (`0x424290`): joint and radius the sun's shadow map is fitted to.
@@ -163,6 +164,12 @@ impl Demo {
             audio: crate::audio::Mixer::new(&sliders_for_audio),
             sounds: sound_files().map(|f| fs.read(f)).collect(),
             cam_pos: Vec3::ZERO,
+            particles: crate::particles::Particles::new(
+                &sliders_for_audio,
+                &fs.read("models/curves_thruster_fire.txt")
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .unwrap_or_default(),
+            ),
         };
         demo.clips = clips;
         demo
@@ -192,6 +199,7 @@ impl Demo {
                 self.launch_time = 0.0;
                 self.pilot = crate::anim::Pilot::new();
                 self.audio.reset();
+                self.particles.reset();
                 self.engine_on = 0.0;
                 self.time = 0.0;
                 if self.cams.sequence.is_some() {
@@ -221,6 +229,73 @@ impl Demo {
             "g_JetFlame_CB/isEngineOn".into(),
             [self.engine_on, 0.0, 0.0, 0.0],
         );
+    }
+
+    /// Particles and sound for this frame.
+    fn effects(&mut self, dt: f32, brake: bool) {
+        let speed = self.sim.sled.speed;
+        // Brake sparks while the brakes hold the moving sled (`0x526d00`).
+        for e in &mut self.particles.emitters {
+            if e.style == crate::particles::BRAKE_SPARKS {
+                e.on = brake && speed > 1.0;
+            }
+        }
+        let engine = self.h.world("s_p:sled:Mid_Engine");
+        let h = &self.h;
+        // Emitters sit at the node's pivot (`0x514b60`: world × local offset `+0x1d4`).
+        let world = |n: &str| {
+            h.get(n).map(|i| {
+                let x = &h.xf[i];
+                x.world * Mat4::from_translation(x.rotation_pivot)
+            })
+        };
+        self.particles
+            .update(dt, self.time, engine, self.engine_on, &world, self.cam_pos);
+        if let Ok(st) = std::env::var("PTEST") {
+            let c = self.h.world("s_p:sled:Chasis").w_axis;
+            let p = &mut self.particles;
+            p.pos = vec![[c.x, c.y + 6.0, c.z, 3.0]];
+            p.vel = vec![[0.0; 4]];
+            p.rnd = vec![[0.5; 4]];
+            p.var = vec![[st.parse().unwrap_or(0.0), 10.0, 0.5, 1.0]];
+        }
+        let p = &self.particles;
+        let n = p.count();
+        for (ch, v) in [
+            ("particlePos", &p.pos),
+            ("particleVel", &p.vel),
+            ("particleRnd", &p.rnd),
+            ("particleVar", &p.var),
+        ] {
+            self.r
+                .write_stream("ParticlesMeshData", ch, bytemuck::cast_slice(v.as_slice()));
+        }
+        for s in [
+            "ParticlesShape",
+            "ParticlesShapeLowRes",
+            "ParticlesWireframeShape",
+        ] {
+            self.r.instance_counts.insert(s.into(), n as u32);
+        }
+        for (k, v) in p.cb_arrays() {
+            self.arrays.insert(k, v);
+        }
+        let s = &self.sim.sled;
+        let chassis = self.h.world("s_p:sled:Chasis").w_axis.truncate();
+        let st = crate::audio::State {
+            engine_on: self.engine_on > 0.5,
+            thrust_frac: if s.max_thrust > 0.0 {
+                (s.thrust / s.max_thrust).clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            speed,
+            braking: brake,
+            low_speed: s.low_speed,
+            high_speed: s.high_speed,
+            distance: (self.cam_pos - chassis).length(),
+        };
+        self.audio.update(dt, &st);
     }
 
     fn follow_pos(&self, f: Follow) -> Vec3 {
@@ -279,6 +354,7 @@ impl Demo {
             self.h.xf[i].override_world = Some(light_rot);
         }
         self.h.update();
+        self.effects(dt as f32, input.brake);
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let mut cm = HashMap::new();
         for c in self.scene.list("cameras") {

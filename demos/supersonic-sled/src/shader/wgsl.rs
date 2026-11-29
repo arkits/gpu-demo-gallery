@@ -1286,7 +1286,8 @@ pub fn translate_full(
             for e in &sh.isgn {
                 if e.sv == 1 || e.name.eq_ignore_ascii_case("SV_Position") {
                     writeln!(ins, "  @builtin(position) pos: vec4<f32>,").unwrap();
-                    copy_in(e, "inp.pos", &mut assigns);
+                    // D3D's SV_Position.w in a pixel shader is clip w; WGSL's is 1 / w.
+                    copy_in(e, "vec4<f32>(inp.pos.xyz, 1.0 / inp.pos.w)", &mut assigns);
                     continue;
                 }
                 if e.sv == 9 {

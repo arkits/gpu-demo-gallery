@@ -64,6 +64,9 @@ fn main() {
             }
         }
     }
+    if std::env::var("SUMMARY").is_ok() {
+        eprintln!("{}", demo.r.summary());
+    }
     let target = demo.r.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d {
@@ -84,7 +87,18 @@ fn main() {
     let thrust_from: f64 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(1.0);
     for i in 0..frames {
         let t = i as f64 * dt;
-        if t >= thrust_from && !demo.held.contains(&Key::Up) {
+        let brake_at: f64 = std::env::var("BRAKE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(f64::MAX);
+        if t >= brake_at {
+            if demo.held.contains(&Key::Up) {
+                demo.key(Key::Up, false);
+            }
+            if !demo.held.contains(&Key::Down) {
+                demo.key(Key::Down, true);
+            }
+        } else if t >= thrust_from && !demo.held.contains(&Key::Up) {
             demo.key(Key::Up, true);
         }
         if let Ok(c) = std::env::var("CAM") {

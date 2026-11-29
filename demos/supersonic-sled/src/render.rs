@@ -258,6 +258,8 @@ pub struct FrameIn<'a> {
 }
 
 pub struct Renderer {
+    /// Instance counts set by the application per shape (particles).
+    pub instance_counts: HashMap<String, u32>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub surface_format: wgpu::TextureFormat,
@@ -526,6 +528,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         Renderer {
+            instance_counts: HashMap::new(),
             device,
             queue,
             surface_format,
@@ -991,6 +994,9 @@ impl Renderer {
                 }
             }
         }
+        if found.is_none() && geometry == "_meshQuad" {
+            found = Some(mesh_quad());
+        }
         let m = found?;
         let mi = self.meshes.len();
         let mut streams = HashMap::new();
@@ -1014,7 +1020,9 @@ impl Renderer {
                 &wgpu::util::BufferInitDescriptor {
                     label: Some(&a.channel),
                     contents: &bytes,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+                    usage: wgpu::BufferUsages::VERTEX
+                        | wgpu::BufferUsages::STORAGE
+                        | wgpu::BufferUsages::COPY_DST,
                 },
             );
             streams.insert(
@@ -1312,17 +1320,28 @@ impl Renderer {
         };
         let blend_state = match (comp("color"), comp("alpha")) {
             (None, None) => None,
-            (c, a) => Some(wgpu::BlendState {
-                color: c.unwrap_or(wgpu::BlendComponent::REPLACE),
-                alpha: a.unwrap_or(wgpu::BlendComponent::REPLACE),
-            }),
+            (c, a) => {
+                // D3D ignores the factors of min/max ops; WebGPU requires them to be One.
+                let fix = |mut b: wgpu::BlendComponent| {
+                    if matches!(
+                        b.operation,
+                        wgpu::BlendOperation::Min | wgpu::BlendOperation::Max
+                    ) {
+                        b.src_factor = wgpu::BlendFactor::One;
+                        b.dst_factor = wgpu::BlendFactor::One;
+                    }
+                    b
+                };
+                Some(wgpu::BlendState {
+                    color: fix(c.unwrap_or(wgpu::BlendComponent::REPLACE)),
+                    alpha: fix(a.unwrap_or(wgpu::BlendComponent::REPLACE)),
+                })
+            }
         };
-        let dual = self
-            .device
-            .features()
-            .contains(wgpu::Features::DUAL_SOURCE_BLENDING);
+        // Dual-source blending (only the low-res particle path, inactive here) needs a
+        // second blend source the translated shaders don't emit.
         let blend_state = blend_state.filter(|b| {
-            dual || ![b.color.src_factor, b.color.dst_factor].iter().any(|f| {
+            ![b.color.src_factor, b.color.dst_factor].iter().any(|f| {
                 matches!(
                     f,
                     wgpu::BlendFactor::Src1Alpha | wgpu::BlendFactor::OneMinusSrc1Alpha
@@ -1624,9 +1643,15 @@ impl Renderer {
                             .copy_from_slice(&bytemuck::cast_slice(&ints)[..n]);
                     }
                 }
-                "FloatArrayParam" if fr.arrays.contains_key(&c.name) => {
-                    let v = &fr.arrays[&c.name];
-                    put(&mut b, off, v, size.max(v.len() as u32 * 4));
+                "FloatArrayParam" | "IntArrayParam"
+                    if fr.arrays.contains_key(&c.name)
+                        || (c.name.is_empty() && fr.arrays.contains_key(pn)) =>
+                {
+                    let v = fr.arrays.get(&c.name).unwrap_or_else(|| &fr.arrays[pn]);
+                    // RDEF sizes arrays as one element here: write the whole array.
+                    let room = (b.len() as u32).saturating_sub(off);
+                    let n = (v.len() as u32 * 4).min(room.max(size));
+                    put(&mut b, off, v, n);
                 }
                 "FloatArrayParam" => {
                     for (i, t) in c.tuples("value").iter().enumerate() {
@@ -2284,6 +2309,19 @@ impl Renderer {
 
     // ---------------------------------------------------------------- frame
 
+    /// Overwrite the start of a mesh stream (run-time data such as particles).
+    pub fn write_stream(&self, geometry: &str, channel: &str, data: &[u8]) {
+        let Some(&(mi, _)) = self.mesh_index.get(geometry) else {
+            return;
+        };
+        if let Some(st) = self.meshes[mi].streams.get(channel) {
+            let n = (data.len() as u64).min(st.buf.size()) as usize & !3;
+            if n > 0 {
+                self.queue.write_buffer(&st.buf, 0, &data[..n]);
+            }
+        }
+    }
+
     pub fn shape_names(&self) -> Vec<String> {
         self.passes
             .iter()
@@ -2444,10 +2482,18 @@ impl Renderer {
                     }
                 }
                 let mesh = &self.meshes[d.mesh];
+                let instances = self
+                    .instance_counts
+                    .get(&d.shape)
+                    .copied()
+                    .unwrap_or(d.instances);
+                if instances == 0 {
+                    continue;
+                }
                 for &k in &d.parts {
                     let part = &mesh.groups[d.group][k];
                     rp.set_index_buffer(part.index.slice(..), wgpu::IndexFormat::Uint32);
-                    rp.draw_indexed(0..part.count, 0, 0..d.instances);
+                    rp.draw_indexed(0..part.count, 0, 0..instances);
                 }
             }
         }
@@ -2462,4 +2508,35 @@ enum Res {
     Sampler(wgpu::Sampler),
     Dummy(ResKind),
     Storage,
+}
+
+/// The built-in `_meshQuad` (`0x5de930`): corners at ±1 in xy, UVs 0..1, a 4-index strip.
+fn mesh_quad() -> nmb::Mesh {
+    let mut m = nmb::Mesh {
+        name: "_meshQuad".into(),
+        ..Default::default()
+    };
+    m.arrays.push(nmb::Array {
+        kind: 0,
+        channel: "a2v.objCoord".into(),
+        comps: 3,
+        data: nmb::ArrayData::F32(vec![
+            -1.0, 1.0, 0.0, -1.0, -1.0, 0.0, 1.0, 1.0, 0.0, 1.0, -1.0, 0.0,
+        ]),
+    });
+    m.arrays.push(nmb::Array {
+        kind: 0,
+        channel: "a2v.tex".into(),
+        comps: 2,
+        data: nmb::ArrayData::F32(vec![0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0]),
+    });
+    m.groups.push(nmb::IndexGroup {
+        name: "_meshQuad".into(),
+        nodes: vec![nmb::IndexNode {
+            prim: 5,
+            indices: vec![0, 2, 1, 3],
+            count: None,
+        }],
+    });
+    m
 }

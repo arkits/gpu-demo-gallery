@@ -454,7 +454,12 @@ pub fn text_mesh(n: &Node) -> nmb::Mesh {
             "UintArray" => (1, 'u'),
             _ => continue,
         };
-        let vals = a.nums("value");
+        let mut vals = a.nums("value");
+        if vals.is_empty() {
+            // Filled at run time (`initialMinSize ... // set in code`).
+            let n = a.num("initialMinSize").unwrap_or(0.0) as usize;
+            vals = vec![0.0; n * comps as usize];
+        }
         let data = match kind {
             'f' => nmb::ArrayData::F32(vals.iter().map(|&v| v as f32).collect()),
             'i' => nmb::ArrayData::I32(vals.iter().map(|&v| v as i32).collect()),
