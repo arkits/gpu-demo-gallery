@@ -121,6 +121,8 @@ pub struct Scene {
     pub meshes: HashMap<String, nmb::Mesh>,
     pub animations: Vec<nmb::Animation>,
     pub args: Args,
+    /// Shape names defined by each text scene file.
+    pub file_shapes: HashMap<String, std::collections::HashSet<String>>,
 }
 
 fn node_items(items: &[Item]) -> Vec<Node> {
@@ -156,14 +158,36 @@ impl Scene {
     }
 
     /// Merge one parsed text scene (`0x420bf0` + `0x420740`).
+    /// The file a top-level node came from (`__file`, added by `merge`).
+    pub fn file_of(n: &Node) -> &str {
+        n.str("__file").unwrap_or("")
+    }
+
+    /// A node of `list` by name, preferring one defined in `file` (each file's
+    /// references resolve within it before the merge; same-named nodes can differ).
+    pub fn find_in(&self, list: &str, name: &str, file: &str) -> Option<&Node> {
+        let l = self.list(list);
+        l.iter()
+            .find(|n| n.name == name && Self::file_of(n) == file)
+            .or_else(|| l.iter().find(|n| n.name == name))
+    }
+
     pub fn merge(&mut self, root: &Node) {
+        self.merge_from(root, "");
+    }
+
+    pub fn merge_from(&mut self, root: &Node, file: &str) {
         for (field, items) in &root.fields {
-            let incoming = node_items(items);
+            let mut incoming = node_items(items);
+            for n in &mut incoming {
+                n.fields
+                    .push(("__file".into(), vec![Item::Str(file.to_string())]));
+            }
             let list = self.lists.entry(field.clone()).or_default();
             for n in incoming {
                 if field == "renderPasses" {
                     if let Some(p) = list.iter_mut().find(|p| p.name == n.name) {
-                        if *p != n {
+                        if !same(p, &n) {
                             let mut names: Vec<String> =
                                 p.strs("shapes").iter().map(|s| s.to_string()).collect();
                             names.extend(n.strs("shapes").iter().map(|s| s.to_string()));
@@ -171,7 +195,7 @@ impl Scene {
                         }
                         continue;
                     }
-                } else if list.iter().any(|o| o.name == n.name && *o == n) {
+                } else if list.iter().any(|o| o.name == n.name && same(o, &n)) {
                     continue;
                 }
                 list.push(n);
@@ -186,7 +210,21 @@ impl Scene {
         if let Some(t) = text_twin.as_ref().and_then(|t| fs.read(t)) {
             let root = nma::parse(&String::from_utf8_lossy(&t))
                 .map_err(|e| Error(format!("{t:?}: {e}", t = p)))?;
-            self.merge(&root);
+            let mut names = std::collections::HashSet::new();
+            for (f, items) in &root.fields {
+                if f == "shapes" {
+                    for n in node_items(items) {
+                        n.walk(&mut |x| {
+                            if x.kind == "Shape" {
+                                names.insert(x.name.clone());
+                            }
+                        });
+                    }
+                }
+            }
+            let fname = p.rsplit('/').next().unwrap_or(&p).to_string();
+            self.file_shapes.insert(fname.clone(), names);
+            self.merge_from(&root, &fname);
             return Ok(());
         }
         let b = fs.read(&p).ok_or_else(|| Error(format!("missing {p}")))?;
@@ -194,7 +232,8 @@ impl Scene {
         if b.starts_with(b"Scene") {
             let root =
                 nma::parse(&String::from_utf8_lossy(&b)).map_err(|e| Error(format!("{p}: {e}")))?;
-            self.merge(&root);
+            let fname = p.rsplit('/').next().unwrap_or(&p).to_string();
+            self.merge_from(&root, &fname);
         } else {
             let f = nmb::parse(&b).map_err(|e| Error(format!("{p}: {e}")))?;
             for m in f.meshes {
@@ -314,6 +353,18 @@ impl Scene {
         }
         Ok(())
     }
+}
+
+/// Equal apart from the `__file` annotation (`0x590530` compares type and fields).
+fn same(a: &Node, b: &Node) -> bool {
+    let f = |n: &Node| {
+        n.fields
+            .iter()
+            .filter(|f| f.0 != "__file")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    a.kind == b.kind && a.name == b.name && f(a) == f(b)
 }
 
 pub fn set_strs(n: &mut Node, field: &str, v: &[String]) {

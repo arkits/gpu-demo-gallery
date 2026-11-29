@@ -1,0 +1,98 @@
+//! Headless run: `run OUT.png SECONDS [PRESET] [THRUST_FROM]`.
+use supersonic_sled::app::{Demo, Key};
+use supersonic_sled::scene::DirFs;
+
+pub fn device() -> (wgpu::Device, wgpu::Queue) {
+    let inst = wgpu::Instance::default();
+    let adapter = pollster::block_on(inst.request_adapter(&Default::default())).unwrap();
+    let want = wgpu::Features::TEXTURE_COMPRESSION_BC
+        | wgpu::Features::FLOAT32_FILTERABLE
+        | wgpu::Features::DEPTH_CLIP_CONTROL
+        | wgpu::Features::DUAL_SOURCE_BLENDING
+        | wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER
+        | wgpu::Features::POLYGON_MODE_LINE;
+    let (d, q) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: adapter.features() & want,
+        required_limits: adapter.limits(),
+        ..Default::default()
+    }))
+    .unwrap();
+    d.on_uncaptured_error(std::sync::Arc::new(|e| eprintln!("wgpu: {e}")));
+    (d, q)
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let out = a.get(1).cloned().unwrap_or("target/run.png".into());
+    let secs: f64 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(5.0);
+    let preset: usize = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let (w, h) = (1280u32, 720u32);
+    let fs = DirFs::new(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/data"
+    )));
+    let (d, q) = device();
+    let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut demo = Demo::new(&fs, d, q, fmt, (w, h));
+    demo.cams.select_preset(preset);
+    if let Ok(hide) = std::env::var("HIDE") {
+        let names: Vec<String> = demo.r.shape_names();
+        for n in names {
+            if hide.split(',').any(|p| n.starts_with(p)) {
+                demo.hidden.insert(n);
+            }
+        }
+    }
+    let target = demo.r.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: fmt,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let dt = 1.0 / 60.0;
+    let frames = (secs / dt) as usize;
+    let thrust_from: f64 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(1.0);
+    for i in 0..frames {
+        let t = i as f64 * dt;
+        if t >= thrust_from && !demo.held.contains(&Key::Up) {
+            demo.key(Key::Up, true);
+        }
+        if let Ok(c) = std::env::var("CAM") {
+            let v: Vec<f32> = c.split(',').filter_map(|x| x.parse().ok()).collect();
+            let follow = demo.h.world("s_p:sled:Chasis").w_axis.truncate();
+            let look = if v.len() >= 6 {
+                glam::Vec3::new(v[3], v[4], v[5])
+            } else {
+                follow
+            };
+            demo.cams.target = supersonic_sled::camera::Shot {
+                pitch: v[0],
+                yaw: v[1],
+                distance: v[2],
+                look_at: look,
+                speed: 1e6,
+                shadow_rig: "Dude".into(),
+                ..Default::default()
+            };
+        }
+        demo.frame(dt, &view, (w, h));
+        if i % 60 == 0 {
+            let p = demo.h.world("s_p:sled:Chasis").w_axis;
+            eprintln!(
+                "t={t:5.2} pos=({:7.2},{:7.2},{:8.2}) speed={:6.1} thrust={:7.0}",
+                p.x, p.y, p.z, demo.sim.sled.speed, demo.sim.sled.thrust
+            );
+        }
+    }
+    supersonic_sled::shot::save(&demo.r.device, &demo.r.queue, &target, &out);
+    eprintln!("wrote {out}");
+}

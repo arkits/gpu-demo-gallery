@@ -1,0 +1,252 @@
+//! The demo: scene, sliders, transforms, cameras, simulation and the renderer, one
+//! `frame` per display refresh. Platform layers (native window, browser) feed input.
+
+use crate::camera::{self, CameraManager, Follow};
+use crate::render::{CamMats, FrameIn, Renderer, camera_mats, ortho};
+use crate::scene::{Fs, Scene};
+use crate::sliders::Sliders;
+use crate::xform::Hierarchy;
+use glam::{Mat4, Vec3};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Space,
+    Char(char),
+}
+
+pub struct Demo {
+    pub scene: Scene,
+    pub sliders: Sliders,
+    pub h: Hierarchy,
+    pub r: Renderer,
+    pub cams: CameraManager,
+    pub time: f64,
+    pub paused: bool,
+    pub hidden: HashSet<String>,
+    pub floats: HashMap<String, [f32; 4]>,
+    pub sim: crate::sim::World,
+    prev_cams: HashMap<String, CamMats>,
+    depth: Option<(wgpu::Texture, wgpu::TextureView)>,
+    pub held: HashSet<Key>,
+}
+
+/// Shadow rigs (`0x424290`): joint and radius the sun's shadow map is fitted to.
+pub fn shadow_rig(name: &str) -> Option<(&'static str, f32)> {
+    Some(match name {
+        "Dude" => ("pilot:tp_Spine3", 5.0),
+        "Shack" => ("p_sk:shack:polySurface30", 50.0),
+        "Bridge" => ("br_p:br:BridgeElement409_physX", 350.0),
+        "Arch" => ("arch:ARCH_01", 500.0),
+        _ => return None,
+    })
+}
+
+impl Demo {
+    pub fn new(
+        fs: &dyn Fs,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+    ) -> Demo {
+        let mut scene = Scene::load(fs).expect("scene");
+        let sliders = Sliders::load(fs);
+        sliders.apply(&mut scene);
+        let mut h = Hierarchy::default();
+        for t in scene.list("transforms") {
+            h.add_tree(t, None);
+        }
+        h.set_bind_pose();
+        let mut r = Renderer::new(device, queue, format, size);
+        r.build(fs, &scene, &h, false);
+        let mut cams = CameraManager::default();
+        if let Some(b) = fs.read("bin/camerapresets.txt") {
+            cams.presets = camera::parse_presets(&String::from_utf8_lossy(&b));
+        }
+        if let Some(b) = fs.read("models/autocamsequences.txt") {
+            for f in String::from_utf8_lossy(&b)
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+            {
+                if let Some(t) = fs.read(&format!("models/{}", f.to_ascii_lowercase())) {
+                    cams.sequences
+                        .push(camera::parse_events(&String::from_utf8_lossy(&t)));
+                }
+            }
+        }
+        cams.select_preset(0);
+        let floats = sliders.color_correct();
+        // Shapes owned by application systems: bridge rubble (placed when the bridge
+        // collapses), billboard foliage (instanced from models/*.txt), CUDA debris.
+        let mut hidden = HashSet::new();
+        if let Some(r) = scene.file_shapes.get("combined_rubble.nmb.gz") {
+            hidden.extend(r.iter().cloned());
+        }
+        for top in scene.list("shapes") {
+            top.walk(&mut |n| {
+                if n.kind == "Shape" {
+                    let rs = n.str("renderSettings").unwrap_or("");
+                    let vs = scene
+                        .find("renderSettings", rs)
+                        .and_then(|r| r.str("vertexShader"))
+                        .unwrap_or("");
+                    if vs.starts_with("Debris") || vs.starts_with("FoliageBB") {
+                        hidden.insert(n.name.clone());
+                    }
+                }
+            });
+        }
+        let mut sim = crate::sim::World::new(&scene, &h, &sliders);
+        if let Some(img) = fs
+            .read("textures/terrain/unifiedmainstrip.dds")
+            .and_then(|b| crate::image::dds(&b).ok())
+        {
+            let p = |k: &str| sliders.values.get(k).map(|v| v[0]);
+            sim.terrain_from(
+                &img,
+                p("g_terrainParams/displaceScale").unwrap_or(1000.0),
+                p("g_terrainParams/displaceOffset").unwrap_or(-877.0),
+            );
+        }
+        Demo {
+            scene,
+            sliders,
+            h,
+            r,
+            cams,
+            time: 0.0,
+            paused: false,
+            hidden,
+            floats,
+            sim,
+            prev_cams: HashMap::new(),
+            depth: None,
+            held: HashSet::new(),
+        }
+    }
+
+    pub fn resize(&mut self, w: u32, h: u32) {
+        let _ = (w, h);
+        self.depth = None;
+    }
+
+    pub fn key(&mut self, k: Key, down: bool) {
+        if down {
+            self.held.insert(k);
+        } else {
+            self.held.remove(&k);
+        }
+        if !down {
+            return;
+        }
+        match k {
+            Key::Right => self.cams.cycle(1),
+            Key::Left => self.cams.cycle(-1),
+            Key::Space => self.paused = !self.paused,
+            Key::Enter => self.sim.reset(),
+            _ => {}
+        }
+    }
+
+    fn follow_pos(&self, f: Follow) -> Vec3 {
+        match f {
+            Follow::Dude => self.h.world("pilot:tp_Spine3").w_axis.truncate(),
+            Follow::Sled | Follow::SledOffset1 => self.h.world("s_p:sled:Chasis").w_axis.truncate(),
+            Follow::Off => Vec3::ZERO,
+        }
+    }
+
+    /// Advance and draw one frame.
+    pub fn frame(&mut self, dt: f64, target: &wgpu::TextureView, size: (u32, u32)) {
+        let dt = if self.paused { 0.0 } else { dt.min(0.1) };
+        self.time += dt;
+        self.h.store_prev();
+        // Simulation (sled, pilot) writes transform overrides.
+        let input = crate::sim::Input {
+            thrust: self.held.contains(&Key::Up),
+            brake: self.held.contains(&Key::Down),
+        };
+        self.sim.step(dt as f32, &input, &mut self.h);
+        self.h.update();
+        // Cameras.
+        let track = self.h.world("s_p:sled:Chasis").w_axis.z;
+        let fp = [Follow::Off, Follow::Dude, Follow::Sled, Follow::SledOffset1]
+            .map(|f| (f, self.follow_pos(f)));
+        let targets = move |f: Follow| {
+            fp.iter()
+                .find(|x| x.0 == f)
+                .map(|x| x.1)
+                .unwrap_or_default()
+        };
+        self.cams.update(dt as f32, track, &targets);
+        if let Some(i) = self.h.get("MainCamShape") {
+            self.h.xf[i].override_world = Some(self.cams.nav.matrix());
+        }
+        // The sun's shadow camera looks along the light (ShadowLight's orientation).
+        let light = self.h.world("ShadowLight");
+        let (_, lr, _) = light.to_scale_rotation_translation();
+        let light_rot = Mat4::from_quat(lr);
+        if let Some(i) = self.h.get("ShadowCam") {
+            self.h.xf[i].override_world = Some(light_rot);
+        }
+        self.h.update();
+        let aspect = size.0 as f32 / size.1.max(1) as f32;
+        let mut cm = HashMap::new();
+        for c in self.scene.list("cameras") {
+            let mut m = camera_mats(c, &self.h, aspect);
+            if c.name == "ShadowCamShape" {
+                let rig =
+                    shadow_rig(&self.cams.target.shadow_rig).unwrap_or(("pilot:tp_Spine3", 5.0));
+                let center = self.h.world(rig.0).w_axis.truncate();
+                let (_, b) = camera::fit_shadow(m.view, center, rig.1, 1.0);
+                m.proj = ortho(b[0], b[1], b[2], b[3], b[4], b[5]);
+                m.near = b[4];
+                m.far = b[5];
+            }
+            if let Some(p) = self.prev_cams.get(&c.name) {
+                m.view_prev = p.view;
+                m.proj_prev = p.proj;
+            }
+            cm.insert(c.name.clone(), m);
+        }
+        if self
+            .depth
+            .as_ref()
+            .map(|d| (d.0.width(), d.0.height()) != size)
+            .unwrap_or(true)
+        {
+            let t = self.r.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("present depth"),
+                size: wgpu::Extent3d {
+                    width: size.0.max(1),
+                    height: size.1.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth24PlusStencil8,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let v = t.create_view(&Default::default());
+            self.depth = Some((t, v));
+        }
+        let fr = FrameIn {
+            h: &self.h,
+            time: self.time,
+            cams: &cm,
+            hidden: &self.hidden,
+            floats: &self.floats,
+        };
+        self.r.render(&fr, target, &self.depth.as_ref().unwrap().1);
+        self.prev_cams = cm;
+    }
+}

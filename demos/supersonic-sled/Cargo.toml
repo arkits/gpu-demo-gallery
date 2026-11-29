@@ -13,6 +13,7 @@ bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.34.3"
 flate2 = "1"
 log = "0.4"
+rapier3d = "0.36"
 wgpu = "30.0.2"
 
 [dev-dependencies]
@@ -21,6 +22,7 @@ half = "2"
 naga = { version = "30.0.2", features = ["wgsl-in"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+png = "0.18"
 pollster = "1"
 winit = "0.30"
 

@@ -1484,6 +1484,7 @@ impl Renderer {
         name: &str,
         owner: &str,
         shape_transform: Option<&str>,
+        file: &str,
     ) -> usize {
         let desc = sh.cbs.iter().find(|c| c.name == name);
         let (size, vars) = desc
@@ -1504,10 +1505,14 @@ impl Renderer {
             }
             if p.kind == "ConstantBufferRef" {
                 let target = p.str("referencedNode").unwrap_or(name).to_string();
-                if let Some(&i) = self.cb_global.get(&target) {
+                let node = scene.find_in("constantBuffers", &target, file).cloned();
+                let key = format!(
+                    "{}|{target}",
+                    node.as_ref().map(Scene::file_of).unwrap_or("")
+                );
+                if let Some(&i) = self.cb_global.get(&key) {
                     return i;
                 }
-                let node = scene.find("constantBuffers", &target).cloned();
                 let constants = node
                     .map(|n| n.nodes("constants").into_iter().cloned().collect())
                     .unwrap_or_default();
@@ -1521,7 +1526,7 @@ impl Renderer {
                     constants,
                     shape_transform: None,
                 });
-                self.cb_global.insert(target, i);
+                self.cb_global.insert(key, i);
                 return i;
             }
             if p.kind == "ConstantBuffer" {
@@ -1721,6 +1726,28 @@ impl Renderer {
         let passes = scene.list("renderPasses").to_vec();
         // Index shapes and groups by name.
         let mut shapes: HashMap<String, Vec<Node>> = HashMap::new();
+        fn stamp(n: &Node, file: &str) -> Node {
+            let mut c = n.clone();
+            if c.str("__file").is_none() {
+                c.fields
+                    .push(("__file".into(), vec![Item::Str(file.to_string())]));
+            }
+            // Nested shapes carry their file too.
+            for (_, items) in &mut c.fields {
+                for it in items.iter_mut() {
+                    if let Item::List(l) = it {
+                        for t in l.iter_mut() {
+                            for x in t.iter_mut() {
+                                if let Item::Node(b) = x {
+                                    **b = stamp(b, file);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            c
+        }
         fn collect(n: &Node, out: &mut HashMap<String, Vec<Node>>) {
             out.entry(n.name.clone()).or_default().push(n.clone());
             if n.kind == "ShapeGroup" || n.kind == "ShapeLOD" {
@@ -1730,7 +1757,8 @@ impl Renderer {
             }
         }
         for s in scene.list("shapes") {
-            collect(s, &mut shapes);
+            let s = stamp(s, Scene::file_of(s));
+            collect(&s, &mut shapes);
         }
         for (pi, p) in passes.iter().enumerate() {
             let colors: Vec<String> = p
@@ -1872,6 +1900,15 @@ impl Renderer {
         tess: bool,
         topo: wgpu::PrimitiveTopology,
     ) -> Option<Draw> {
+        // Shapes whose transform is created at run time are not drawn by the pass.
+        if let Some(t) = shape.str("transform") {
+            if h.get(t).is_none() {
+                return None;
+            }
+        }
+        if shape.name.contains("DoNotDraw") {
+            return None; // 0x4282a0
+        }
         let mut rs_name = shape.str("renderSettings")?.to_string();
         let geometry = shape.str("geometry")?.to_string();
         let (mi, mut gi) = match self.mesh(scene, &geometry) {
@@ -1889,7 +1926,8 @@ impl Renderer {
                 rs_name = "rs_terrain_1_".into();
             }
         }
-        let rs = scene.find("renderSettings", &rs_name)?.clone();
+        let file = Scene::file_of(shape).to_string();
+        let rs = scene.find_in("renderSettings", &rs_name, &file)?.clone();
         // Which texture params are bound to depth textures.
         let mut depth_slots = HashSet::new();
         let vs_node = rs
@@ -2015,6 +2053,7 @@ impl Renderer {
                                 &r.name,
                                 &shape.name,
                                 shape.str("transform"),
+                                &file,
                             );
                             let key = (src, pass);
                             if !self.cb_insts.contains_key(&key) {
@@ -2204,6 +2243,13 @@ impl Renderer {
     }
 
     // ---------------------------------------------------------------- frame
+
+    pub fn shape_names(&self) -> Vec<String> {
+        self.passes
+            .iter()
+            .flat_map(|p| p.draws.iter().map(|d| d.shape.clone()))
+            .collect()
+    }
 
     pub fn summary(&self) -> String {
         let mut s = String::new();
