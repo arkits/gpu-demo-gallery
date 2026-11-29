@@ -54,6 +54,13 @@ impl Demo {
     /// camera actor's FieldOfView (or a float track), the sequence looping.
     pub fn camera(&self) -> (Camera, f32) {
         let aspect = self.frame.targets.width as f32 / self.frame.targets.height as f32;
+        // checks: APOLLO_CAM="x,y,z,pitch,yaw" (degrees)
+        if let Some(v) = std::env::var("APOLLO_CAM").ok().map(|v| v.split(',').filter_map(|x| x.parse::<f32>().ok()).collect::<Vec<_>>()) {
+            if v.len() == 5 {
+                let rotation = crate::scene::rotator_quat([v[3], v[4], 0.0]);
+                return (Camera { location: Vec3::new(v[0], v[1], v[2]), rotation, fov: 90.0, aspect, near: 1.0 }, 0.0);
+            }
+        }
         if let Some(m) = &self.matinee {
             let t = self.time % m.length;
             if let Some(s) = m.shot(t) {

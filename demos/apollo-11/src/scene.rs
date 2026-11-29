@@ -322,6 +322,57 @@ impl World {
         t
     }
 
+    /// An InstancedStaticMeshComponent's instances (native data after the
+    /// properties: LODData count, then PerInstanceSMData bulk-serialized as
+    /// element size 80 and count: FMatrix, lightmap and shadowmap UV bias),
+    /// as FInstanceStream records (7 float4 each, FInstanceStream::SetInstance):
+    /// shadowmap UV bias, the transform's columns (translation in .w), the
+    /// inverse transform's columns with PerInstanceRandom (FRandomStream from
+    /// InstancingRandomSeed) in the last .w.
+    pub fn instances(&self, o: usize) -> Option<Vec<[f32; 28]>> {
+        let ob = &self.objects[o];
+        let pkg = &self.levels[ob.level].package;
+        let (_, mut r) = pkg.read_props(ob.index).ok()?;
+        let lods = r.count().ok()?;
+        if lods != 0 {
+            return None;
+        }
+        if r.u32().ok()? != 80 {
+            return None;
+        }
+        let n = r.count().ok()?;
+        let mut seed = match ob.get("InstancingRandomSeed") {
+            Some(crate::ue::Value::Int(v)) => *v as u32,
+            _ => 0,
+        };
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut m = glam::Mat4::from_cols_array(&r.fs::<16>().ok()?);
+            if let Some(k) = std::env::var("APOLLO_ROCK_SCALE").ok().and_then(|v| v.parse::<f32>().ok()) {
+                m = m * glam::Mat4::from_scale(glam::Vec3::splat(k));
+            }
+            let _lightmap = r.fs::<2>().ok()?;
+            let shadow = r.fs::<2>().ok()?;
+            // FRandomStream::GetFraction
+            seed = seed.wrapping_mul(196314165).wrapping_add(907633515);
+            let random = f32::from_bits(0x3F80_0000 | (seed >> 9)) - 1.0;
+            let inv = m.inverse();
+            // UE M[r][c] is glam column r, row c: the transform's column c is
+            // (m.x_axis[c], m.y_axis[c], m.z_axis[c], m.w_axis[c])
+            let col = |a: glam::Mat4, c: usize| [a.x_axis[c], a.y_axis[c], a.z_axis[c], a.w_axis[c]];
+            let mut rec = [0.0f32; 28];
+            rec[0..4].copy_from_slice(&[shadow[0], shadow[1], 0.0, 0.0]);
+            for c in 0..3 {
+                rec[4 + c * 4..8 + c * 4].copy_from_slice(&col(m, c));
+                let ic = col(inv, c);
+                rec[16 + c * 4..20 + c * 4].copy_from_slice(&[ic[0], ic[1], ic[2], 0.0]);
+            }
+            rec[27] = random;
+            out.push(rec);
+        }
+        Some(out)
+    }
+
     /// Root component of an actor.
     pub fn root(&self, actor: usize) -> Option<usize> {
         self.objects[actor]

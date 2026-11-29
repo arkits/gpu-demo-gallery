@@ -31,6 +31,8 @@ pub struct Base {
     pub blend_mode: String,
     pub shading_model: String,
     pub two_sided: bool,
+    /// the Normal input is connected (UMaterial::HasNormalConnected)
+    pub has_normal: bool,
 }
 
 /// One drawable material: base + parameter overrides (leaf first).
@@ -344,6 +346,12 @@ impl Materials {
                     .unwrap_or("MSM_DefaultLit")
                     .to_string(),
                 two_sided: base_m.props.bool("TwoSided").unwrap_or(false),
+                has_normal: base_m
+                    .props
+                    .get("Normal")
+                    .and_then(|v| v.as_props())
+                    .and_then(|p| p.get("Expression"))
+                    .is_some_and(|e| e.as_obj().is_some_and(|o| o != 0)),
                 material: Material {
                     path: base_m.path.clone(),
                     is_instance: false,

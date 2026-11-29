@@ -26,6 +26,9 @@ shaders too: WebGPU has no tessellation stage, so the vertex and hull shaders ru
 compute passes and D3D11's fixed-function tessellator is reimplemented in a compute
 shader (from the [Stone Giant](../stone-giant) port), with UE4's 12-control-point
 PN-AEN patches.
+The scattered rocks draw through FInstancedStaticMeshVertexFactory with the cooked
+per-instance stream, and the bootprints as deferred decals over the G-buffer
+(DBM_Translucent with normals, as the executable sets the blend state).
 
 Play it: https://apollo-11-port.pages.dev
 
@@ -52,7 +55,7 @@ Not ported yet, so frames differ from the original:
 - The interface and everything the Blueprints drive: illumination modes, the Neil
   Armstrong toggle, the inspection camera and highlight shots, the easter egg level.
   The Blueprints are Kismet bytecode; the port does not yet run it.
-- Bootprint decals, instanced foliage rocks, the sky sphere's stars, sound.
+- The sky sphere's stars, sound.
 - The easter egg's aliens and monolith stay hidden, as their Blueprints' BeginPlay
   leaves them until the egg is found.
 

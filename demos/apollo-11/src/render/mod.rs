@@ -2,6 +2,7 @@
 //! FDeferredShadingSceneRenderer as compiled into lunar.exe, running the
 //! cooked material and global shaders.
 
+pub mod decals;
 pub mod frame;
 pub mod global;
 pub mod lighting;
@@ -52,6 +53,25 @@ pub struct Draw {
     pub component: usize,
     /// world-space bounding box (min, max) of the mesh
     pub world_box: (Vec3, Vec3),
+    /// FInstanceStream records (InstancedStaticMeshComponent) and their count
+    pub instances: Option<(wgpu::Buffer, u32)>,
+    /// InstanceStartCullDistance, InstanceEndCullDistance
+    pub cull_distances: (f32, f32),
+}
+
+impl Draw {
+    /// FInstancedStaticMeshVertexFactoryShaderParameters::SetMesh (0x9030e0):
+    /// InstancingFadeOutParams = (start cull distance, 1 / (end - start) (0
+    /// without an end), render selected, render unselected).
+    pub fn fade_params(&self) -> [f32; 4] {
+        let (s, e) = self.cull_distances;
+        let inv = if e <= 0.0 { 0.0 } else if s < e { 1.0 / (e - s) } else { 1.0 };
+        [s, inv, 1.0, 1.0]
+    }
+
+    pub fn vertex_factory(&self) -> &'static str {
+        if self.instances.is_some() { "FInstancedStaticMeshVertexFactory" } else { "FLocalVertexFactory" }
+    }
 }
 
 /// Blueprint actors whose ReceiveBeginPlay hides them (until the Kismet VM
@@ -141,9 +161,13 @@ pub struct Renderer {
     meshes: HashMap<String, Rc<GpuMesh>>,
     programs: HashMap<(String, String), Option<Rc<Program>>>,
     pub draws: Vec<Draw>,
+    pub decals: Vec<decals::Decal>,
     white: wgpu::Buffer,
     pub missing: Vec<String>,
     pub tess: tess::Tess,
+    /// SceneDepthTexture for material shaders that read it (decals)
+    pub scene_depth: Option<wgpu::TextureView>,
+    layouts: std::cell::RefCell<HashMap<(usize, u32, u32, bool, bool, bool), Vec<wgpu::VertexBufferLayout<'static>>>>,
     tess_meshes: HashMap<usize, Rc<tess::TessMesh>>,
 }
 
@@ -160,9 +184,12 @@ impl Renderer {
             meshes: HashMap::new(),
             programs: HashMap::new(),
             draws: Vec::new(),
+            decals: Vec::new(),
             white,
             missing: Vec::new(),
             tess,
+            scene_depth: None,
+            layouts: Default::default(),
             tess_meshes: HashMap::new(),
         }
     }
@@ -303,6 +330,18 @@ impl Renderer {
         vs: &str,
         ps: Option<&str>,
     ) -> Option<Rc<Program>> {
+        self.material_program_vf(mat, Some(vf), vs, ps)
+    }
+
+    /// As `material_program`; `vf` None for material shaders without a
+    /// vertex factory (deferred decals).
+    pub fn material_program_vf(
+        &mut self,
+        mat: usize,
+        vf: Option<&str>,
+        vs: &str,
+        ps: Option<&str>,
+    ) -> Option<Rc<Program>> {
         let base = self.gpu_materials[mat]
             .instance
             .shader_map()
@@ -310,20 +349,20 @@ impl Renderer {
             .clone();
         let key = (
             format!("{base}|{}", self.gpu_materials[mat].instance.path),
-            format!("{vf}|{vs}|{}", ps.unwrap_or("")),
+            format!("{}|{vs}|{}", vf.unwrap_or("-"), ps.unwrap_or("")),
         );
         if let Some(p) = self.programs.get(&key) {
             return p.clone();
         }
         let sm = self.gpu_materials[mat].instance.shader_map();
-        let v = sm.find(Some(vf), vs);
-        let p = ps.map(|ps| sm.find(Some(vf), ps));
+        let v = sm.find(vf, vs);
+        let p = ps.map(|ps| sm.find(vf, ps));
         let prog = match (v, p) {
             (Some(v), Some(Some(p))) => {
                 Program::new(&self.gpu, &format!("{base}.{vs}"), &v.dxbc, Some(&p.dxbc))
             }
             (Some(v), None) => Program::new(&self.gpu, &format!("{base}.{vs}"), &v.dxbc, None),
-            _ => Err(format!("{base}: no {vs}/{ps:?} for {vf}")),
+            _ => Err(format!("{base}: no {vs}/{ps:?} for {vf:?}")),
         };
         let prog = match prog {
             Ok(p) => Some(Rc::new(p)),
@@ -401,7 +440,11 @@ impl Renderer {
     pub fn build_scene(&mut self, a: &Assets, world: &World) {
         let none = |_: usize, _: &str| None;
         for (ci, o) in world.objects.iter().enumerate() {
-            if o.class != "StaticMeshComponent" {
+            let instanced = o.class == "InstancedStaticMeshComponent";
+            if instanced && std::env::var_os("APOLLO_NO_FOLIAGE").is_some() {
+                continue;
+            }
+            if o.class != "StaticMeshComponent" && !instanced {
                 continue;
             }
             if o.bool("bVisible") == Some(false) || o.bool("bHiddenInGame") == Some(true) {
@@ -423,6 +466,31 @@ impl Renderer {
             };
             let t = world.component_world(ci, &none);
             let l2w = t.matrix();
+            let inst = if instanced {
+                match world.instances(ci) {
+                    Some(v) if !v.is_empty() => Some(v),
+                    _ => continue,
+                }
+            } else {
+                None
+            };
+            let inst_buf = inst.as_ref().map(|v| (self.gpu.buffer("instances", bytemuck::cast_slice(v), wgpu::BufferUsages::VERTEX), v.len() as u32));
+            // instance transforms (component space) for bounds
+            let inst_mats: Vec<Mat4> = inst
+                .as_ref()
+                .map(|v| {
+                    v.iter()
+                        .map(|r| {
+                            Mat4::from_cols(
+                                glam::Vec4::new(r[4], r[8], r[12], 0.0),
+                                glam::Vec4::new(r[5], r[9], r[13], 0.0),
+                                glam::Vec4::new(r[6], r[10], r[14], 0.0),
+                                glam::Vec4::new(r[7], r[11], r[15], 1.0),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_else(|| vec![Mat4::IDENTITY]);
             let overrides: Vec<Option<String>> = o
                 .get("Materials")
                 .and_then(|v| {
@@ -464,10 +532,12 @@ impl Renderer {
                 let primitive = self.gpu.uniform("primitive", &prim);
                 let (o3, e3) = (Vec3::from(mesh.mesh.bounds_origin), Vec3::from(mesh.mesh.bounds_extent));
                 let mut world_box = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-                for k in 0..8 {
-                    let c = o3 + e3 * Vec3::new(if k & 1 == 0 { -1.0 } else { 1.0 }, if k & 2 == 0 { -1.0 } else { 1.0 }, if k & 4 == 0 { -1.0 } else { 1.0 });
-                    let w = l2w.transform_point3(c);
-                    world_box = (world_box.0.min(w), world_box.1.max(w));
+                for im in &inst_mats {
+                    for k in 0..8 {
+                        let c = o3 + e3 * Vec3::new(if k & 1 == 0 { -1.0 } else { 1.0 }, if k & 2 == 0 { -1.0 } else { 1.0 }, if k & 4 == 0 { -1.0 } else { 1.0 });
+                        let w = (l2w * *im).transform_point3(c);
+                        world_box = (world_box.0.min(w), world_box.1.max(w));
+                    }
                 }
                 self.draws.push(Draw {
                     mesh: mesh.clone(),
@@ -478,6 +548,11 @@ impl Renderer {
                     cast_shadow: o.bool("CastShadow").unwrap_or(true) && s.cast_shadow,
                     component: ci,
                     world_box,
+                    instances: inst_buf.clone(),
+                    cull_distances: (
+                        o.get("InstanceStartCullDistance").and_then(|v| if let ue::Value::Int(i) = v { Some(*i as f32) } else { None }).unwrap_or(0.0),
+                        o.get("InstanceEndCullDistance").and_then(|v| if let ue::Value::Int(i) = v { Some(*i as f32) } else { None }).unwrap_or(0.0),
+                    ),
                 });
             }
         }
@@ -492,6 +567,53 @@ impl Renderer {
         has_color: bool,
     ) -> Vec<wgpu::VertexBufferLayout<'static>> {
         Self::vertex_layout(m, has_color)
+    }
+
+    /// Loose constants a draw's vertex factory adds (instanced static meshes).
+    pub fn draw_consts(&self, d: usize, pre_view_translation: Vec3) -> Vec<(&'static str, Vec<f32>)> {
+        let dr = &self.draws[d];
+        if dr.instances.is_none() {
+            return Vec::new();
+        }
+        vec![
+            ("InstancedViewTranslation", vec![pre_view_translation.x, pre_view_translation.y, pre_view_translation.z, 0.0]),
+            ("InstancingFadeOutParams", dr.fade_params().to_vec()),
+        ]
+    }
+
+    /// Cached `vertex_layout_for` of draw `d` with `prog`.
+    pub fn layout(&self, prog: &Program, d: usize) -> Vec<wgpu::VertexBufferLayout<'static>> {
+        let dr = &self.draws[d];
+        let m = &dr.mesh.mesh;
+        let key = (prog as *const Program as usize, m.vertex_stride, m.num_texcoords, m.full_precision_uvs, dr.mesh.colors.is_some(), dr.instances.is_some());
+        self.layouts.borrow_mut().entry(key).or_insert_with(|| Self::vertex_layout_for(prog, m, key.4, key.5)).clone()
+    }
+
+    /// Vertex buffer layouts for a program's ATTRIBUTEn inputs, at the shader
+    /// registers its signature gives them: buffer 0 position (0), 1 tangents
+    /// (1, 2) and texture coordinates (4..), 2 colour (3), 3 the instance
+    /// stream (8..14, FInstancedStaticMeshVertexFactory).
+    pub fn vertex_layout_for(prog: &Program, m: &StaticMesh, has_color: bool, instanced: bool) -> Vec<wgpu::VertexBufferLayout<'static>> {
+        let reg = |idx: u32| prog.vs.reflect.inputs.iter().find(|i| i.1 == "ATTRIBUTE" && i.2 == idx).map(|i| i.0);
+        let attr = |idx: u32, format: wgpu::VertexFormat, offset: u64| reg(idx).map(|r| wgpu::VertexAttribute { format, offset, shader_location: r });
+        let leak = |v: Vec<wgpu::VertexAttribute>| -> &'static [wgpu::VertexAttribute] { Box::leak(v.into_boxed_slice()) };
+        let pos: Vec<_> = attr(0, wgpu::VertexFormat::Float32x3, 0).into_iter().collect();
+        let mut vtx: Vec<_> = [attr(1, wgpu::VertexFormat::Unorm8x4, 0), attr(2, wgpu::VertexFormat::Unorm8x4, 4)].into_iter().flatten().collect();
+        for k in 0..m.num_texcoords.min(4) {
+            let (f, o) = if m.full_precision_uvs { (wgpu::VertexFormat::Float32x2, 8 + 8 * k as u64) } else { (wgpu::VertexFormat::Float16x2, 8 + 4 * k as u64) };
+            vtx.extend(attr(4 + k, f, o));
+        }
+        let col: Vec<_> = attr(3, wgpu::VertexFormat::Unorm8x4, 0).into_iter().collect();
+        let mut out = vec![
+            wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: leak(pos) },
+            wgpu::VertexBufferLayout { array_stride: m.vertex_stride as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: leak(vtx) },
+            wgpu::VertexBufferLayout { array_stride: if has_color { 4 } else { 0 }, step_mode: wgpu::VertexStepMode::Vertex, attributes: leak(col) },
+        ];
+        if instanced {
+            let inst: Vec<_> = (8..15).filter_map(|i| attr(i, wgpu::VertexFormat::Float32x4, (i as u64 - 8) * 16)).collect();
+            out.push(wgpu::VertexBufferLayout { array_stride: 112, step_mode: wgpu::VertexStepMode::Instance, attributes: leak(inst) });
+        }
+        out
     }
 
     /// Vertex buffer layouts for FLocalVertexFactory's inputs (ATTRIBUTE0 position,
@@ -620,9 +742,22 @@ impl Renderer {
                     } else {
                         // loose constants of this shader type
                         let rec = sm.shaders.iter().find(|s| s.dxbc == st.dxbc);
-                        let params = rec
+                        let mut params = rec
                             .and_then(|r| ue::shrec::params(&r.ty, &r.record, r.params_start?))
                             .unwrap_or_default();
+                        // FInstancedStaticMeshVertexFactoryShaderParameters
+                        // (Bind 0x8f5be0): two FShaderParameters before the type's own
+                        if let Some(r) = rec.filter(|r| r.vertex_factory.as_deref() == Some("FInstancedStaticMeshVertexFactory")) {
+                            if let Some(a) = r.vf_params_start {
+                                for (k, name) in ["InstancedViewTranslation", "InstancingFadeOutParams"].into_iter().enumerate() {
+                                    let o = a + k * 6;
+                                    if let Some(b) = r.record.get(o..o + 6) {
+                                        let u = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
+                                        params.push(ue::shrec::Param { name, kind: 'P', slot: u(0), size: u(2), buffer: u(4) });
+                                    }
+                                }
+                            }
+                        }
                         let mut data = vec![0u8; (size as usize * 16).max(16)];
                         if std::env::var_os("APOLLO_PARAMS_DEBUG").is_some() {
                             let ty = rec.map(|r| r.ty.clone()).unwrap_or_default();
@@ -657,9 +792,10 @@ impl Renderer {
                                 .find(|t| t.1 == slot)
                                 .and_then(|t| gm.cubes.get(t.0 as usize))
                         });
+                    let scene = b.scene.iter().find(|s| s.1 == slot && s.0 == "SceneDepthTexture").and(self.scene_depth.as_ref());
                     views.push((
                         slot,
-                        t.map(|t| t.0.clone()).unwrap_or_else(|| self.dummy_view()),
+                        t.map(|t| t.0.clone()).or_else(|| scene.cloned()).unwrap_or_else(|| self.dummy_view()),
                     ));
                 }
                 for &(slot, _) in &st.reflect.samplers {
@@ -739,23 +875,23 @@ impl Renderer {
     /// Base pass into the GBuffer (FBasePassOpaqueDrawingPolicyFactory with
     /// FNoLightMapPolicy: the level has no built lighting).
     /// `world_to_clip` culls draws outside the view frustum.
-    pub fn base_pass(&mut self, enc: &mut wgpu::CommandEncoder, t: &Targets, view: &wgpu::Buffer, world_to_clip: Mat4) {
+    pub fn base_pass(&mut self, enc: &mut wgpu::CommandEncoder, t: &Targets, view: &wgpu::Buffer, world_to_clip: Mat4, pre_view_translation: Vec3) {
         let mut items = Vec::new();
         for d in 0..self.draws.len() {
             if !self.draws[d].visible(world_to_clip, true) {
                 continue;
             }
             let mat = self.draws[d].material;
-            const VF: &str = "FLocalVertexFactory";
-            let tessellated = self.is_tess(mat, VF, "TBasePassHSFNoLightMapPolicy");
+            let vf = self.draws[d].vertex_factory();
+            let tessellated = self.draws[d].instances.is_none() && self.is_tess(mat, vf, "TBasePassHSFNoLightMapPolicy");
             let prog = if tessellated {
                 self.material_tess_program(
                     mat,
-                    VF,
+                    vf,
                     ["TBasePassVSFNoLightMapPolicy", "TBasePassHSFNoLightMapPolicy", "TBasePassDSFNoLightMapPolicy", "TBasePassPSFNoLightMapPolicy"],
                 )
             } else {
-                self.material_program(mat, VF, "TBasePassVSFNoLightMapPolicy", Some("TBasePassPSFNoLightMapPolicy"))
+                self.material_program(mat, vf, "TBasePassVSFNoLightMapPolicy", Some("TBasePassPSFNoLightMapPolicy"))
             };
             let Some(prog) = prog else {
                 continue;
@@ -771,7 +907,7 @@ impl Renderer {
             let dr = &self.draws[d];
             let base = &self.gpu_materials[mat].instance.base;
             let key = PipeKey {
-                vertex: if tessellated { Vec::new() } else { Self::vertex_layout(&dr.mesh.mesh, dr.mesh.colors.is_some()) },
+                vertex: if tessellated { Vec::new() } else { self.layout(&prog, d) },
                 colors: vec![
                     SCENE_COLOR,
                     GBUFFER_A,
@@ -793,7 +929,8 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
             };
             let pipe = prog.pipeline(&self.gpu, &key);
-            let mut groups = self.bind_groups(&prog, mat, view, &dr.primitive);
+            let consts = self.draw_consts(d, pre_view_translation);
+            let mut groups = self.bind_groups_with(&prog, mat, view, &dr.primitive, &consts);
             let slot = tslot.map(|(slot, g)| {
                 groups.push(g);
                 slot
@@ -856,8 +993,15 @@ impl Renderer {
             pass.set_vertex_buffer(0, dr.mesh.positions.slice(..));
             pass.set_vertex_buffer(1, dr.mesh.vertices.slice(..));
             pass.set_vertex_buffer(2, dr.mesh.colors.as_ref().unwrap_or(&self.white).slice(..));
+            let n = match &dr.instances {
+                Some((b, n)) => {
+                    pass.set_vertex_buffer(3, b.slice(..));
+                    *n
+                }
+                None => 1,
+            };
             pass.set_index_buffer(dr.mesh.indices.slice(..), dr.mesh.index_format);
-            pass.draw_indexed(s.first_index..s.first_index + s.triangles * 3, 0, 0..1);
+            pass.draw_indexed(s.first_index..s.first_index + s.triangles * 3, 0, 0..n);
         }
     }
 }

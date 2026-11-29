@@ -86,6 +86,7 @@ impl Frame {
         let globals = std::rc::Rc::new(GlobalShaders::parse(&a.source.read("Engine/GlobalShaderCache-PCD3D_SM5.bin").ok_or("no global shader cache")?).map_err(|e| e.0)?);
         let mut r = Renderer::new(gpu);
         r.build_scene(a, world);
+        r.build_decals(a, world);
         let g = &r.gpu;
         let white_tex = g.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("white"),
@@ -183,8 +184,13 @@ impl Frame {
         self.r.tess.reset(&self.r.gpu);
         let view_buf = self.view_buf.clone();
         let world_to_clip = vm.translated_world_to_clip * glam::Mat4::from_translation(vm.pre_view_translation);
-        self.r.base_pass(&mut enc, &self.targets, &view_buf, world_to_clip);
+        self.r.base_pass(&mut enc, &self.targets, &view_buf, world_to_clip, vm.pre_view_translation);
         self.depth_copy.run(&self.r.gpu, &mut enc, &self.targets.depth, &self.lt.scene_depth);
+        // deferred decals (GBuffer stage) read the scene depth
+        self.r.scene_depth = Some(self.lt.scene_depth.create_view(&Default::default()));
+        if std::env::var_os("APOLLO_NO_DECALS").is_none() {
+            self.r.decal_pass(&mut enc, &self.targets, &view_buf, vm.translated_world_to_clip, vm.world_to_clip, vm.proj, vm.pre_view_translation, cam.location, cam.near);
+        }
         lighting::clear_attenuation(&mut enc, &self.lt);
         let mut missing = std::mem::take(&mut self.missing);
         if let Some(sun) = &self.sun {

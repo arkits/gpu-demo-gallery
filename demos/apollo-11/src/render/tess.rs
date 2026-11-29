@@ -17,8 +17,8 @@ use super::program::Program;
 const VSOUT_SIZE: u64 = 256 << 20;
 const PATCH_SIZE: u64 = 32 << 20;
 const HSCP_SIZE: u64 = 128 << 20;
-const MAX_POINTS: u64 = 4 << 20;
-const MAX_INDICES: u64 = 12 << 20;
+const MAX_POINTS: u64 = 6 << 20;
+const MAX_INDICES: u64 = 16 << 20;
 const SLOTS: u64 = 4096;
 
 /// A mesh's data as the VS-as-compute and the HS read it.
@@ -268,11 +268,15 @@ impl Tess {
         Some((off, size))
     }
 
-    /// Encodes the recorded tessellation work in one compute pass.
+    /// Encodes the recorded tessellation work in one compute pass. Call it
+    /// before the render pass that draws it.
     pub fn flush(&mut self, enc: &mut wgpu::CommandEncoder) {
         if self.pending.is_empty() {
             return;
         }
+        // the points and indices of the previous pass were drawn already
+        // (commands run in order): every pass starts the buffers over
+        enc.clear_buffer(&self.counters, 0, None);
         let mut c = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("tessellation"), timestamp_writes: None });
         for (pipe, groups, n) in self.pending.drain(..) {
             c.set_pipeline(&pipe);

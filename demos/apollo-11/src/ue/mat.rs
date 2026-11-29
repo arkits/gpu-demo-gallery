@@ -51,6 +51,9 @@ pub struct Shader {
     /// vertex factory block: FName, u8 frequency, 20-byte hash, i32 absolute
     /// skip offset).
     pub params_start: Option<usize>,
+    /// where the vertex factory's own parameters start in `record` (they end
+    /// at `params_start`)
+    pub vf_params_start: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -133,6 +136,12 @@ fn shader_records(
             return err(format!("{}: shader {ty} has no DXBC", p.path));
         };
         let len = u32::from_le_bytes(rec[at + 24..at + 28].try_into().unwrap()) as usize;
+        let vf_at = vf.and_then(|vf| {
+            let ni = p.names.iter().position(|n| n == vf)? as u32;
+            let mut pat = ni.to_le_bytes().to_vec();
+            pat.extend(0u32.to_le_bytes());
+            rec.windows(8).position(|w| w == pat.as_slice()).map(|a| a + 33)
+        });
         let params_start = vf.and_then(|vf| {
             let ni = p.names.iter().position(|n| n == vf)? as u32;
             let mut pat = ni.to_le_bytes().to_vec();
@@ -141,12 +150,33 @@ fn shader_records(
             let skip = u32::from_le_bytes(rec.get(at + 29..at + 33)?.try_into().ok()?) as usize;
             skip.checked_sub(r.o)
         });
+        // Without a vertex factory (deferred decals), the type's own parameters
+        // follow FMaterialShader's: its material arrays, then a fixed 492 bytes
+        // (deferred scene textures, light attenuation, fog, eye adaptation...).
+        let params_start = params_start.or_else(|| {
+            if vf.is_some() {
+                return None;
+            }
+            let u32_at = |o: usize| rec.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+            let mut o = 6;
+            o += 4 + u32_at(o)? * 6;
+            for _ in 0..4 {
+                let n = u32_at(o)?;
+                if n > 64 {
+                    return None;
+                }
+                o += 4 + n * 8;
+            }
+            let start = o + 492;
+            (start < at).then_some(start)
+        });
         out.push(Shader {
             vertex_factory: vf.map(|s| s.to_string()),
             ty,
             dxbc: rec[at..at + len].to_vec(),
             record: rec.to_vec(),
             params_start,
+            vf_params_start: vf_at,
         });
         r.o = skip;
     }

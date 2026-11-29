@@ -222,6 +222,40 @@ impl ComputeProgram {
     }
 }
 
+/// Blend states that differ per render target.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum TargetBlends {
+    Uniform,
+    /// DBM_Translucent in the GBuffer stage (TStaticBlendState of 0x1021a60):
+    /// SceneColor += emissive * alpha; GBufferA kept; GBufferB, C lerp by
+    /// alpha (RGB); GBufferD lerp by alpha (R).
+    DecalTranslucent,
+    /// as `DecalTranslucent` for a material with a normal: GBufferA (normal)
+    /// lerps by alpha too (TStaticBlendState of 0x1021820)
+    DecalTranslucentNormal,
+}
+
+impl TargetBlends {
+    fn get(self, i: usize, blend: Option<wgpu::BlendState>, mask: wgpu::ColorWrites) -> (Option<wgpu::BlendState>, wgpu::ColorWrites) {
+        use wgpu::{BlendComponent as C, BlendFactor as F, BlendOperation as O};
+        let keep_alpha = C { src_factor: F::Zero, dst_factor: F::One, operation: O::Add };
+        let rgb = wgpu::ColorWrites::COLOR;
+        match self {
+            TargetBlends::Uniform => (blend, mask),
+            TargetBlends::DecalTranslucent | TargetBlends::DecalTranslucentNormal => match i {
+                0 => (Some(wgpu::BlendState { color: C { src_factor: F::SrcAlpha, dst_factor: F::One, operation: O::Add }, alpha: keep_alpha }), rgb),
+                1 if self == TargetBlends::DecalTranslucentNormal => {
+                    (Some(wgpu::BlendState { color: C { src_factor: F::SrcAlpha, dst_factor: F::OneMinusSrcAlpha, operation: O::Add }, alpha: keep_alpha }), rgb)
+                }
+                1 => (Some(wgpu::BlendState { color: keep_alpha, alpha: keep_alpha }), rgb),
+                2 | 3 => (Some(wgpu::BlendState { color: C { src_factor: F::SrcAlpha, dst_factor: F::OneMinusSrcAlpha, operation: O::Add }, alpha: keep_alpha }), rgb),
+                4 => (Some(wgpu::BlendState { color: C { src_factor: F::SrcAlpha, dst_factor: F::OneMinusSrcAlpha, operation: O::Add }, alpha: keep_alpha }), wgpu::ColorWrites::RED),
+                _ => (None, wgpu::ColorWrites::empty()),
+            },
+        }
+    }
+}
+
 /// D3D11-style fixed-function state for one draw.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct States {
@@ -235,6 +269,8 @@ pub struct States {
     pub depth_bias: i32,
     pub slope_bias_bits: u32,
     pub stencil: Option<StencilState>,
+    /// per-target blend set instead of `blend`/`write_mask` (decals)
+    pub target_blends: TargetBlends,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -258,6 +294,7 @@ impl Default for States {
             depth_bias: 0,
             slope_bias_bits: 0,
             stencil: None,
+            target_blends: TargetBlends::Uniform,
         }
     }
 }
@@ -435,14 +472,11 @@ impl Program {
                     .ps
                     .as_ref()
                     .is_some_and(|p| p.reflect.targets.contains(&(i as u32)));
+                let (blend, mask) = key.states.target_blends.get(i, key.states.blend, key.states.write_mask);
                 Some(wgpu::ColorTargetState {
                     format,
-                    blend: key.states.blend,
-                    write_mask: if used {
-                        key.states.write_mask
-                    } else {
-                        wgpu::ColorWrites::empty()
-                    },
+                    blend,
+                    write_mask: if used { mask } else { wgpu::ColorWrites::empty() },
                 })
             })
             .collect();

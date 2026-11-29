@@ -20,7 +20,26 @@ pub struct Bindings {
     pub samplers2d: Vec<(u32, u32)>,
     pub cubes: Vec<(u32, u32)>,
     pub cube_samplers: Vec<(u32, u32)>,
+    /// FSceneTextureShaderParameters (first part of FDeferredPixelShaderParameters,
+    /// right after the material arrays): bound (name, slot)
+    pub scene: Vec<(&'static str, u32)>,
 }
+
+/// FSceneTextureShaderParameters serialization order.
+const SCENE_TEXTURES: [&str; 12] = [
+    "SceneColorTexture",
+    "SceneColorTextureSampler",
+    "SceneAlphaCopyTexture",
+    "SceneAlphaCopyTextureSampler",
+    "SceneColorSurface",
+    "SceneDepthTexture",
+    "SceneDepthTextureSampler",
+    "SceneDepthSurface",
+    "SceneDepthTextureNonMS",
+    "CustomDepthTextureNonMS",
+    "CustomDepthTexture",
+    "CustomDepthTextureSampler",
+];
 
 impl Bindings {
     pub fn ub(&self, name: &str) -> Option<u32> {
@@ -96,6 +115,15 @@ pub fn material(rec: &[u8]) -> Option<Bindings> {
         }
     }
     let [textures2d, samplers2d, cubes, cube_samplers] = arrays;
+    let scene = SCENE_TEXTURES
+        .iter()
+        .enumerate()
+        .filter_map(|(k, n)| {
+            let base = u16_at(rec, o + k * 4)? as u32;
+            let num = u16_at(rec, o + k * 4 + 2)?;
+            (num > 0).then_some((*n, base))
+        })
+        .collect();
     Some(Bindings {
         uniform_buffers: uniform_buffers(rec),
         material: if bound != 0 { Some(slot) } else { None },
@@ -103,6 +131,7 @@ pub fn material(rec: &[u8]) -> Option<Bindings> {
         samplers2d,
         cubes,
         cube_samplers,
+        scene,
     })
 }
 

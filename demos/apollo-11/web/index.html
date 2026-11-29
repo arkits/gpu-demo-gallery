@@ -125,7 +125,7 @@
   }
   $("play").addEventListener("click", start);
   // The pack's version: parts are cached for a week, so a new pack needs a new one.
-  const PACK = 2;
+  const PACK = 3;
   const mb = (n) => (n / 1e6).toFixed(0);
   async function download(n) {
     const r = await fetch(`./local/apollo-11-${n}.xz?v=${PACK}`).catch(() => null);

@@ -262,12 +262,12 @@ impl Renderer {
                 continue;
             }
             let mat = self.draws[d].material;
-            const VF: &str = "FLocalVertexFactory";
-            let tessellated = self.is_tess(mat, VF, "TShadowDepthHSVertexShadowDepth_OutputDepthtrue");
+            let vf = self.draws[d].vertex_factory();
+            let tessellated = self.draws[d].instances.is_none() && self.is_tess(mat, vf, "TShadowDepthHSVertexShadowDepth_OutputDepthtrue");
             let prog = if tessellated {
                 self.material_tess_program(
                     mat,
-                    VF,
+                    vf,
                     [
                         "TShadowDepthVSVertexShadowDepth_OutputDepthtrue",
                         "TShadowDepthHSVertexShadowDepth_OutputDepthtrue",
@@ -276,7 +276,7 @@ impl Renderer {
                     ],
                 )
             } else {
-                self.material_program(mat, VF, "TShadowDepthVSVertexShadowDepth_OutputDepthtrue", None)
+                self.material_program(mat, vf, "TShadowDepthVSVertexShadowDepth_OutputDepthtrue", None)
             };
             let Some(prog) = prog else {
                 continue;
@@ -295,7 +295,7 @@ impl Renderer {
             let dr = &self.draws[d];
             let base = &self.gpu_materials[mat].instance.base;
             let key = PipeKey {
-                vertex: if tessellated { Vec::new() } else { Self::vertex_layout_pub(&dr.mesh.mesh, dr.mesh.colors.is_some()) },
+                vertex: if tessellated { Vec::new() } else { self.layout(&prog, d) },
                 colors: vec![],
                 depth: Some(SHADOW_DEPTH),
                 states: States {
@@ -311,7 +311,9 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
             };
             let pipe = prog.pipeline(&self.gpu, &key);
-            let mut groups = self.bind_groups_with(&prog, mat, view, &dr.primitive, &consts);
+            let mut all = consts.clone();
+            all.extend(self.draw_consts(d, pre_view_translation));
+            let mut groups = self.bind_groups_with(&prog, mat, view, &dr.primitive, &all);
             let slot = tslot.map(|(slot, g)| {
                 groups.push(g);
                 slot
@@ -359,8 +361,15 @@ impl Renderer {
                     .unwrap_or(&self.white_buffer())
                     .slice(..),
             );
+            let n = match &dr.instances {
+                Some((b, n)) => {
+                    pass.set_vertex_buffer(3, b.slice(..));
+                    *n
+                }
+                None => 1,
+            };
             pass.set_index_buffer(dr.mesh.indices.slice(..), dr.mesh.index_format);
-            pass.draw_indexed(s.first_index..s.first_index + s.triangles * 3, 0, 0..1);
+            pass.draw_indexed(s.first_index..s.first_index + s.triangles * 3, 0, 0..n);
         }
     }
 }
