@@ -105,3 +105,66 @@ pub fn material(rec: &[u8]) -> Option<Bindings> {
         cube_samplers,
     })
 }
+
+/// A decoded shader parameter binding.
+#[derive(Clone, Copy, Debug)]
+pub struct Param {
+    pub name: &'static str,
+    /// 'R' resource or 'P' loose constant
+    pub kind: char,
+    /// resource: slot; constant: byte offset in its cbuffer
+    pub slot: u16,
+    /// resource: count (0 = unbound); constant: size in bytes (0 = unbound)
+    pub size: u16,
+    /// constant: cbuffer slot
+    pub buffer: u16,
+}
+
+impl Param {
+    pub fn bound(&self) -> bool {
+        self.size > 0
+    }
+}
+
+pub fn param_list(ty: &str) -> Option<&'static [(char, &'static str)]> {
+    super::params_table::PARAMS
+        .iter()
+        .find(|p| p.0 == ty)
+        .map(|p| p.1)
+}
+
+/// Decodes a shader type's own parameters starting at `start` in its record.
+pub fn params(ty: &str, rec: &[u8], start: usize) -> Option<Vec<Param>> {
+    let list = param_list(ty)?;
+    let mut o = start;
+    let mut out = Vec::with_capacity(list.len());
+    for &(kind, name) in list {
+        match kind {
+            'R' => {
+                out.push(Param {
+                    name,
+                    kind,
+                    slot: u16_at(rec, o)?,
+                    size: u16_at(rec, o + 2)?,
+                    buffer: 0,
+                });
+                o += 4;
+            }
+            _ => {
+                out.push(Param {
+                    name,
+                    kind,
+                    slot: u16_at(rec, o)?,
+                    size: u16_at(rec, o + 2)?,
+                    buffer: u16_at(rec, o + 4)?,
+                });
+                o += 6;
+            }
+        }
+    }
+    Some(out)
+}
+
+pub fn find<'a>(params: &'a [Param], name: &str) -> Option<&'a Param> {
+    params.iter().find(|p| p.name == name && p.bound())
+}

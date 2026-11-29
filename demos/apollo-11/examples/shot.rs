@@ -61,6 +61,85 @@ fn main() {
     let targets = Targets::new(&r.gpu, w, h);
     let mut enc = r.gpu.device.create_command_encoder(&Default::default());
     r.base_pass(&mut enc, &targets, &view_buf);
+    let g = apollo_11::ue::global::GlobalShaders::parse(
+        &a.source
+            .read("Engine/GlobalShaderCache-PCD3D_SM5.bin")
+            .unwrap(),
+    )
+    .unwrap();
+    let dummies = apollo_11::render::global::Dummies::new(&r.gpu);
+    let rect = apollo_11::render::global::rect_buffer(&r.gpu);
+    let lt = apollo_11::render::lighting::LightTargets::new(&r.gpu, w, h);
+    apollo_11::render::lighting::DepthCopy::new(&r.gpu).run(
+        &r.gpu,
+        &mut enc,
+        &targets.depth,
+        &lt.scene_depth,
+    );
+    let lp = apollo_11::render::global::GlobalProgram::new(
+        &r.gpu,
+        &g,
+        "TDeferredLightVS<false>",
+        Some("TDeferredLightPSfalsefalsefalsefalse"),
+    )
+    .unwrap();
+    let sun = world
+        .objects
+        .iter()
+        .position(|o| o.class == "DirectionalLightComponent")
+        .unwrap();
+    let st = world.component_world(sun, &none);
+    let fwd = st.rotation * glam::Vec3::X;
+    let intensity = world.objects[sun].f32("Intensity").unwrap_or(10.0);
+    eprintln!("sun dir {fwd:?} intensity {intensity}");
+    let light = apollo_11::render::lighting::LightParams {
+        position: glam::Vec3::ZERO,
+        inv_radius: 0.0,
+        color: glam::Vec3::splat(intensity),
+        falloff_exponent: 0.0,
+        direction: -fwd,
+        spot_angles: [0.0, 0.0],
+        source_radius: 0.0,
+        source_length: 0.0,
+        min_roughness: world.objects[sun].f32("MinRoughness").unwrap_or(0.08),
+        distance_fade_mad: [0.0, 0.0],
+        shadow_map_channel_mask: glam::Vec4::ZERO,
+    };
+    let point = r
+        .gpu
+        .device
+        .create_sampler(&wgpu::SamplerDescriptor::default());
+    let mut missing = Vec::new();
+    let white = r.gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let wv = white.create_view(&Default::default());
+    apollo_11::render::lighting::directional_light(
+        &r.gpu,
+        &mut enc,
+        &lp,
+        &dummies,
+        &rect,
+        &targets,
+        &lt,
+        &view_buf,
+        &light,
+        &point,
+        &wv,
+        &mut missing,
+    );
+    eprintln!("light pass missing: {missing:?}");
     let tex = match which.as_str() {
         "SC" => &targets.scene_color,
         "A" => &targets.gbuffer[0],

@@ -47,6 +47,10 @@ pub struct Shader {
     pub dxbc: Vec<u8>,
     /// The whole FShader record (bindings are decoded by `shrec`).
     pub record: Vec<u8>,
+    /// Where the shader type's own parameters start in `record` (after the
+    /// vertex factory block: FName, u8 frequency, 20-byte hash, i32 absolute
+    /// skip offset).
+    pub params_start: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -129,11 +133,20 @@ fn shader_records(
             return err(format!("{}: shader {ty} has no DXBC", p.path));
         };
         let len = u32::from_le_bytes(rec[at + 24..at + 28].try_into().unwrap()) as usize;
+        let params_start = vf.and_then(|vf| {
+            let ni = p.names.iter().position(|n| n == vf)? as u32;
+            let mut pat = ni.to_le_bytes().to_vec();
+            pat.extend(0u32.to_le_bytes());
+            let at = rec.windows(8).position(|w| w == pat.as_slice())?;
+            let skip = u32::from_le_bytes(rec.get(at + 29..at + 33)?.try_into().ok()?) as usize;
+            skip.checked_sub(r.o)
+        });
         out.push(Shader {
             vertex_factory: vf.map(|s| s.to_string()),
             ty,
             dxbc: rec[at..at + len].to_vec(),
             record: rec.to_vec(),
+            params_start,
         });
         r.o = skip;
     }
