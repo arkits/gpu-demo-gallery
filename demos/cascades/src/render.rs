@@ -872,6 +872,7 @@ impl Renderer {
         water: Option<&crate::water::Water>,
         bugs: Option<&crate::bugs::Bugs>,
         planes: Option<&crate::bugs::Bugs>,
+        panel: Option<&mut crate::panel::Panel>,
         enc: &mut wgpu::CommandEncoder,
         out: &wgpu::TextureView,
         size: (u32, u32),
@@ -1135,6 +1136,9 @@ impl Renderer {
                 r.set_bind_group(0, g0, &[]);
                 r.set_bind_group(1, &bg.1, &[]);
                 r.draw(0..4, 0..1);
+            }
+            if let Some(pn) = panel {
+                pn.draw(gpu, &f.sliders, size, &mut r);
             }
         }
         let _ = (&self.post_mod, self.surface_format, &self.overlay_tex);

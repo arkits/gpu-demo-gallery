@@ -10,6 +10,10 @@ export async function actions({ page, check, report, shot }) {
   check(/help 1[01]\./.test(await report()), `help shows: ${await report()}`);
   await shot("help");
   await page.keyboard.press("h");
+  await page.keyboard.press("s");
+  await page.waitForTimeout(300);
+  await shot("sliders");
+  await page.keyboard.press("s");
   await page.click('#modes [data-key="g"]');
   await page.waitForTimeout(3000);
   await shot("newrock");

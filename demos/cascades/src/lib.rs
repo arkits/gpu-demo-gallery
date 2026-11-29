@@ -21,6 +21,7 @@ pub mod demo;
 pub mod fly;
 pub mod gpu;
 pub mod listen;
+pub mod panel;
 mod player;
 pub mod random;
 pub mod render;

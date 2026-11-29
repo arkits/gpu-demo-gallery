@@ -12,6 +12,7 @@ use crate::gpu::{Gpu, Samplers};
 use crate::image;
 use crate::listen::{Listen, fmod_volume};
 use crate::nma::{self, Node};
+use crate::panel::Panel;
 use crate::preset::Preset;
 use crate::render::{FrameIn, Lichens, Overlay, OverlayKind, Renderer, Sliders};
 use crate::rock::{Rock, RockCB};
@@ -36,6 +37,7 @@ pub struct Demo {
     bugs: Bugs,
     fly: Driver,
     listen: Listen,
+    panel: Panel,
     /// demo+0x12fe8: how loud the water was last frame.
     water_level: f32,
     /// When each waterfall began (demo+0x25a8), animated seconds.
@@ -209,6 +211,24 @@ impl Demo {
         )?;
         let fly = Driver::new(Rig::new(&fly_nma)?);
         let listen = Listen::new(gpu, &rock.cb, water.particles());
+        let cb: Vec<(String, f32, f32)> = slider_cb
+            .nodes("constants")
+            .iter()
+            .map(|c| {
+                (
+                    c.text("paramName").to_string(),
+                    c.num("min", 0) as f32,
+                    c.num("max", 0) as f32,
+                )
+            })
+            .collect();
+        let panel = Panel::new(
+            gpu,
+            surface,
+            &cb,
+            &img("textures/sliderbar.tga")?,
+            &img("textures/sliderbutton.tga")?,
+        );
         let presets = files.presets();
         let first = presets.first().ok_or("no presets")?.clone();
         let p = Preset::read(files.get(&first)?)?;
@@ -227,6 +247,7 @@ impl Demo {
             bugs,
             fly,
             listen,
+            panel,
             water_level: 0.0,
             emitters: Vec::new(),
             start_xz: [1.0, 1.0],
@@ -591,6 +612,7 @@ impl Demo {
             overlays: &overlays,
         };
         let bugs = self.st.bugs_on && !self.st.planes;
+        self.panel.visible = self.st.sliders;
         self.renderer.frame(
             gpu,
             &self.samplers,
@@ -598,6 +620,7 @@ impl Demo {
             Some(&self.water),
             bugs.then_some(&self.bugs),
             (self.st.bugs_on && self.st.planes).then_some(&self.bugs),
+            Some(&mut self.panel),
             enc,
             out,
             size,
@@ -852,6 +875,13 @@ impl Demo {
             self.click = Some((self.st.camera.eye(), (far - near).normalize()));
         }
         self.ctrl_click = buttons & 1 != 0;
+        self.panel.visible = self.st.sliders;
+        if self
+            .panel
+            .pointer(x, y, buttons & 1 != 0, &mut self.sliders)
+        {
+            return;
+        }
         self.st.pointer(x, y, buttons);
     }
 }

@@ -29,7 +29,6 @@ pub enum Event {
     Preset(Option<i32>),
     ClearWaterfalls,
     BugCam(bool),
-    Sliders,
     LightAnimation,
     Sound(&'static str),
 }
@@ -97,6 +96,8 @@ pub struct State {
     pub bugs_on: bool,
     pub planes: bool,
     pub wireframe: bool,
+    /// The slider panel ('s').
+    pub sliders: bool,
     /// The flock starts over at its next update (demo+0x2b29).
     pub flock_reset: bool,
     pub events: Vec<Event>,
@@ -159,6 +160,7 @@ impl State {
             bugs_on: true,
             planes: false,
             wireframe: false,
+            sliders: false,
             flock_reset: true,
             events: Vec::new(),
             manual: false,
@@ -589,7 +591,7 @@ impl State {
             // The flock drawn as paper planes (0x4298a0 with demo+0x2b35).
             'P' => self.planes = !self.planes,
             'b' => self.bugs_on = !self.bugs_on,
-            's' => self.events.push(Event::Sliders),
+            's' => self.sliders = !self.sliders,
             'W' | 'w' => self.wireframe = !self.wireframe,
             'p' => self.panic(),
             _ => {}
@@ -602,6 +604,7 @@ impl State {
         self.bugs_on = true;
         self.flock_reset = true;
         self.wireframe = false;
+        self.sliders = false;
         let y = self.camera.look_at.y;
         let y = if (-30000.0..=30000.0).contains(&y) {
             y

@@ -84,6 +84,16 @@ middle drag pans. The autopilot drifts the yaw (0x415530), climbs at 0.055–0.0
 a distance near 2.15 every 30 s, and every two minutes fades out, makes a new scene (60%
 a random preset) and fades back in.
 
+## Slider panel (`s`, 0x402280)
+
+One NVSlider per SliderCB constant (13): a stretched `sliderbar.tga`, a
+`sliderbutton.tga` knob as tall as the bar and as wide as its aspect makes it (in
+x fractions, so not square on screen), and `name = %1.3f` in bold Arial from
+D3DX10 (0x487800: cell height `h·14/768 + 2` clamped to 10–16, width 6/14 of it).
+Sliders sit at x 0.015 of the window, y from `0.98 − 14·0.021` in steps of 0.023,
+0.23 × 0.021. [I] The label colour is white (the demo sets (1,1,1,1) on each slider)
+and the knob follows the pointer centred.
+
 ## Port notes
 
 - WebGPU cannot draw into a slice of a 3D texture through wgpu's web backend

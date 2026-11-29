@@ -36,13 +36,15 @@ folder (the one with `bin`, `models`, `presets`, `shaders`, `textures`, `texture
 | r, 0-9 | A random preset, a numbered one |
 | f | Freeze, slow motion, full speed |
 | w | Wireframe |
+| s | Slider panel: drag a slider to change the shading |
 | b, P | Dragonflies on or off, as paper planes |
 | h, F1, a | Help, about |
 | m | Mute |
 | F11 (native), Full screen button (page) | Full screen |
 
-Not ported: the slider panel (`s`), saving presets (Shift+0-9) and the developer keys
-that write files or show statistics. The vines are switched off in the demo's own
+Not ported: saving presets (Shift+0-9) and the developer keys that write files or show
+statistics. The slider labels use Liberation Sans Bold (SIL OFL, `assets/`), which has
+Arial's metrics, in place of the Windows font. The vines are switched off in the demo's own
 `args.txt` and are not ported either.
 
 How the original works: [docs/ENGINE.md](docs/ENGINE.md). Building and checking:
