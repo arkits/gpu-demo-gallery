@@ -8,11 +8,14 @@ use crate::{
     Error,
     assets::{Assets, Image},
     city::{BLOCK_SIZE, City, District},
+    dds::DetailMaps,
     geometry::{Mesh, Vertex},
     simulation::Simulation,
 };
 
 const LODS: [u32; 3] = [1, 3, 6];
+const MATERIAL_BUFFER: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
 const STREAM_RADIUS: i32 = 2;
@@ -31,6 +34,8 @@ struct Frame {
     night_tint: [f32; 4],
     day_tint: [f32; 4],
     gamma: [f32; 4],
+    vignette: [f32; 4],
+    focus: [f32; 4],
 }
 
 #[repr(C)]
@@ -39,6 +44,8 @@ struct Instance {
     model: [f32; 16],
     color: [f32; 4],
     flags: [f32; 4],
+    block: [f32; 2],
+    _padding: [f32; 2],
 }
 
 #[repr(C)]
@@ -46,6 +53,13 @@ struct Instance {
 struct Light {
     position: [f32; 4],
     color: [f32; 4],
+    attenuation: [f32; 4],
+    sprite: [f32; 4],
+    axis: [f32; 4],
+    cone: [f32; 4],
+    volume: [f32; 4],
+    noise_scale: [f32; 4],
+    noise_speed: [f32; 4],
 }
 
 struct GpuMesh {
@@ -64,16 +78,24 @@ pub struct Renderer {
     lights: wgpu::Buffer,
     frame: wgpu::Buffer,
     atmosphere: [[f32; 4]; 5],
+    vignette: [f32; 4],
+    focus: [f32; 4],
     shadow_proj: wgpu::Buffer,
     resources: wgpu::BindGroup,
+    detail_group: Option<wgpu::BindGroup>,
+    detail_maps: Option<DetailMaps>,
     shadow_resources: wgpu::BindGroup,
-    sky: wgpu::RenderPipeline,
+    atmosphere_pipeline: wgpu::RenderPipeline,
+    atmosphere_layout: wgpu::BindGroupLayout,
+    atmosphere_resources: wgpu::BindGroup,
     city_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
     lights_pipeline: wgpu::RenderPipeline,
     lights_layout: wgpu::BindGroupLayout,
     lights_resources: wgpu::BindGroup,
     light_styles: LightStyles,
+    fog_noise: wgpu::TextureView,
+    repeat: wgpu::Sampler,
     shadow_pipeline: wgpu::RenderPipeline,
     shadow: wgpu::TextureView,
     post: Post,
@@ -82,17 +104,56 @@ pub struct Renderer {
     srgb: bool,
 }
 
+fn floater_position(world: Vec3, material: i32, time: f32) -> Vec3 {
+    let id = material & 255;
+    if id < 32 {
+        return world;
+    }
+    let phase = (world.x + world.z) * 0.0025 + std::f32::consts::FRAC_PI_2 * ((id >> 5) - 1) as f32;
+    let t = 0.1 * time + phase;
+    world
+        + Vec3::new(
+            2.5 * ((t * 1.25 + 1.0).sin() + (t * 0.55).sin()),
+            5.0 * (t * 0.5).sin(),
+            2.5 * ((t * 0.35 + 2.0).sin() + (t * 0.95).sin()),
+        )
+}
+
 struct LightStyles {
     day: [[f32; 4]; 4],
     night: [[f32; 4]; 4],
     flicker: [[f32; 4]; 4],
+    atten: [[f32; 4]; 4],
+    spheres: [[f32; 4]; 4],
+    spheres_night: [[f32; 4]; 4],
+    sprites: [[f32; 4]; 4],
+    sprites_night: [[f32; 4]; 4],
+    sprite_fade: [[f32; 4]; 4],
+    sprite_fade_night: [[f32; 4]; 4],
+    sprite_depth_soften: f32,
+    spots_day: [SpotStyle; 4],
+    spots_night: [SpotStyle; 4],
+    spot_noise_scale: [[f32; 4]; 4],
+    spot_noise_speed: [[f32; 4]; 4],
+    spot_noise_taps: [[f32; 4]; 4],
+}
+
+struct SpotStyle {
+    color: Vec4,
+    attenuation: Vec4,
+    movement: Vec4,
+    cone: Vec4,
+    volume: Vec4,
+    volume_attenuation: Vec4,
 }
 
 fn light_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     frame: &wgpu::Buffer,
-    depth: &wgpu::TextureView,
+    post: &Post,
+    fog_noise: &wgpu::TextureView,
+    repeat: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Deferred light resources"),
@@ -104,7 +165,23 @@ fn light_group(
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(depth),
+                resource: wgpu::BindingResource::TextureView(&post.depth),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&post.normal),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&post.surface),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(fog_noise),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::Sampler(repeat),
             },
         ],
     })
@@ -114,10 +191,58 @@ struct Post {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
+    noise: wgpu::TextureView,
     resources: wgpu::BindGroup,
     scene: wgpu::TextureView,
     depth: wgpu::TextureView,
+    normal: wgpu::TextureView,
+    surface: wgpu::TextureView,
+    overlays: wgpu::TextureView,
+}
+
+fn atmosphere_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    post: &Post,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Atmosphere resources"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&post.depth),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&post.overlays),
+            },
+        ],
+    })
+}
+
+fn render_target(
+    device: &wgpu::Device,
+    label: &str,
     format: wgpu::TextureFormat,
+    size: (u32, u32),
+) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
 }
 
 impl Post {
@@ -126,6 +251,8 @@ impl Post {
         frame: &wgpu::Buffer,
         format: wgpu::TextureFormat,
         size: (u32, u32),
+        noise: wgpu::TextureView,
+        repeat: &wgpu::Sampler,
     ) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -156,6 +283,14 @@ impl Post {
                 entry(2, sample(wgpu::TextureSampleType::Depth)),
                 entry(
                     3,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+                entry(
+                    4,
+                    sample(wgpu::TextureSampleType::Float { filterable: true }),
+                ),
+                entry(
+                    5,
                     wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 ),
             ],
@@ -189,15 +324,18 @@ impl Post {
             cache: None,
         });
         let (scene, depth, resources) =
-            Self::targets(device, frame, &layout, &sampler, format, size);
+            Self::targets(device, frame, &layout, &sampler, size, &noise, repeat);
         Self {
             layout,
             pipeline,
             sampler,
+            noise,
             resources,
             scene,
             depth,
-            format,
+            normal: render_target(device, "G-buffer normal", MATERIAL_BUFFER, size),
+            surface: render_target(device, "G-buffer material", MATERIAL_BUFFER, size),
+            overlays: render_target(device, "Light sprites and volumes", COLOR, size),
         }
     }
 
@@ -206,26 +344,11 @@ impl Post {
         frame: &wgpu::Buffer,
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
-        format: wgpu::TextureFormat,
         size: (u32, u32),
+        noise: &wgpu::TextureView,
+        repeat: &wgpu::Sampler,
     ) -> (wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup) {
-        let scene = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("Scene color"),
-                size: wgpu::Extent3d {
-                    width: size.0,
-                    height: size.1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
+        let scene = render_target(device, "Scene color", COLOR, size);
         let depth = depth_texture(device, "Scene depth", size, true);
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -236,6 +359,8 @@ impl Post {
                 entry(1, wgpu::BindingResource::TextureView(&scene)),
                 entry(2, wgpu::BindingResource::TextureView(&depth)),
                 entry(3, wgpu::BindingResource::Sampler(sampler)),
+                entry(4, wgpu::BindingResource::TextureView(noise)),
+                entry(5, wgpu::BindingResource::Sampler(repeat)),
             ],
         });
         (scene, depth, group)
@@ -246,6 +371,7 @@ pub async fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queu
     Ok(adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("Endless City"),
+            required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
             required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
             ..Default::default()
         })
@@ -294,6 +420,38 @@ fn depth_texture(
         .create_view(&Default::default())
 }
 
+fn downsample(image: &Image, rgb_values: &[f32; 256], srgb: bool) -> Image {
+    let width = (image.width / 2).max(1);
+    let height = (image.height / 2).max(1);
+    let mut data = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let x2 = (x * 2 + 1).min(image.width - 1);
+            let y2 = (y * 2 + 1).min(image.height - 1);
+            let offsets = [(x * 2, y * 2), (x2, y * 2), (x * 2, y2), (x2, y2)]
+                .map(|(x, y)| ((y * image.width + x) * 4) as usize);
+            for channel in 0..4 {
+                let samples = offsets.map(|i| image.data[i + channel] as usize);
+                let mut value = samples.iter().map(|&v| v as f32).sum::<f32>() * (0.25 / 255.0);
+                if srgb && channel < 3 {
+                    let linear = samples.iter().map(|&v| rgb_values[v]).sum::<f32>() * 0.25;
+                    value = if linear <= 0.0031308 {
+                        12.92 * linear
+                    } else {
+                        1.055 * linear.powf(1.0 / 2.4) - 0.055
+                    };
+                }
+                data.push((value * 255.0).round() as u8);
+            }
+        }
+    }
+    Image {
+        width,
+        height,
+        data,
+    }
+}
+
 fn texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -308,10 +466,24 @@ fn texture(
         height: first.height,
         depth_or_array_layers: images.len() as u32,
     };
+    // Cube lookups in the source shaders always select level zero.
+    let mip_count = if dimension == wgpu::TextureViewDimension::Cube {
+        1
+    } else {
+        size.width.max(size.height).ilog2() + 1
+    };
+    let rgb_values = std::array::from_fn(|value| {
+        let srgb = value as f32 / 255.0;
+        if srgb <= 0.04045 {
+            srgb / 12.92
+        } else {
+            ((srgb + 0.055) / 1.055).powf(2.4)
+        }
+    });
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size,
-        mip_level_count: 1,
+        mip_level_count: mip_count,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: if srgb {
@@ -322,37 +494,89 @@ fn texture(
         view_formats: &[],
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
     });
-    for (layer, image) in images.into_iter().enumerate() {
+    for (layer, mut image) in images.into_iter().enumerate() {
         if image.width != size.width || image.height != size.height {
             return Err(format!("Inconsistent image sizes: {label}").into());
         }
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: 0,
-                    y: 0,
-                    z: layer as u32,
+        for mip_level in 0..mip_count {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
                 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &image.data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(image.width * 4),
-                rows_per_image: Some(image.height),
-            },
-            wgpu::Extent3d {
-                depth_or_array_layers: 1,
-                ..size
-            },
-        );
+                &image.data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(image.width * 4),
+                    rows_per_image: Some(image.height),
+                },
+                wgpu::Extent3d {
+                    width: image.width,
+                    height: image.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            if mip_level + 1 < mip_count {
+                image = downsample(&image, &rgb_values, srgb);
+            }
+        }
     }
     Ok(texture.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(dimension),
         ..Default::default()
     }))
+}
+
+fn fog_volume(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    bytes: &[u8],
+) -> Result<wgpu::TextureView, Error> {
+    let mut input = crate::assets::Reader::new(bytes);
+    let size = wgpu::Extent3d {
+        width: input.u32()?,
+        height: input.u32()?,
+        depth_or_array_layers: input.u32()?,
+    };
+    input.tag(1)?;
+    input.tag(1)?;
+    if size
+        != (wgpu::Extent3d {
+            width: 32,
+            height: 8,
+            depth_or_array_layers: 32,
+        })
+        || input.remaining() != 8192
+    {
+        return Err("Unexpected atmosphere volume layout".into());
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Original fog noise volume"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        input.take(8192)?,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.width),
+            rows_per_image: Some(size.height),
+        },
+        size,
+    );
+    Ok(texture.create_view(&Default::default()))
 }
 
 fn geometry(device: &wgpu::Device, mesh: &Mesh, subdivisions: u32) -> GpuMesh {
@@ -376,19 +600,45 @@ struct Materials {
     spec_uv: [[f32; 4]; 32],
     spec: [[f32; 4]; 32],
     options: [[f32; 4]; 32],
-    diffuse: [[f32; 4]; 4],
-    diffuse_night: [[f32; 4]; 4],
-    specular: [[f32; 4]; 4],
-    specular_night: [[f32; 4]; 4],
+    detail: [[f32; 4]; 32],
+    ambient_inside_day: [[f32; 4]; 4],
+    ambient_inside_night: [[f32; 4]; 4],
+    ambient_outside_day: [[f32; 4]; 4],
+    ambient_outside_night: [[f32; 4]; 4],
+    reflect_inside_day: [[f32; 4]; 4],
+    reflect_inside_night: [[f32; 4]; 4],
+    reflect_outside_day: [[f32; 4]; 4],
+    reflect_outside_night: [[f32; 4]; 4],
+    contrast: [[f32; 4]; 4],
+    fresnel_reflection: [[f32; 4]; 4],
+    ambient_mix: [[f32; 4]; 4],
+    reflect_speckle: [[f32; 4]; 4],
+    sun_diffuse_day: [f32; 4],
+    sun_diffuse_night: [f32; 4],
+    sun_ambient_day: [f32; 4],
+    sun_ambient_night: [f32; 4],
+    sun_grade_day: [f32; 4],
+    sun_grade_night: [f32; 4],
+    sun_spec: [[f32; 4]; 4],
+    sun_spec_max: [[f32; 4]; 4],
+    sun_controls: [[f32; 4]; 4],
+    sun_shadow: [f32; 4],
+    fog_variation: [f32; 4],
+    fog_features: [f32; 4],
+    grunge_height: [f32; 4],
+    speckle_scale_bias: [f32; 4],
     under_day: [f32; 4],
     under_night: [f32; 4],
-    vignette: [f32; 4],
 }
 
-fn sliders(assets: &Assets) -> Result<([[f32; 4]; 5], Materials, LightStyles), Error> {
+fn sliders(
+    assets: &Assets,
+) -> Result<([[f32; 4]; 5], Materials, LightStyles, [f32; 4], [f32; 4]), Error> {
     let text = std::str::from_utf8(assets.get("models/basesliders_global_params.txt")?)?;
+    let local = std::str::from_utf8(assets.get("models/basesliders_fs_params.txt")?)?;
     let rows: HashMap<_, [f32; 4]> = text
         .lines()
+        .chain(local.lines())
         .filter_map(|line| {
             let mut words = line.split_whitespace();
             let key = words.next()?;
@@ -415,13 +665,19 @@ fn sliders(assets: &Assets) -> Result<([[f32; 4]; 5], Materials, LightStyles), E
                 .unwrap_or_default()
         })
     };
-    let material = |field| {
+    let group = |prefix: &str, field: &str| -> [[f32; 4]; 4] {
         std::array::from_fn(|i| {
-            rows.get(format!("g_AmbientCubeMaterial{}Params/{field}", i + 1).as_str())
+            rows.get(format!("{prefix}{}Params/{field}", i + 1).as_str())
                 .copied()
                 .unwrap_or_default()
         })
     };
+    let ambient = |name| group("g_AmbientCubeMaterial", name);
+    let sun_mat = |name| group("g_DirLightShadowMaterial", name);
+    let ambient_at = |name, i: usize| ambient(name)[i][0];
+    let sun_at = |name, i: usize| sun_mat(name)[i][0];
+    let sun = |name| get(format!("g_DirLightShadow0Params/{name}").as_str());
+    let atmos = |name| get(format!("g_atmosphere/{name}").as_str()).map(|data| data[0]);
     let glow = |suffix: &str| -> Result<[f32; 4], Error> {
         let param = |name| {
             get(format!("g_atmosphere/underGlow{name}{suffix}").as_str()).map(|data| data[0])
@@ -451,24 +707,112 @@ fn sliders(assets: &Assets) -> Result<([[f32; 4]; 5], Materials, LightStyles), E
         spec_uv: fill("g_grungeScaleTransSpec"),
         spec: fill("g_grungeTintSpec"),
         options: fill("g_grungeOptions"),
-        diffuse: material("ambientCubeColor_day"),
-        diffuse_night: material("ambientCubeColor_night"),
-        specular: material("reflectCubeColorOutside_day"),
-        specular_night: material("reflectCubeColorOutside_night"),
+        detail: fill("g_grungeDetailAmt"),
+        ambient_inside_day: ambient("ambientCubeColor_day"),
+        ambient_inside_night: ambient("ambientCubeColor_night"),
+        ambient_outside_day: ambient("ambientCubeColorOutside_day"),
+        ambient_outside_night: ambient("ambientCubeColorOutside_night"),
+        reflect_inside_day: ambient("reflectCubeColor_day"),
+        reflect_inside_night: ambient("reflectCubeColor_night"),
+        reflect_outside_day: ambient("reflectCubeColorOutside_day"),
+        reflect_outside_night: ambient("reflectCubeColorOutside_night"),
+        contrast: ambient("overallContrast"),
+        fresnel_reflection: std::array::from_fn(|i| {
+            [
+                ambient("fresnelExp")[i][0],
+                ambient("fresnelExp")[i][1],
+                ambient_at("reflectAmount", i),
+                ambient_at("shinyAmount", i),
+            ]
+        }),
+        ambient_mix: std::array::from_fn(|i| {
+            [
+                ambient_at("ambientDiffTexAmt", i),
+                ambient_at("reflectDiffTexAmt", i),
+                ambient_at("ambientAO", i),
+                ambient_at("reflectAO", i),
+            ]
+        }),
+        reflect_speckle: ambient("speckle"),
+        sun_diffuse_day: sun("lightColor_day")?,
+        sun_diffuse_night: sun("lightColor_night")?,
+        sun_ambient_day: sun("ambientColor_day")?,
+        sun_ambient_night: sun("ambientColor_night")?,
+        sun_grade_day: sun("dayColorMult")?,
+        sun_grade_night: sun("nightColorMult")?,
+        sun_spec: sun_mat("specColor"),
+        sun_spec_max: sun_mat("specColorMax"),
+        sun_controls: std::array::from_fn(|i| {
+            [
+                sun_at("lightSize", i),
+                sun_mat("speckle")[i][0],
+                sun_mat("speckle")[i][1],
+                sun_at("surfaceColorSpecAmt", i),
+            ]
+        }),
+        sun_shadow: [
+            sun("bias")?[0],
+            sun("mipSpecFade")?[0],
+            sun("edgeFade")?[0],
+            sun("edgeFade")?[1],
+        ],
+        fog_variation: [
+            atmos("fogColorVariationAmt")?,
+            atmos("fogColorVariationScale")?,
+            atmos("fogColorVariationSpeed")?,
+            atmos("sunAmt")?,
+        ],
+        fog_features: [
+            atmos("groundFogFeatureScale")?,
+            atmos("groundFogFeatureContrast")?,
+            atmos("groundFogRiseSpeed")?,
+            atmos("skyFovMult")?,
+        ],
+        grunge_height: [atmos("grungeHeight")?, atmos("grungeMax")?, 0.0, 0.0],
+        speckle_scale_bias: {
+            let scale = get("writeGbufferTexNormalTess_f/speckleScale")?;
+            [
+                scale[0],
+                scale[1],
+                get("writeGbufferTexNormalTess_f/normalBias")?[0],
+                0.0,
+            ]
+        },
         under_day: glow("")?,
         under_night: glow("Night")?,
-        vignette: [
-            get("g_ppParams/vignetteAmt")?[0],
-            get("g_ppParams/vignetteFalloff")?[0],
-            get("g_ppParams/vignetteRadius")?[0],
-            get("g_ppParams/noiseAmt")?[0],
-        ],
     };
+    let vignette = [
+        get("g_ppParams/vignetteAmt")?[0],
+        get("g_ppParams/vignetteFalloff")?[0],
+        get("g_ppParams/vignetteRadius")?[0],
+        get("g_ppParams/noiseAmt")?[0],
+    ];
+    let focus = [
+        get("g_ppParams/focalDistance")?[0],
+        get("g_ppParams/depthOfField")?[0],
+        get("g_ppParams/blurSize")?[0],
+        get("g_ppParams/fxaa_edge_sensitivity")?[0],
+    ];
     let indexed = |field| {
         std::array::from_fn(|i| {
             rows.get(format!("{field}[{i}]").as_str())
                 .copied()
                 .unwrap_or_default()
+        })
+    };
+    let spotlight = |suffix: &str| {
+        std::array::from_fn(|i| {
+            let param = |name| {
+                Vec4::from(rows[format!("g_SpotLightParams{suffix}/{name}{suffix}[{i}]").as_str()])
+            };
+            SpotStyle {
+                color: param("lightColorsAndSizes"),
+                attenuation: param("attenParams"),
+                movement: param("movementXYSpeed"),
+                cone: param("outerInnerFalloffAndSize"),
+                volume: param("volumeScalePow"),
+                volume_attenuation: param("volAttenParams"),
+            }
         })
     };
     Ok((
@@ -478,7 +822,24 @@ fn sliders(assets: &Assets) -> Result<([[f32; 4]; 5], Materials, LightStyles), E
             day: indexed("g_PointLightParams/lightColorsAndSizes"),
             night: indexed("g_PointLightParamsNight/lightColorsAndSizesNight"),
             flicker: indexed("g_PointLightParams/flickerFreqDurationYspeed"),
+            atten: indexed("g_PointLightParams/attenParams"),
+            spheres: indexed("g_PointLightParams/sphereScale"),
+            spheres_night: indexed("g_PointLightParamsNight/sphereScaleNight"),
+            sprites: indexed("g_PointLightParams/dotAmtSizeOffsetThresh"),
+            sprites_night: indexed("g_PointLightParamsNight/dotAmtSizeOffsetThreshNight"),
+            sprite_fade: indexed("g_PointLightParams/dotPowerHeightFadeLevelSharpnessMin"),
+            sprite_fade_night: indexed(
+                "g_PointLightParamsNight/dotPowerHeightFadeLevelSharpnessMinNight",
+            ),
+            sprite_depth_soften: get("pointLightSprite_f/depthEdgeSoften")?[0],
+            spots_day: spotlight(""),
+            spots_night: spotlight("Night"),
+            spot_noise_scale: indexed("g_SpotLightParamsCommon/noiseScaleAndPow"),
+            spot_noise_speed: indexed("g_SpotLightParamsCommon/noiseSpeedAndStepSize"),
+            spot_noise_taps: indexed("g_SpotLightParamsCommon/maxNoiseTaps"),
         },
+        vignette,
+        focus,
     ))
 }
 
@@ -540,8 +901,19 @@ impl Renderer {
                 false,
             )
         };
-        let normal_maps = map_array("norm")?;
-        let displacement = map_array("disp")?;
+        let detail_maps = if device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        {
+            Some(DetailMaps::new(&device, &queue, &assets, &city.map_names)?)
+        } else {
+            None
+        };
+        let [normal_maps, displacement] = if let Some(detail) = &detail_maps {
+            detail.views(false)
+        } else {
+            [map_array("norm")?, map_array("disp")?]
+        };
         let tiles = (0..3)
             .map(|i| assets.image(&format!("citytexture_0{i}.png")))
             .collect::<Result<_, _>>()?;
@@ -569,7 +941,25 @@ impl Renderer {
             wgpu::TextureViewDimension::D2,
             false,
         )?;
-        let (atmosphere, materials, light_styles) = sliders(&assets)?;
+        let noise_image = assets.image("noise.png")?;
+        let speckle = texture(
+            &device,
+            &queue,
+            "Material speckle",
+            vec![noise_image.clone()],
+            wgpu::TextureViewDimension::D2,
+            true,
+        )?;
+        let noise = texture(
+            &device,
+            &queue,
+            "City noise",
+            vec![noise_image],
+            wgpu::TextureViewDimension::D2,
+            false,
+        )?;
+        let fog_noise = fog_volume(&device, &queue, assets.get("noisevolume1.vol")?)?;
+        let (atmosphere, materials, light_styles, vignette, focus) = sliders(&assets)?;
         let materials = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Original material settings"),
             contents: bytemuck::bytes_of(&materials),
@@ -617,6 +1007,7 @@ impl Renderer {
                 address_mode_w: address,
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 ..Default::default()
             })
         };
@@ -629,7 +1020,7 @@ impl Renderer {
             ..Default::default()
         });
         let shadow = depth_texture(&device, "Sun shadow", (SHADOW_SIZE, SHADOW_SIZE), true);
-        let post = Post::new(&device, &frame, format, size);
+        let post = Post::new(&device, &frame, format, size, noise.clone(), &repeat);
         let visible = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let layout_entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -667,6 +1058,9 @@ impl Renderer {
                 layout_entry(13, sampled(wgpu::TextureViewDimension::Cube)),
                 layout_entry(14, sampled(wgpu::TextureViewDimension::Cube)),
                 layout_entry(15, sampled(wgpu::TextureViewDimension::Cube)),
+                layout_entry(16, sampled(wgpu::TextureViewDimension::D2)),
+                layout_entry(17, sampled(wgpu::TextureViewDimension::D3)),
+                layout_entry(18, sampled(wgpu::TextureViewDimension::D2)),
             ],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -687,27 +1081,43 @@ impl Renderer {
             ],
         });
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-        let resources = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("City resources"),
-            layout: &layout,
-            entries: &[
-                entry(0, frame.as_entire_binding()),
-                entry(1, wgpu::BindingResource::Sampler(&repeat)),
-                entry(2, wgpu::BindingResource::Sampler(&clamp)),
-                entry(3, wgpu::BindingResource::TextureView(&normal_maps)),
-                entry(4, wgpu::BindingResource::TextureView(&displacement)),
-                entry(5, wgpu::BindingResource::TextureView(&tiles)),
-                entry(6, wgpu::BindingResource::TextureView(&night_sky)),
-                entry(7, wgpu::BindingResource::TextureView(&day_sky)),
-                entry(8, wgpu::BindingResource::TextureView(&car_map)),
-                entry(9, wgpu::BindingResource::TextureView(&cloud)),
-                entry(10, shadow_proj.as_entire_binding()),
-                entry(11, materials.as_entire_binding()),
-                entry(12, wgpu::BindingResource::TextureView(&night_diffuse)),
-                entry(13, wgpu::BindingResource::TextureView(&day_diffuse)),
-                entry(14, wgpu::BindingResource::TextureView(&night_specular)),
-                entry(15, wgpu::BindingResource::TextureView(&day_specular)),
-            ],
+        let bind_resources = |normal_maps: &wgpu::TextureView, displacement: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("City resources"),
+                layout: &layout,
+                entries: &[
+                    entry(0, frame.as_entire_binding()),
+                    entry(1, wgpu::BindingResource::Sampler(&repeat)),
+                    entry(2, wgpu::BindingResource::Sampler(&clamp)),
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(normal_maps),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(displacement),
+                    },
+                    entry(5, wgpu::BindingResource::TextureView(&tiles)),
+                    entry(6, wgpu::BindingResource::TextureView(&night_sky)),
+                    entry(7, wgpu::BindingResource::TextureView(&day_sky)),
+                    entry(8, wgpu::BindingResource::TextureView(&car_map)),
+                    entry(9, wgpu::BindingResource::TextureView(&cloud)),
+                    entry(10, shadow_proj.as_entire_binding()),
+                    entry(11, materials.as_entire_binding()),
+                    entry(12, wgpu::BindingResource::TextureView(&night_diffuse)),
+                    entry(13, wgpu::BindingResource::TextureView(&day_diffuse)),
+                    entry(14, wgpu::BindingResource::TextureView(&night_specular)),
+                    entry(15, wgpu::BindingResource::TextureView(&day_specular)),
+                    entry(16, wgpu::BindingResource::TextureView(&noise)),
+                    entry(17, wgpu::BindingResource::TextureView(&fog_noise)),
+                    entry(18, wgpu::BindingResource::TextureView(&speckle)),
+                ],
+            })
+        };
+        let resources = bind_resources(&normal_maps, &displacement);
+        let detail_group = detail_maps.as_ref().map(|detail| {
+            let [normals, displacement] = detail.views(true);
+            bind_resources(&normals, &displacement)
         });
         let shadow_resources = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Sun shadow resources"),
@@ -730,14 +1140,15 @@ impl Renderer {
                 array_stride: size_of::<Instance>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4,
-                    7 => Float32x4, 8 => Float32x4, 9 => Float32x4],
+                    7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x2],
             },
         ];
         let mesh_layout = mesh_layout.map(Some);
         let light_layout = [wgpu::VertexBufferLayout {
             array_stride: size_of::<Light>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
+                4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4],
         }];
         let light_layout = light_layout.map(Some);
         let pipeline = |label,
@@ -748,11 +1159,14 @@ impl Renderer {
                         write: bool,
                         compare,
                         bias| {
-            let targets = [Some(wgpu::ColorTargetState {
-                format,
+            let mut targets = vec![Some(wgpu::ColorTargetState {
+                format: COLOR,
                 blend: fragment.and_then(|f| f.1),
                 write_mask: wgpu::ColorWrites::ALL,
             })];
+            if fragment.is_some_and(|(fs, _)| fs == "city_fs") {
+                targets.extend([Some(MATERIAL_BUFFER.into()), Some(MATERIAL_BUFFER.into())]);
+            }
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -786,16 +1200,44 @@ impl Renderer {
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
         };
-        let sky = pipeline(
-            "Sky",
-            &base_pipeline_layout,
-            "sky_vs",
-            Some(("sky_fs", None)),
-            &[],
-            false,
-            wgpu::CompareFunction::Always,
-            Default::default(),
-        );
+        let depth_sample = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Depth,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let atmosphere_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Atmosphere resources"),
+            entries: &[
+                layout_entry(2, depth_sample),
+                layout_entry(3, sampled(wgpu::TextureViewDimension::D2)),
+            ],
+        });
+        let atmosphere_resources = atmosphere_group(&device, &atmosphere_layout, &post);
+        let atmosphere_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Atmosphere and volumetric light compositing"),
+            layout: Some(&pipeline_layout(&device, &[&layout, &atmosphere_layout])),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("sky_vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("atmosphere_fs"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::COLOR,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let city_pipeline = pipeline(
             "City",
             &city_layout,
@@ -823,19 +1265,31 @@ impl Renderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
+                    ty: depth_sample,
                     count: None,
                 },
+                layout_entry(2, sampled(wgpu::TextureViewDimension::D2)),
+                layout_entry(3, sampled(wgpu::TextureViewDimension::D2)),
+                layout_entry(4, sampled(wgpu::TextureViewDimension::D3)),
+                layout_entry(
+                    5,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
             ],
         });
-        let lights_resources = light_group(&device, &lights_layout, &frame, &post.depth);
+        let lights_resources =
+            light_group(&device, &lights_layout, &frame, &post, &fog_noise, &repeat);
         let light_pipeline_layout = pipeline_layout(&device, &[&lights_layout]);
         let light_shader =
             device.create_shader_module(wgpu::include_wgsl!("../shaders/lights.wgsl"));
+        let light_target = Some(wgpu::ColorTargetState {
+            format: COLOR,
+            blend: Some(wgpu::BlendState {
+                color: additive,
+                alpha: wgpu::BlendComponent::REPLACE,
+            }),
+            write_mask: wgpu::ColorWrites::COLOR,
+        });
         let lights_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Local illumination and light sprites"),
             layout: Some(&light_pipeline_layout),
@@ -848,14 +1302,7 @@ impl Renderer {
             fragment: Some(wgpu::FragmentState {
                 module: &light_shader,
                 entry_point: Some("light_fs"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState {
-                        color: additive,
-                        alpha: wgpu::BlendComponent::REPLACE,
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &[light_target.clone(), light_target],
                 compilation_options: Default::default(),
             }),
             primitive: Default::default(),
@@ -885,7 +1332,8 @@ impl Renderer {
             4096,
             wgpu::BufferUsages::VERTEX,
         );
-        Ok(Self {
+        #[allow(unused_mut)]
+        let mut renderer = Self {
             device,
             queue,
             sim: Simulation::default(),
@@ -896,23 +1344,60 @@ impl Renderer {
             lights,
             frame,
             atmosphere,
+            vignette,
+            focus,
             shadow_proj,
             resources,
+            detail_group,
+            detail_maps,
             shadow_resources,
-            sky,
+            atmosphere_pipeline,
+            atmosphere_layout,
+            atmosphere_resources,
             city_pipeline,
             smoke_pipeline,
             lights_pipeline,
             lights_layout,
             lights_resources,
             light_styles,
+            fog_noise,
+            repeat,
             shadow_pipeline,
             shadow,
             post,
             size,
             audio_levels: [0.65, 0.0, 0.0, 0.0, 0.0],
             srgb: format.is_srgb(),
-        })
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if renderer.needs_detail_maps() {
+            for path in assets.detail_paths {
+                let pack = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                renderer.load_detail_maps(&pack)?;
+                renderer.queue.submit([]);
+            }
+            if renderer.needs_detail_maps() {
+                return Err("Incomplete authored surface mip chains".into());
+            }
+        }
+        Ok(renderer)
+    }
+
+    pub fn needs_detail_maps(&self) -> bool {
+        self.detail_maps.is_some()
+    }
+
+    pub fn load_detail_maps(&mut self, pack: &[u8]) -> Result<(), Error> {
+        if let Some(maps) = &mut self.detail_maps
+            && maps.append(&self.queue, &self.city.map_names, pack)?
+        {
+            self.resources = self
+                .detail_group
+                .take()
+                .ok_or("Missing detail bind group")?;
+            self.detail_maps = None;
+        }
+        Ok(())
     }
 
     fn stream(&mut self, fill: bool) {
@@ -942,15 +1427,26 @@ impl Renderer {
                 &self.frame,
                 &self.post.layout,
                 &self.post.sampler,
-                self.post.format,
                 size,
+                &self.post.noise,
+                &self.repeat,
             );
+            self.post.normal =
+                render_target(&self.device, "G-buffer normal", MATERIAL_BUFFER, size);
+            self.post.surface =
+                render_target(&self.device, "G-buffer material", MATERIAL_BUFFER, size);
             self.lights_resources = light_group(
                 &self.device,
                 &self.lights_layout,
                 &self.frame,
-                &self.post.depth,
+                &self.post,
+                &self.fog_noise,
+                &self.repeat,
             );
+            self.post.overlays =
+                render_target(&self.device, "Light sprites and volumes", COLOR, size);
+            self.atmosphere_resources =
+                atmosphere_group(&self.device, &self.atmosphere_layout, &self.post);
             self.size = size;
         }
     }
@@ -1000,6 +1496,97 @@ impl Renderer {
         }
     }
 
+    fn point_light(&self, position: Vec3, id: usize, sprite_only: bool, ordinal: usize) -> Light {
+        let day = self.sim.daylight;
+        let mix = |night, sun| Vec4::from(night).lerp(Vec4::from(sun), day);
+        let color = mix(self.light_styles.night[id], self.light_styles.day[id]);
+        let sphere = mix(
+            self.light_styles.spheres_night[id],
+            self.light_styles.spheres[id],
+        );
+        let mut sprite = mix(
+            self.light_styles.sprites_night[id],
+            self.light_styles.sprites[id],
+        );
+        let fade = mix(
+            self.light_styles.sprite_fade_night[id],
+            self.light_styles.sprite_fade[id],
+        );
+        let height = ((fade.y - position.y) / fade.y).clamp(0.0, 1.0);
+        let ground_fog = (height * height * (3.0 - 2.0 * height))
+            .powf(fade.z)
+            .max(fade.w);
+        let stagger = 0.5 + (ordinal % 10) as f32 * 0.05;
+        let sprite_scale = if id == 3 {
+            sprite.x *= ground_fog;
+            1.0
+        } else {
+            ground_fog
+        };
+        Light {
+            position: position
+                .extend(if sprite_only {
+                    0.0
+                } else {
+                    color.w * sphere.x * stagger
+                })
+                .to_array(),
+            color: color.to_array(),
+            attenuation: self.light_styles.atten[id],
+            sprite: sprite.to_array(),
+            volume: [
+                sprite.y * sprite_scale * stagger,
+                fade.x,
+                self.light_styles.sprite_depth_soften,
+                0.0,
+            ],
+            ..Light::zeroed()
+        }
+    }
+
+    fn spot_light(&self, transform: Mat4, block: Vec3, material: i32, id: usize) -> Light {
+        let night = &self.light_styles.spots_night[id];
+        let day = &self.light_styles.spots_day[id];
+        let blend = |a: Vec4, b: Vec4| a.lerp(b, self.sim.daylight);
+        let seed = transform.w_axis.truncate();
+        let movement = |params: Vec4| {
+            let t = self.sim.time * params.z;
+            Vec3::new(
+                1.25 * params.x
+                    * ((t * 2.5 + 1.0 + seed.x).sin() + (t * 1.1 + seed.y * seed.z).sin()),
+                1.25 * params.y
+                    * ((t * 0.7 + 2.0 + seed.y).sin() + (t * 1.9 + seed.z * seed.x).sin()),
+                0.0,
+            )
+        };
+        let direction = (movement(night.movement).lerp(movement(day.movement), self.sim.daylight)
+            - Vec3::Z)
+            .normalize();
+        let axis = transform.transform_vector3(direction).normalize_or_zero();
+        let color = blend(night.color, day.color);
+        let cone = blend(night.cone, day.cone);
+        let volume = blend(night.volume, day.volume);
+        let attenuation = blend(night.volume_attenuation, day.volume_attenuation);
+        Light {
+            position: (floater_position(seed, material, self.sim.time) + block)
+                .extend(cone.w)
+                .to_array(),
+            color: color.to_array(),
+            attenuation: blend(night.attenuation, day.attenuation).to_array(),
+            sprite: attenuation.to_array(),
+            axis: axis.extend(cone.w * color.w).to_array(),
+            cone: [(cone.x * 0.5).cos(), (cone.y * 0.5).cos(), cone.z, volume.x],
+            volume: [
+                volume.y,
+                self.light_styles.spot_noise_taps[id][0],
+                (cone.x * 0.5).tan(),
+                0.0,
+            ],
+            noise_scale: self.light_styles.spot_noise_scale[id],
+            noise_speed: self.light_styles.spot_noise_speed[id],
+        }
+    }
+
     fn placements(&self) -> (Vec<Vec<Instance>>, Vec<Light>) {
         let mut instances = vec![Vec::new(); self.parts.len() * LODS.len()];
         let mut lights = Vec::new();
@@ -1028,6 +1615,8 @@ impl Renderer {
             .to_cols_array(),
             color: [0.09, 0.1, 0.1, 1.0],
             flags: [-1.0, 0.0, 0.0, 1.0],
+            block: [0.0; 2],
+            _padding: [0.0; 2],
         });
         let mut keys: Vec<_> = self.districts.keys().copied().collect();
         keys.sort_by_key(|key| (key.y, key.x));
@@ -1062,10 +1651,12 @@ impl Renderer {
                         f32::from(self.sim.tessellate),
                         if part.smoke { 3.0 } else { 0.0 },
                     ],
+                    block: [block.x, block.z],
+                    _padding: [0.0; 2],
                 });
             }
-            for &(local, material) in &district.lights {
-                let p = local + block;
+            for (ordinal, &(local, material, sprite)) in district.lights.iter().enumerate() {
+                let p = floater_position(local, material, self.sim.time) + block;
                 if !visible(p, 2.0) || p.distance_squared(eye) > 570.0 * 570.0 {
                     continue;
                 }
@@ -1075,18 +1666,17 @@ impl Renderer {
                 if (time * frequency).rem_euclid(1.0) >= duration {
                     continue;
                 }
-                let night = Vec4::from(self.light_styles.night[id]);
-                let day = Vec4::from(self.light_styles.day[id]);
-                let tint = night.lerp(day, self.sim.daylight);
-                let color = (tint.truncate() / tint.truncate().max_element().max(0.001)).sqrt();
-                let color = color.lerp(
-                    Vec3::new(0.37, 0.85, 0.77),
-                    1.0 - (p.y / 47.0).clamp(0.0, 1.0),
-                );
-                lights.push(Light {
-                    position: p.extend((tint.w * 1.24).max(1.4)).to_array(),
-                    color: color.extend(if id == 0 { 0.58 } else { 0.70 }).to_array(),
-                });
+                lights.push(self.point_light(p, id, sprite, ordinal));
+            }
+            for &(transform, material) in &district.spots {
+                let id = (((material + 1) >> 8) - 1).clamp(0, 3) as usize;
+                let light = self.spot_light(transform, block, material, id);
+                let axis = Vec4::from(light.axis);
+                let position =
+                    Vec4::from(light.position).truncate() + axis.truncate() * axis.w * 0.5;
+                if visible(position, axis.w * 0.6) {
+                    lights.push(light);
+                }
             }
             if self.city.car < self.city.parts.len() {
                 for lane in 0..8 {
@@ -1098,12 +1688,11 @@ impl Renderer {
                         model: Mat4::from_rotation_translation(rotation, p).to_cols_array(),
                         color: [0.4, 0.4, 0.4, 1.0],
                         flags: [-1.0, 0.0, 0.0, 2.0],
+                        block: [0.0; 2],
+                        _padding: [0.0; 2],
                     });
                     let light = p + rotation * Vec3::new(0., 0.22, -1.5);
-                    lights.push(Light {
-                        position: light.extend(1.8).to_array(),
-                        color: [1.0, 0.23, 0.06, 0.9],
-                    });
+                    lights.push(self.point_light(light, 3, true, lane as usize));
                 }
             }
         }
@@ -1159,6 +1748,8 @@ impl Renderer {
             night_tint,
             day_tint,
             gamma: [f32::from(!self.srgb), self.size.1 as f32, 0.0, 0.0],
+            vignette: self.vignette,
+            focus: self.focus,
         };
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
@@ -1213,55 +1804,89 @@ impl Renderer {
                 draw_parts(&mut pass, false);
             }
         }
+        let target = |view, load| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        };
+        let depth = |load| {
+            Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.post.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            })
+        };
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("City and atmosphere"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.post.scene,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.post.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
+                label: Some("City material and normal buffers"),
+                color_attachments: &[
+                    target(&self.post.scene, wgpu::LoadOp::Clear(wgpu::Color::BLACK)),
+                    target(
+                        &self.post.normal,
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    ),
+                    target(
+                        &self.post.surface,
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    ),
+                ],
+                depth_stencil_attachment: depth(wgpu::LoadOp::Clear(1.0)),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.sky);
-            pass.set_bind_group(0, &self.resources, &[]);
-            pass.draw(0..3, 0..1);
             pass.set_pipeline(&self.city_pipeline);
+            pass.set_bind_group(0, &self.resources, &[]);
             pass.set_bind_group(1, &self.shadow_resources, &[]);
             draw_parts(&mut pass, false);
-            pass.set_pipeline(&self.smoke_pipeline);
-            draw_parts(&mut pass, true);
         }
-        if !lights.is_empty() {
+        {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Local illumination"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.post.scene,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &[
+                    target(&self.post.scene, wgpu::LoadOp::Load),
+                    target(
+                        &self.post.overlays,
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    ),
+                ],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.lights_pipeline);
-            pass.set_bind_group(0, &self.lights_resources, &[]);
-            pass.set_vertex_buffer(0, self.lights.slice(..));
-            pass.draw(0..6, 0..lights.len() as u32);
+            if !lights.is_empty() {
+                pass.set_pipeline(&self.lights_pipeline);
+                pass.set_bind_group(0, &self.lights_resources, &[]);
+                pass.set_vertex_buffer(0, self.lights.slice(..));
+                pass.draw(0..6, 0..lights.len() as u32);
+            }
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Atmosphere and volumetric lights"),
+                color_attachments: &[target(&self.post.scene, wgpu::LoadOp::Load)],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.atmosphere_pipeline);
+            pass.set_bind_group(0, &self.resources, &[]);
+            pass.set_bind_group(1, &self.atmosphere_resources, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Smoke"),
+                color_attachments: &[target(&self.post.scene, wgpu::LoadOp::Load)],
+                depth_stencil_attachment: depth(wgpu::LoadOp::Load),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.smoke_pipeline);
+            pass.set_bind_group(0, &self.resources, &[]);
+            draw_parts(&mut pass, true);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

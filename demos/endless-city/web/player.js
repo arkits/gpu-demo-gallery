@@ -33,6 +33,17 @@ async function content(name) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
+async function loadDetailMaps(player) {
+  if (!player.needs_detail_maps()) return;
+  const text = new TextDecoder().decode(await content("detail-parts.txt"));
+  for (const name of text.trim().split(/\r?\n/)) {
+    if (!/^detail-\d\d\.bin$/.test(name)) throw new Error("Invalid texture detail manifest.");
+    player.load_detail_maps(await content(name));
+    await new Promise(requestAnimationFrame);
+  }
+  if (player.needs_detail_maps()) throw new Error("Incomplete surface mip chains.");
+}
+
 async function boot() {
   if (!navigator.gpu) throw new Error("A browser with WebGPU enabled is required.");
   resizeCanvas();
@@ -128,6 +139,7 @@ async function boot() {
     draw(now);
     byId("loading").hidden = true;
     byId("rail").hidden = false;
+    loadDetailMaps(player).catch((error) => console.warn("Surface detail could not be loaded.", error));
   });
 }
 

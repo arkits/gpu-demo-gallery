@@ -16,6 +16,8 @@ pub const AUDIO: [&str; 5] = [
 #[derive(Default)]
 pub struct Assets {
     entries: HashMap<String, Vec<u8>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub detail_paths: Vec<std::path::PathBuf>,
 }
 
 impl Assets {
@@ -44,6 +46,12 @@ impl Assets {
         }
         self.entries.extend(entries);
         Ok(())
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.entries
+            .iter()
+            .map(|(key, bytes)| (key.as_str(), bytes.as_slice()))
     }
 
     pub fn get(&self, name: &str) -> Result<&[u8], Error> {
@@ -77,10 +85,25 @@ impl Assets {
                 std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
             assets.append(&bytes)?;
         }
+        let manifest = std::fs::read_to_string(dir.join("detail-parts.txt"))?;
+        for name in manifest.lines() {
+            let valid = name
+                .strip_prefix("detail-")
+                .and_then(|name| name.strip_suffix(".bin"))
+                .is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit()));
+            if !valid {
+                return Err(format!("Invalid detail pack name {name}").into());
+            }
+            assets.detail_paths.push(dir.join(name));
+        }
+        if assets.detail_paths.is_empty() {
+            return Err("Missing surface detail packs".into());
+        }
         Ok(assets)
     }
 }
 
+#[derive(Clone)]
 pub struct Image {
     pub width: u32,
     pub height: u32,

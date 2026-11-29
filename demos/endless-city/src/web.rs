@@ -37,6 +37,14 @@ impl WebPlayer {
         Ok(Self(player))
     }
 
+    pub fn needs_detail_maps(&self) -> bool {
+        self.0.renderer.needs_detail_maps()
+    }
+
+    pub fn load_detail_maps(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+        self.0.renderer.load_detail_maps(bytes).map_err(js_error)
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         self.0.resize(width, height);
     }

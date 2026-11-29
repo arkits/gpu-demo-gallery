@@ -76,7 +76,8 @@ enum Operation {
         meshes: Vec<usize>,
         points: Vec<Attachment>,
     },
-    Light,
+    Light(bool),
+    Spot,
     Sound(usize),
     Skip,
 }
@@ -106,7 +107,8 @@ pub struct Placed {
 #[derive(Default)]
 pub struct District {
     pub parts: Vec<Placed>,
-    pub lights: Vec<(Vec3, i32)>,
+    pub lights: Vec<(Vec3, i32, bool)>,
+    pub spots: Vec<(Mat4, i32)>,
     pub sounds: Vec<(Vec3, usize)>,
     pub unresolved: BTreeSet<String>,
 }
@@ -349,10 +351,9 @@ impl City {
                 "AttachmentPlacer" => {
                     Operation::AttachPlace(node.text("attachmentPointName").to_owned())
                 }
-                "ShapeConstant" if name == "pointLightLight" || name == "spotLightLight" => {
-                    Operation::Light
-                }
-                "ShapeConstant" if name == "pointLightSprite" => Operation::Skip,
+                "ShapeConstant" if name == "pointLightLight" => Operation::Light(false),
+                "ShapeConstant" if name == "pointLightSprite" => Operation::Light(true),
+                "ShapeConstant" if name == "spotLightLight" => Operation::Spot,
                 "ShapeConstant" => {
                     let mesh_names = node.strs("shapes");
                     let selected = mesh_names.iter().filter(|name| {
@@ -680,10 +681,12 @@ impl<'a> Evaluator<'a, '_> {
                     material: state.material,
                 }));
             }
-            Operation::Light => self
-                .out
-                .lights
-                .push((state.transform.w_axis.truncate(), state.material)),
+            Operation::Light(sprite) => {
+                self.out
+                    .lights
+                    .push((state.transform.w_axis.truncate(), state.material, *sprite))
+            }
+            Operation::Spot => self.out.spots.push((state.transform, state.material)),
             Operation::Sound(index) => self
                 .out
                 .sounds
@@ -720,6 +723,8 @@ mod tests {
         assert!(first.parts.len() > 1000);
         assert!(first.lights.len() > 1000);
         assert_eq!(first.lights, repeated.lights);
+        assert!(!first.spots.is_empty());
+        assert_eq!(first.spots, repeated.spots);
         assert_eq!(first.parts.len(), repeated.parts.len());
         for (a, b) in first.parts.iter().zip(repeated.parts.iter()) {
             assert_eq!(

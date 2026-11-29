@@ -4,11 +4,21 @@ struct Camera {
     eye_time: vec4<f32>,
     direction_day: vec4<f32>,
     settings: vec4<f32>,
+    fog: vec4<f32>,
+    night_fog: vec4<f32>,
+    day_fog: vec4<f32>,
+    night_tint: vec4<f32>,
+    day_tint: vec4<f32>,
+    display: vec4<f32>,
+    vignette: vec4<f32>,
+    focus: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var scene: texture_2d<f32>;
 @group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var smooth_sampler: sampler;
+@group(0) @binding(4) var noise_tex: texture_2d<f32>;
+@group(0) @binding(5) var repeat_sampler: sampler;
 
 @vertex
 fn post_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -22,63 +32,121 @@ fn world_at(pixel: vec2<f32>, depth_value: f32, size: vec2<f32>) -> vec3<f32> {
     return p.xyz / p.w;
 }
 
-fn read_depth(pixel: vec2<i32>, max_pixel: vec2<i32>) -> f32 {
-    return textureLoad(depth, clamp(pixel, vec2(0), max_pixel), 0);
+fn scene_at(uv: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(scene, smooth_sampler, uv, 0.0).rgb;
 }
 
-fn unit(seed: u32) -> f32 {
-    return f32((seed * 1103515245u + 12345u) >> 8u) / 16777216.0;
+fn luma(rgb: vec3<f32>) -> f32 {
+    return rgb.r + (0.7152 / 0.2126) * rgb.g;
+}
+
+fn scan_span(center: vec2<f32>, step_uv: vec2<f32>, mean: f32, cutoff: f32) -> vec2<f32> {
+    var uv = center;
+    var delta = step_uv;
+    var distance = 0.0;
+    var sample_luma = mean;
+    for (var i = 0u; i < 7u; i += 1u) {
+        uv += delta;
+        distance += length(delta);
+        sample_luma = luma(scene_at(uv));
+        if abs(sample_luma - mean) >= cutoff { break; }
+        delta *= 1.33333;
+    }
+    return vec2(distance, sample_luma);
+}
+
+// The low-pass and edge search from the demo's fxaa.xsh.
+fn fxaa(uv: vec2<f32>, pixel_size: vec2<f32>) -> vec3<f32> {
+    let mid = scene_at(uv);
+    let a = scene_at(uv + vec2(-0.5, -0.5) * pixel_size);
+    let b = scene_at(uv + vec2(-0.5, 0.5) * pixel_size);
+    let c = scene_at(uv + vec2(0.5, -0.5) * pixel_size);
+    let d = scene_at(uv + vec2(0.5, 0.5) * pixel_size);
+    let la = luma(a);
+    let lb = luma(b);
+    let lc = luma(c);
+    let ld = luma(d);
+    let lm = luma(mid);
+    let upper = max(max(la, lb), max(lc, ld));
+    let lower = min(min(la, lb), min(lc, ld));
+    let range = upper - lower;
+    let high = max(upper, lm);
+    let full_range = high - min(lower, lm);
+    let lowpass = (a + b + c + d) * 0.25;
+    let weight = pow(max(range, 0.001) / max(full_range, 0.001), 2.0);
+    if range <= high * camera.focus.w { return mix(lowpass, mid, weight); }
+
+    let left = (la + lb) * 0.5;
+    let right = (lc + ld) * 0.5;
+    let top = (la + lc) * 0.5;
+    let bottom = (lb + ld) * 0.5;
+    let along_y = abs(top - bottom) <= abs(left - right);
+    let negative = select(top, left, along_y);
+    let positive = select(bottom, right, along_y);
+    let towards_pos = abs(positive - lm) > abs(negative - lm);
+    let mean = select(negative, positive, towards_pos);
+    let unit = select(vec2(0.0, pixel_size.y), vec2(pixel_size.x, 0.0), along_y);
+    let normal_step = select(-unit, unit, towards_pos);
+    let span = vec2(pixel_size.x - unit.x, pixel_size.y - unit.y);
+    let center = uv + normal_step * 0.5;
+    let cutoff = abs(mean - lm) * 0.5;
+    let n = scan_span(center, -span, mean, cutoff);
+    let p = scan_span(center, span, mean, cutoff);
+    let nearest = select(p, n, n.x < p.x);
+    if (lm < mean) == (nearest.y < mean) { return mix(lowpass, mid, weight); }
+    let offset = 0.5 - nearest.x / (n.x + p.x);
+    return mix(lowpass, scene_at(uv + normal_step * offset), weight);
+}
+
+fn depth_of_field(uv: vec2<f32>, aspect: f32, distance: f32, color: vec3<f32>) -> vec3<f32> {
+    let start = camera.focus.x;
+    let limit = mix(start * camera.focus.y, start + camera.focus.y, 0.75);
+    let strength = smoothstep(start, limit, distance);
+    if strength < 0.1 { return color; }
+    let offsets = array(
+        vec2(-0.22225, -0.17114), vec2(-0.57942, -0.44617), vec2(0.39146, 0.60719),
+        vec2(-0.15014, -0.70667), vec2(-0.03709, 0.27804), vec2(0.33011, -0.64261),
+        vec2(-0.72157, 0.03542), vec2(-0.09669, 0.72487), vec2(0.25934, -0.10690),
+        vec2(0.68706, 0.22331), vec2(-0.53692, 0.48336), vec2(0.67610, -0.27870)
+    );
+    var blur = vec3(0.0);
+    for (var i = 0u; i < 12u; i += 1u) {
+        blur += scene_at(uv + offsets[i] * vec2(aspect, 1.0) * camera.focus.z);
+    }
+    return mix(color, blur / 12.0, strength);
 }
 
 @fragment
 fn post_fs(@builtin(position) screen: vec4<f32>) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(scene));
-    let max_pixel = vec2<i32>(size) - vec2(1);
     let pixel = vec2<i32>(screen.xy);
-    let d = read_depth(pixel, max_pixel);
+    let d = textureLoad(depth, pixel, 0);
     let uv = screen.xy / size;
-    let original = textureLoad(scene, pixel, 0).rgb;
-    let right = textureLoad(scene, min(pixel + vec2(1, 0), max_pixel), 0).rgb;
-    let down = textureLoad(scene, min(pixel + vec2(0, 1), max_pixel), 0).rgb;
-    let contrast = max(length(original - right), length(original - down));
-    let antialias = smoothstep(0.09, 0.48, contrast) * 0.46;
-    var color = mix(original, textureSampleLevel(scene, smooth_sampler, uv + 0.22 / size, 0.0).rgb, antialias);
-
-    if d < 0.9999 && camera.settings.y < 2.0 {
-        let position = world_at(screen.xy, d, size);
-        let dx0 = read_depth(pixel - vec2(1, 0), max_pixel);
-        let dx1 = read_depth(pixel + vec2(1, 0), max_pixel);
-        let dy0 = read_depth(pixel - vec2(0, 1), max_pixel);
-        let dy1 = read_depth(pixel + vec2(0, 1), max_pixel);
-        let sx = select(-1, 1, abs(dx1 - d) <= abs(dx0 - d));
-        let sy = select(-1, 1, abs(dy1 - d) <= abs(dy0 - d));
-        let px = world_at(screen.xy + vec2(f32(sx), 0.0), select(dx0, dx1, sx == 1), size);
-        let py = world_at(screen.xy + vec2(0.0, f32(sy)), select(dy0, dy1, sy == 1), size);
-        let toward_eye = normalize(camera.eye_time.xyz - position);
-        let rn = cross(px - position, py - position);
-        let n = normalize(rn + toward_eye * 0.0000001) * select(-1.0, 1.0, dot(rn, toward_eye) >= 0.0);
-        let distance = length(position - camera.eye_time.xyz);
-        var occlusion = 0.0;
-        let pixel_radius = clamp(size.y * 2.8 / distance, 2.0, 90.0);
-        let seed = u32(pixel.x & 1) + 2u * u32(pixel.y & 1);
-        for (var i = 0u; i < 12u; i += 1u) {
-            let theta = f32(i) * 2.3999632 + unit(seed + 23u) * 6.2831853;
-            let r = sqrt((f32(i) + 0.55) / 12.0);
-            let delta = vec2(cos(theta), sin(theta)) * r * pixel_radius;
-            let q = clamp(pixel + vec2<i32>(delta), vec2(0), max_pixel);
-            let depth_q = read_depth(q, max_pixel);
-            if depth_q < 0.9999 {
-                let offset = world_at(vec2<f32>(q) + vec2(0.5), depth_q, size) - position;
-                let span = length(offset);
-                let horizon = max(0.0, dot(offset / max(span, 0.001), n) - 0.13);
-                occlusion += horizon * (1.0 - smoothstep(0.35, 10.0, span));
-            }
-        }
-        color *= 1.0 - clamp(occlusion * 0.19, 0.0, 0.55);
-        let blur = smoothstep(300.0, 750.0, distance) * 0.5;
-        color = mix(color, textureSampleLevel(scene, smooth_sampler, uv + vec2(0.6, -0.5) / size, 0.0).rgb, blur);
+    let aspect = size.y / size.x;
+    let color_enabled = camera.settings.y == 0.0 || (camera.settings.y == 1.0 && uv.x <= 0.5);
+    let position = world_at(screen.xy, d, size);
+    let distance = length(position - camera.eye_time.xyz);
+    var color = fxaa(uv, 1.0 / size);
+    if color_enabled {
+        color = depth_of_field(uv, aspect, distance, color);
     }
-    let noise = unit(u32(pixel.x) * 11467u + u32(pixel.y) * 7043u + u32(camera.eye_time.w * 47.0) * 3253u);
-    color += (noise - 0.5) * 0.014 * smoothstep(0.0, 0.32, max(color.r, max(color.g, color.b)));
+    let art_uv = vec2(uv.x, 1.0 - uv.y);
+    if color_enabled {
+        let radius = camera.vignette.z;
+        let radial = length((art_uv - 0.5) * vec2(1.0, aspect));
+        color *= 1.0 - camera.vignette.x * smoothstep(camera.vignette.y * radius, radius, radial);
+    }
+    let time = fract(camera.eye_time.w);
+    let large_uv = art_uv / vec2(aspect, 1.0) + time * vec2(4.124494, 5.321547);
+    let small_uv = large_uv * (size.y / 512.0) + time * vec2(2.449365, 2.154685);
+    let big_noise = textureSampleLevel(noise_tex, repeat_sampler, large_uv, 0.0).rgb;
+    let small_noise = textureSampleLevel(noise_tex, repeat_sampler, small_uv, 0.0).rgb;
+    let noise = mix(small_noise, big_noise, 0.25);
+    color = mix(color, color * (color + 2.0 * noise * (1.0 - color)), camera.vignette.w);
+    if camera.display.x > 0.5 {
+        let linear = max(vec3(0.0), color);
+        color = select(12.92 * linear, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,
+            linear > vec3(0.0031308));
+    }
     return vec4(color, 1.0);
 }

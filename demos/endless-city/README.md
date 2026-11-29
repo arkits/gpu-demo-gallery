@@ -14,6 +14,8 @@ python3 scripts/content.py original/SetupEndlessCity data
 scripts/dev.sh run
 ```
 
+Prepare the content again when upgrading an older checkout. On GPUs with BC texture compression, the port uses the original 2048×2048 normal maps and 1024×1024 displacement maps with their full mip chains. WebGPU starts at the authored 256×256 mip level and loads the larger levels after the first frame. Devices without BC support use decoded 256×256 textures.
+
 For a web build, install the Wasm target and build the static site.
 
 ```sh
