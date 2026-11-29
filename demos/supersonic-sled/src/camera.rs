@@ -13,6 +13,9 @@
 
 use glam::{Mat4, Vec3};
 
+/// The sequence the automatic camera plays during a run (`autocamEvents_cinematic1.txt`).
+pub const AUTO_SEQUENCE: &str = "user1";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Follow {
     #[default]
@@ -183,20 +186,35 @@ impl CameraManager {
         }
     }
 
-    /// Next/previous switchable preset (arrow keys).
-    pub fn cycle(&mut self, dir: i32) {
-        let n = self.presets.len() as i32;
-        if n == 0 {
-            return;
-        }
-        let mut i = self.preset as i32;
-        for _ in 0..n {
-            i = (i + dir).rem_euclid(n);
-            if self.presets[i as usize].switchable || i == 0 {
-                self.select_preset(i as usize);
-                return;
+    /// The camera buttons (`ui/cameraButtons.nma`): auto, then the switchable presets.
+    pub fn buttons(&self) -> Vec<Option<usize>> {
+        let mut v = vec![None];
+        for name in ["pilot", "chase1", "chase2", "shack", "arch", "bridge"] {
+            if let Some(i) = self.presets.iter().position(|p| p.name == name) {
+                v.push(Some(i));
             }
         }
+        v
+    }
+
+    /// Next/previous camera (arrow keys).
+    pub fn cycle(&mut self, dir: i32) {
+        let b = self.buttons();
+        let cur = if self.sequence.is_some() {
+            None
+        } else {
+            Some(self.preset)
+        };
+        let i = b.iter().position(|x| *x == cur).unwrap_or(0) as i32;
+        match b[(i + dir).rem_euclid(b.len() as i32) as usize] {
+            Some(p) => self.select_preset(p),
+            None => self.auto(),
+        }
+    }
+
+    /// Automatic cameras: the run's event sequence from the start.
+    pub fn auto(&mut self) {
+        self.start_sequence(AUTO_SEQUENCE);
     }
 
     pub fn start_sequence(&mut self, name: &str) {

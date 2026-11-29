@@ -92,6 +92,7 @@ impl Demo {
             }
         }
         cams.select_preset(0);
+        cams.auto();
         let floats = sliders.color_correct();
         // Shapes owned by application systems: bridge rubble (placed when the bridge
         // collapses), billboard foliage (instanced from models/*.txt), CUDA debris.
@@ -172,7 +173,14 @@ impl Demo {
             Key::Right => self.cams.cycle(1),
             Key::Left => self.cams.cycle(-1),
             Key::Space => self.paused = !self.paused,
-            Key::Enter => self.sim.reset(),
+            Key::Enter => {
+                self.sim.reset();
+                self.launch_time = 0.0;
+                self.pilot = crate::anim::Pilot::new();
+                if self.cams.sequence.is_some() {
+                    self.cams.auto();
+                }
+            }
             _ => {}
         }
     }

@@ -38,7 +38,11 @@ fn main() {
     let (d, q) = device();
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut demo = Demo::new(&fs, d, q, fmt, (w, h));
-    demo.cams.select_preset(preset);
+    if preset >= 100 {
+        demo.cams.auto();
+    } else {
+        demo.cams.select_preset(preset);
+    }
     if std::env::var("WARN").is_ok() {
         for w in &demo.r.warnings {
             eprintln!("warn: {w}");
