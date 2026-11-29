@@ -1,14 +1,14 @@
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
     window::{Fullscreen, Window, WindowId},
 };
@@ -24,6 +24,8 @@ struct App {
     window: Option<Arc<Window>>,
     player: Option<Player>,
     start: Instant,
+    next_redraw: Instant,
+    refresh: Duration,
     last_title: f64,
     rates: Option<(f32, f32)>,
     cursor: Option<(f64, f64)>,
@@ -64,10 +66,12 @@ impl ApplicationHandler for App {
             if let Some((low, high)) = self.rates {
                 player.renderer.sim.rates(low, high);
             }
-            Ok((window, player))
+            Ok((window, player, Duration::from_secs_f64(interval)))
         })();
         match result {
-            Ok((window, player)) => {
+            Ok((window, player, refresh)) => {
+                self.refresh = refresh;
+                self.next_redraw = Instant::now();
                 self.player = Some(player);
                 self.window = Some(window);
                 self.start = Instant::now();
@@ -157,9 +161,17 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(window) = &self.window {
-            window.request_redraw();
+            let now = Instant::now();
+            if now >= self.next_redraw {
+                window.request_redraw();
+                self.next_redraw += self.refresh;
+                if self.next_redraw <= now {
+                    self.next_redraw = now + self.refresh;
+                }
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_redraw));
         }
     }
 }
@@ -300,6 +312,8 @@ pub fn run() -> Result<(), Error> {
         window: None,
         player: None,
         start: Instant::now(),
+        next_redraw: Instant::now(),
+        refresh: Duration::from_secs_f64(1.0 / 60.0),
         last_title: 0.0,
         rates,
         cursor: None,
