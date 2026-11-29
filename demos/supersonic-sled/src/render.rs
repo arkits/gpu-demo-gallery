@@ -1739,7 +1739,15 @@ impl Renderer {
                                 .unwrap_or((1.0, 1.0));
                             [w, h, 1.0 / w, 1.0 / h]
                         }
-                        "meshNumVerts" => [0.0; 4],
+                        // `0x5cf0c0` case 0xc: n, 2n, 3n, 4n of the referenced mesh.
+                        "meshNumVerts" => {
+                            let n = c
+                                .str("referencedObject")
+                                .and_then(|g| self.mesh_index.get(g))
+                                .map(|&(mi, _)| self.meshes[mi].num_verts as f32)
+                                .unwrap_or(0.0);
+                            [n, 2.0 * n, 3.0 * n, 4.0 * n]
+                        }
                         _ => [0.0; 4],
                     };
                     put(&mut b, off, &v, size);
@@ -2363,7 +2371,8 @@ impl Renderer {
                 .and_then(|t| self.textures.get(t))
                 .map(|t| t.size)
                 .unwrap_or(self.size);
-            writes.push((*src, *pass, self.pack(&self.cb_srcs[*src], fr, &cam, size)));
+            let data = self.pack(&self.cb_srcs[*src], fr, &cam, size);
+            writes.push((*src, *pass, data));
         }
         for (src, pass, data) in writes {
             let inst = &self.cb_insts[&(src, pass)];
