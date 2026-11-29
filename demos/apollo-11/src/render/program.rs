@@ -133,6 +133,18 @@ pub fn entries(s: Option<&Stage>, vis: wgpu::ShaderStages) -> Vec<wgpu::BindGrou
             count: None,
         });
     }
+    if s.reflect.rt_index {
+        out.push(wgpu::BindGroupLayoutEntry {
+            binding: wgsl::RT_INDEX_BINDING,
+            visibility: vis,
+            ty: B::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        });
+    }
     for &(slot, _) in &s.reflect.uavs {
         out.push(wgpu::BindGroupLayoutEntry {
             binding: wgsl::UAV_BASE + slot,

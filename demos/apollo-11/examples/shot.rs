@@ -231,7 +231,79 @@ fn main() {
         &mut missing,
     );
     eprintln!("light pass missing: {missing:?}");
+    // --- post: LUT, exposure, tonemapper into an 8-bit target
+    let post_settings = apollo_11::render::post::PostSettings::from_world(&world, &|_| None);
+    eprintln!(
+        "luts {:?} exposure bias {} min {} max {}",
+        post_settings.luts,
+        post_settings.f("AutoExposureBias"),
+        post_settings.f("AutoExposureMinBrightness"),
+        post_settings.f("AutoExposureMaxBrightness")
+    );
+    let post = apollo_11::render::post::Post::new(&r.gpu, &g).unwrap();
+    let lut_tex = post_settings.luts.last().cloned();
+    let lut_view = lut_tex.as_ref().map(|(p, _)| {
+        let (pk, i) = a.object(p).unwrap();
+        let t = apollo_11::ue::tex::load(&pk, i).unwrap();
+        eprintln!(
+            "LUT {} {}x{} {:?} srgb {}",
+            p,
+            t.width,
+            t.height,
+            t.format,
+            t.srgb()
+        );
+        apollo_11::gpu::upload(&r.gpu, &t, 0).create_view(&Default::default())
+    });
+    post.combine_luts(
+        &r.gpu,
+        &mut enc,
+        &dummies,
+        lut_view.as_ref(),
+        lut_tex.map_or(0.0, |l| l.1),
+        glam::Vec4::ONE,
+        glam::Vec4::ZERO,
+        &mut missing,
+    );
+    r.gpu.queue.submit([std::mem::replace(
+        &mut enc,
+        r.gpu.device.create_command_encoder(&Default::default()),
+    )
+    .finish()]);
+    let exposure = exposure_of(&r.gpu, &targets.scene_color, w, h, &post_settings);
+    eprintln!("exposure {exposure}");
+    post.set_exposure(&r.gpu, exposure);
+    let ldr = r.gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ldr"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let scv = targets.scene_color.create_view(&Default::default());
+    post.tonemap(
+        &r.gpu,
+        &mut enc,
+        &dummies,
+        &post_settings,
+        &scv,
+        None,
+        (w, h),
+        &ldr.create_view(&Default::default()),
+        wgpu::TextureFormat::Rgba8Unorm,
+        0,
+        &mut missing,
+    );
+    eprintln!("post missing: {missing:?}");
     let tex = match which.as_str() {
+        "LDR" => &ldr,
         "SC" => &targets.scene_color,
         "A" => &targets.gbuffer[0],
         "B" => &targets.gbuffer[1],
@@ -315,3 +387,83 @@ fn main() {
     eprintln!("wrote {out}");
 }
 fn env_logger_init() {}
+
+/// UE 4.2 eye adaptation steady state from a CPU histogram of log2 luminance.
+fn exposure_of(
+    gpu: &apollo_11::gpu::Gpu,
+    tex: &wgpu::Texture,
+    w: u32,
+    h: u32,
+    s: &apollo_11::render::post::PostSettings,
+) -> f32 {
+    let row = (w * 8).div_ceil(256) * 256;
+    let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (row * h) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(h),
+            },
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([enc.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let d = buf.slice(..).get_mapped_range().unwrap();
+    let (lmin, lmax) = (s.f("HistogramLogMin"), s.f("HistogramLogMax"));
+    let mut hist = [0f32; 64];
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * row + x * 8) as usize;
+            let c: Vec<f32> = (0..3)
+                .map(|k| half::f16::from_le_bytes([d[o + 2 * k], d[o + 2 * k + 1]]).to_f32())
+                .collect();
+            let l = c[0].max(c[1]).max(c[2]).max(1e-6);
+            let t = ((l.log2() - lmin) / (lmax - lmin)).clamp(0.0, 1.0);
+            hist[((t * 63.0) as usize).min(63)] += 1.0;
+        }
+    }
+    let total: f32 = hist.iter().sum();
+    let (lo, hi) = (
+        s.f("AutoExposureLowPercent") * 0.01 * total,
+        s.f("AutoExposureHighPercent") * 0.01 * total,
+    );
+    let (mut acc, mut sum, mut n) = (0.0f32, 0.0f32, 0.0f32);
+    for (i, &c) in hist.iter().enumerate() {
+        let take = (acc + c).min(hi) - acc.max(lo);
+        if take > 0.0 {
+            let ll = lmin + (i as f32 + 0.5) / 64.0 * (lmax - lmin);
+            sum += ll * take;
+            n += take;
+        }
+        acc += c;
+    }
+    let avg = if n > 0.0 { (sum / n).exp2() } else { 1.0 };
+    let target = avg.clamp(
+        s.f("AutoExposureMinBrightness"),
+        s.f("AutoExposureMaxBrightness"),
+    );
+    eprintln!("avg luminance {avg} target {target}");
+    s.f("AutoExposureBias").exp2() / target.max(0.0001)
+}

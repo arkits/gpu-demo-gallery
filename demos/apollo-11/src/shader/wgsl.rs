@@ -83,7 +83,12 @@ pub struct Reflect {
     pub targets: Vec<u32>,
     pub writes_depth: bool,
     pub workgroup: [u32; 3],
+    /// PS reads SV_RenderTargetArrayIndex: supplied as a uniform u32 at
+    /// `RT_INDEX_BINDING` (the draw targets one slice at a time).
+    pub rt_index: bool,
 }
+
+pub const RT_INDEX_BINDING: u32 = 126;
 
 pub struct Output {
     pub wgsl: String,
@@ -1535,11 +1540,13 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             w.push_str("struct FIn {\n");
             let mut pos_reg = None;
             let mut face_reg = None;
+            let mut rt_reg = None;
             for &reg in cx.inputs.keys() {
                 if let Some(&sv) = cx.sv_inputs.get(&reg) {
                     match sv {
                         1 => pos_reg = Some(reg),
                         9 => face_reg = Some(reg),
+                        4 => rt_reg = Some(reg),
                         x => return Err(format!("fragment system value {x}")),
                     }
                 }
@@ -1566,7 +1573,20 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             if rf.targets.is_empty() && !rf.writes_depth {
                 w.push_str("  @location(0) t0: vec4<f32>,\n");
             }
-            w.push_str("}\n@fragment\nfn main(i: FIn) -> FOut {\n");
+            if rt_reg.is_some() {
+                rf.rt_index = true;
+                writeln!(
+                    w,
+                    "}}\n@group(1) @binding({RT_INDEX_BINDING}) var<uniform> rt_index: vec4<u32>;"
+                )
+                .unwrap();
+                w.push_str("@fragment\nfn main(i: FIn) -> FOut {\n");
+            } else {
+                w.push_str("}\n@fragment\nfn main(i: FIn) -> FOut {\n");
+            }
+            if let Some(r) = rt_reg {
+                writeln!(w, "  v{r} = bitcast<vec4<f32>>(vec4<u32>(rt_index.x));").unwrap();
+            }
             if let Some(r) = pos_reg {
                 // D3D's SV_Position.w in the pixel shader is the clip w; WGSL gives 1/w.
                 writeln!(w, "  v{r} = vec4<f32>(i.pos.xyz, 1.0 / i.pos.w);").unwrap();

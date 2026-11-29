@@ -4,6 +4,7 @@
 
 pub mod global;
 pub mod lighting;
+pub mod post;
 pub mod program;
 pub mod shadows;
 pub mod ublayout;
