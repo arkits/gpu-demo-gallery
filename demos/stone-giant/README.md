@@ -41,9 +41,10 @@ the demo (or unpack its installer with `innoextract`) and put the folder holding
 Not ported yet: F3's alternative depth of field (NVIDIA's diffusion DOF, off by
 default: compute kernels over structured buffers), the reverb submix the sound engine
 adds (I3DL2), and the debug-only pause state (`-debug`). PhysX is replaced by ray casts
-against the level's cooked collision meshes, which is all the scripts use it for. The
-original looks a little hazier than the port in captures made under CrossOver; the
-cause is not found yet.
+against the level's cooked collision meshes, which is all the scripts use it for. Frames
+of the original captured under CrossOver look brighter than the port because CrossOver
+shows the back buffer as gamma 1.8; `tools/cmp.py` applies that curve before
+comparing.
 
 How the original works: [docs/ENGINE.md](docs/ENGINE.md). Building and checking:
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
