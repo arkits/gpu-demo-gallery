@@ -253,6 +253,8 @@ pub struct FrameIn<'a> {
     pub hidden: &'a HashSet<String>,
     /// FloatParam overrides by node name (sliders, application values).
     pub floats: &'a HashMap<String, [f32; 4]>,
+    /// FloatArrayParam values by node name (animated blend-shape weights).
+    pub arrays: &'a HashMap<String, Vec<f32>>,
 }
 
 pub struct Renderer {
@@ -1621,6 +1623,10 @@ impl Renderer {
                         b[off as usize..off as usize + n]
                             .copy_from_slice(&bytemuck::cast_slice(&ints)[..n]);
                     }
+                }
+                "FloatArrayParam" if fr.arrays.contains_key(&c.name) => {
+                    let v = &fr.arrays[&c.name];
+                    put(&mut b, off, v, size.max(v.len() as u32 * 4));
                 }
                 "FloatArrayParam" => {
                     for (i, t) in c.tuples("value").iter().enumerate() {

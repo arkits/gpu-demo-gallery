@@ -38,6 +38,10 @@ pub struct Demo {
     depth: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub held: HashSet<Key>,
     engine_on: f32,
+    pub clips: HashMap<String, crate::nmb::Animation>,
+    pub pilot: crate::anim::Pilot,
+    pub arrays: HashMap<String, Vec<f32>>,
+    launch_time: f64,
 }
 
 /// Shadow rigs (`0x424290`): joint and radius the sun's shadow map is fitted to.
@@ -121,7 +125,12 @@ impl Demo {
                 p("g_terrainParams/displaceOffset").unwrap_or(-877.0),
             );
         }
-        Demo {
+        let clips: HashMap<String, crate::nmb::Animation> = scene
+            .animations
+            .iter()
+            .map(|a| (a.name.clone(), a.clone()))
+            .collect();
+        let mut demo = Demo {
             scene,
             sliders,
             h,
@@ -136,7 +145,13 @@ impl Demo {
             depth: None,
             held: HashSet::new(),
             engine_on: 0.0,
-        }
+            clips: HashMap::new(),
+            pilot: crate::anim::Pilot::new(),
+            arrays: HashMap::new(),
+            launch_time: 0.0,
+        };
+        demo.clips = clips;
+        demo
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -203,6 +218,18 @@ impl Demo {
         };
         self.sim.step(dt as f32, &input, &mut self.h);
         self.sled_params();
+        if input.thrust || self.launch_time > 0.0 {
+            self.launch_time += dt;
+        }
+        let speed = self.sim.sled.speed;
+        self.pilot.update(
+            dt,
+            speed,
+            self.launch_time > 0.0,
+            &self.clips,
+            &mut self.h,
+            &mut self.arrays,
+        );
         self.h.update();
         // Cameras.
         let track = self.h.world("s_p:sled:Chasis").w_axis.z;
@@ -274,6 +301,7 @@ impl Demo {
             cams: &cm,
             hidden: &self.hidden,
             floats: &self.floats,
+            arrays: &self.arrays,
         };
         self.r.render(&fr, target, &self.depth.as_ref().unwrap().1);
         self.prev_cams = cm;

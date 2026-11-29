@@ -1,5 +1,6 @@
 //! NVIDIA Supersonic Sled (2010) in Rust.
 
+pub mod anim;
 pub mod app;
 pub mod bc;
 pub mod camera;
