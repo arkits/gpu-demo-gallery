@@ -83,7 +83,6 @@ pub struct Tracer {
     group: Option<wgpu::BindGroup>,
     // post
     post_layout: wgpu::BindGroupLayout,
-    post_params: wgpu::Buffer,
     p_deposit: wgpu::RenderPipeline,
     p_bloom: wgpu::RenderPipeline,
     p_tonemap_ldr: wgpu::RenderPipeline,

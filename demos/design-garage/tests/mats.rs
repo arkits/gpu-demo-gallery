@@ -3,7 +3,9 @@ use design_garage::{
     native,
     session::Session,
 };
+/// Material dump for debugging: cargo test --release --test mats -- --ignored --nocapture
 #[test]
+#[ignore]
 fn dump() {
     let files = Dir::open(std::path::Path::new("data")).unwrap();
     let src = native::sources(&files).unwrap();

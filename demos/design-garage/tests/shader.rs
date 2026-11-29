@@ -1,29 +1,24 @@
-use design_garage::shader;
-
-fn ptx(name: &str) -> String {
-    std::fs::read_to_string(format!("../../../_rea/designgarage/qrc/{name}")).unwrap()
-}
+//! Translates the RTFx programs of data/DesignGarage.exe and validates the WGSL with naga.
+use design_garage::{
+    content::{self, Files},
+    shader,
+};
 
 #[test]
 fn translated_programs_validate() {
+    let Ok(files) = content::Dir::open(std::path::Path::new("data")) else {
+        eprintln!("skipped: data/ does not hold the Design Garage files");
+        return;
+    };
+    let r = content::resources(&files.read("DesignGarage.exe").unwrap()).unwrap();
     let src = shader::Sources::parse(
-        &ptx("r005_7cb24.ptx"),
-        &[
-            &ptx("r008_94085.ptx"),
-            &ptx("r006_841af.ptx"),
-            &ptx("r002_749f2.ptx"),
-            &ptx("r007_8d145.ptx"),
-            &ptx("r009_99cbc.ptx"),
-        ],
+        &r.raygen,
+        &[&r.uber, &r.phong, &r.metal, &r.glass, &r.carpaint],
     )
     .unwrap();
     let wgsl = shader::build(&src).unwrap();
-    std::fs::write("target/trace.wgsl", &wgsl).unwrap();
-    println!("{} lines", wgsl.lines().count());
-    let module = match naga::front::wgsl::parse_str(&wgsl) {
-        Ok(m) => m,
-        Err(e) => panic!("{}", e.emit_to_string(&wgsl)),
-    };
+    let module = naga::front::wgsl::parse_str(&wgsl)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
     let mut v = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
