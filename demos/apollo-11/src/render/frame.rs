@@ -52,7 +52,9 @@ impl Sun {
 
 pub struct Frame {
     pub r: Renderer,
-    pub globals: GlobalShaders,
+    pub globals: std::rc::Rc<GlobalShaders>,
+    pub bloom: super::bloom::Bloom,
+    last_time: Option<f32>,
     pub dummies: Dummies,
     rect: wgpu::Buffer,
     light: GlobalProgram,
@@ -78,7 +80,7 @@ pub struct Frame {
 
 impl Frame {
     pub fn new(gpu: Gpu, a: &Assets, world: &World, w: u32, h: u32, shadow_res: u32) -> Result<Frame, String> {
-        let globals = GlobalShaders::parse(&a.source.read("Engine/GlobalShaderCache-PCD3D_SM5.bin").ok_or("no global shader cache")?).map_err(|e| e.0)?;
+        let globals = std::rc::Rc::new(GlobalShaders::parse(&a.source.read("Engine/GlobalShaderCache-PCD3D_SM5.bin").ok_or("no global shader cache")?).map_err(|e| e.0)?);
         let mut r = Renderer::new(gpu);
         r.build_scene(a, world);
         let g = &r.gpu;
@@ -114,6 +116,14 @@ impl Frame {
             shadow_proj: GlobalProgram::new(g, &globals, "FShadowProjectionNoTransformVS", Some("FShadowProjectionPS5false"))?,
             depth_copy: DepthCopy::new(g),
             post: Post::new(g, &globals)?,
+            bloom: {
+                let b = super::bloom::Bloom::new(g, globals.clone())?;
+                // a new D3D11 render target reads 0: adaptation starts from the
+                // maximum brightness
+                b.reset_exposure(g, 0.0);
+                b
+            },
+            last_time: None,
             targets: Targets::new(g, w, h),
             lt: LightTargets::new(g, w, h),
             st: ShadowTargets::new(g, shadow_res),
@@ -205,9 +215,13 @@ impl Frame {
             self.post.combine_luts(&self.r.gpu, &mut enc, &self.dummies, self.lut_view.as_ref(), self.lut_weight, Vec4::ONE, Vec4::from(overlay), &mut missing);
             self.lut_key = key;
         }
-        self.post.set_exposure(&self.r.gpu, self.exposure);
         let scv = self.targets.scene_color.create_view(&Default::default());
-        self.post.tonemap(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, None, (w, h), out, out_format, origin, self.frame, &mut missing);
+        // the world's delta time (FSceneViewFamily::DeltaWorldTime)
+        let dt = self.last_time.map_or(0.0, |l| (time - l).clamp(0.0, 0.1));
+        self.last_time = Some(time);
+        let bloom = if std::env::var_os("APOLLO_NO_BLOOM").is_some() { None } else { self.bloom.run(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, (w, h), dt, &mut missing) };
+        let eye = self.bloom.eye_view();
+        self.post.tonemap(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, bloom.as_ref(), &eye, (w, h), out, out_format, origin, self.frame, &mut missing);
         self.r.tess.upload(&self.r.gpu);
         self.r.gpu.queue.submit([enc.finish()]);
         missing.sort();

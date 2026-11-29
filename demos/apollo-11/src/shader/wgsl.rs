@@ -65,6 +65,8 @@ pub struct Link {
     pub pc: PcLayout,
     /// The HS's output control points (its output signature), for the DS.
     pub hcp: CpLayout,
+    /// storage formats of typed UAVs (slot, WGSL format); rgba16float otherwise
+    pub uav_formats: Vec<(u32, &'static str)>,
     /// HS input and output control points per patch.
     pub in_cps: u32,
     pub out_cps: u32,
@@ -83,6 +85,8 @@ pub struct Reflect {
     pub buffers: Vec<(u32, u32)>,
     /// (slot, stride) structured UAVs
     pub uavs: Vec<(u32, u32)>,
+    /// typed UAVs: (slot, WGSL storage format, resource dimension)
+    pub storage_textures: Vec<(u32, &'static str, u32)>,
     /// vertex inputs: (register, semantic, index, ctype, mask)
     pub inputs: Vec<(u32, String, u32, u32, u8)>,
     /// fragment outputs: render target indices
@@ -170,6 +174,8 @@ struct Ctx<'a> {
     comparison_samplers: Vec<u32>,
     structured: BTreeMap<u32, u32>,
     uav_stride: BTreeMap<u32, u32>,
+    /// typed UAVs: slot -> resource dimension
+    uav_typed: BTreeMap<u32, u32>,
     tgsm: BTreeMap<u32, (u32, u32)>,
     indexable: BTreeMap<u32, u32>,
     icb: Vec<u32>,
@@ -754,6 +760,17 @@ impl<'a> Ctx<'a> {
                     _ => self.store(&o[0], format!("vec4<f32>({u}){rs}"), Ty::F, false),
                 }
             }
+            op::STORE_UAV_TYPED => {
+                let slot = o[0].reg();
+                let addr = self.src(&o[1], Ty::U);
+                let v = self.src(&o[2], Ty::F);
+                let c = match self.uav_typed.get(&slot).copied().unwrap_or(3) {
+                    2 => format!("({addr}).x"),
+                    4 | 5 => format!("vec3<i32>(({addr}).xyz)"),
+                    _ => format!("vec2<i32>(({addr}).xy)"),
+                };
+                self.line(&format!("textureStore(u{slot}, {c}, {v});"));
+            }
             op::LD_STRUCTURED => {
                 let idx = self.src(&o[1], Ty::U);
                 let off = self.src(&o[2], Ty::U);
@@ -1080,6 +1097,7 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         comparison_samplers: Vec::new(),
         structured: BTreeMap::new(),
         uav_stride: BTreeMap::new(),
+        uav_typed: BTreeMap::new(),
         tgsm: BTreeMap::new(),
         indexable: BTreeMap::new(),
         icb: Vec::new(),
@@ -1125,6 +1143,9 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             op::DCL_UAV_STRUCTURED => {
                 cx.uav_stride
                     .insert(ins.ops[0].reg(), ins.extra.first().copied().unwrap_or(4));
+            }
+            op::DCL_UAV_TYPED => {
+                cx.uav_typed.insert(ins.ops[0].reg(), ins.ctrl & 0x1f);
             }
             op::DCL_TGSM_STRUCTURED => {
                 cx.tgsm
@@ -1274,6 +1295,17 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         )
         .unwrap();
         rf.uavs.push((slot, stride));
+    }
+    for (&slot, &dim) in &cx.uav_typed {
+        let fmt = link.uav_formats.iter().find(|f| f.0 == slot).map_or("rgba16float", |f| f.1);
+        let ty = match dim {
+            2 => "texture_storage_1d",
+            4 => "texture_storage_2d_array",
+            5 => "texture_storage_3d",
+            _ => "texture_storage_2d",
+        };
+        writeln!(w, "@group({g}) @binding({}) var u{slot}: {ty}<{fmt}, write>;", UAV_BASE + slot).unwrap();
+        rf.storage_textures.push((slot, fmt, dim));
     }
     for (&slot, &(stride, count)) in &cx.tgsm {
         writeln!(

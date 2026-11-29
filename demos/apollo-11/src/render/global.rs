@@ -20,6 +20,8 @@ pub struct GlobalProgram {
 pub enum Res<'a> {
     Tex(&'a wgpu::TextureView),
     Sampler(&'a wgpu::Sampler),
+    /// a typed UAV (RWTexture)
+    Storage(&'a wgpu::TextureView),
 }
 
 pub struct Inputs<'a> {
@@ -53,6 +55,10 @@ impl<'a> Inputs<'a> {
     }
     pub fn samp(mut self, name: &'a str, s: &'a wgpu::Sampler) -> Self {
         self.res.push((name, Res::Sampler(s)));
+        self
+    }
+    pub fn storage(mut self, name: &'a str, v: &'a wgpu::TextureView) -> Self {
+        self.res.push((name, Res::Storage(v)));
         self
     }
     /// texture + `<name>Sampler`
@@ -111,129 +117,191 @@ impl GlobalProgram {
         missing: &mut Vec<String>,
     ) -> Vec<wgpu::BindGroup> {
         let mut out = Vec::new();
-        for (gi, st) in [Some(&self.prog.vs), self.prog.ps.as_ref()]
-            .into_iter()
-            .enumerate()
-        {
-            let mut bufs: Vec<(u32, wgpu::Buffer)> = Vec::new();
-            let mut views: Vec<(u32, wgpu::TextureView)> = Vec::new();
-            let mut samplers: Vec<(u32, wgpu::Sampler)> = Vec::new();
-            if let Some(st) = st {
-                let params = &self.params[gi];
-                for &(slot, size) in &st.reflect.cbuffers {
-                    if let Some((name, _)) = self.ubs[gi].iter().find(|u| u.1 == slot) {
-                        if let Some((_, b)) = inp.ubs.iter().find(|u| u.0 == name) {
-                            bufs.push((slot, (*b).clone()));
-                        } else {
-                            missing.push(format!("ub {name}"));
-                            bufs.push((slot, dummies.zero_buffer(gpu, size as usize * 16)));
-                        }
-                        continue;
-                    }
-                    // $Globals: loose constants of this buffer
-                    let mut data = vec![0u8; (size as usize * 16).max(16)];
-                    for p in params
-                        .iter()
-                        .filter(|p| p.kind == 'P' && p.bound() && p.buffer as u32 == slot)
-                    {
-                        match inp.consts.iter().find(|c| c.0 == p.name) {
-                            Some((_, v)) => {
-                                let bytes: &[u8] = bytemuck::cast_slice(v);
-                                let n = bytes.len().min(p.size as usize);
-                                let o = p.slot as usize;
-                                if o + n <= data.len() {
-                                    data[o..o + n].copy_from_slice(&bytes[..n]);
-                                }
-                            }
-                            None => missing.push(format!("const {}", p.name)),
-                        }
-                    }
-                    bufs.push((slot, gpu.uniform("globals", &data)));
-                }
-                for &(slot, ty) in &st.reflect.textures {
-                    let name = params
-                        .iter()
-                        .find(|p| {
-                            p.kind == 'R'
-                                && p.bound()
-                                && p.slot as u32 == slot
-                                && !p.name.ends_with("Sampler")
-                        })
-                        .map(|p| p.name);
-                    let v = name
-                        .and_then(|n| inp.res.iter().find(|r| r.0 == n))
-                        .and_then(|r| {
-                            if let Res::Tex(v) = &r.1 {
-                                Some((*v).clone())
-                            } else {
-                                None
-                            }
-                        });
-                    match v {
-                        Some(v) => views.push((slot, v)),
-                        None => {
-                            missing.push(format!("texture {} (t{slot})", name.unwrap_or("?")));
-                            views.push((slot, dummies.view(gpu, ty)));
-                        }
-                    }
-                }
-                for &(slot, cmp) in &st.reflect.samplers {
-                    let name = params
-                        .iter()
-                        .find(|p| {
-                            p.kind == 'R'
-                                && p.bound()
-                                && p.slot as u32 == slot
-                                && p.name.ends_with("Sampler")
-                        })
-                        .map(|p| p.name);
-                    let s = name
-                        .and_then(|n| inp.res.iter().find(|r| r.0 == n))
-                        .and_then(|r| {
-                            if let Res::Sampler(s) = &r.1 {
-                                Some((*s).clone())
-                            } else {
-                                None
-                            }
-                        });
-                    samplers.push((
-                        slot,
-                        s.unwrap_or_else(|| {
-                            if cmp {
-                                dummies.cmp_sampler.clone()
-                            } else {
-                                dummies.sampler.clone()
-                            }
-                        }),
-                    ));
-                }
-            }
-            let mut entries: Vec<wgpu::BindGroupEntry> = Vec::new();
-            for (slot, b) in &bufs {
-                entries.push(wgpu::BindGroupEntry {
-                    binding: wgsl::CB_BASE + slot,
-                    resource: b.as_entire_binding(),
-                });
-            }
-            for (slot, v) in &views {
-                entries.push(wgpu::BindGroupEntry {
-                    binding: wgsl::TEX_BASE + slot,
-                    resource: wgpu::BindingResource::TextureView(v),
-                });
-            }
-            for (slot, s) in &samplers {
-                entries.push(wgpu::BindGroupEntry {
-                    binding: wgsl::SAMP_BASE + slot,
-                    resource: wgpu::BindingResource::Sampler(s),
-                });
-            }
-            out.push(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &self.prog.groups[gi],
-                entries: &entries,
-            }));
+        for (gi, st) in [Some(&self.prog.vs), self.prog.ps.as_ref()].into_iter().enumerate() {
+            out.push(stage_group(gpu, dummies, st, &self.params[gi], &self.ubs[gi], &self.prog.groups[gi], inp, missing));
         }
         out
+    }
+}
+
+
+/// One stage's bind group: uniform buffers by struct name, loose constants
+/// and resources by parameter name (from the shader record).
+#[allow(clippy::too_many_arguments)]
+fn stage_group(
+    gpu: &Gpu,
+    dummies: &Dummies,
+    st: Option<&super::program::Stage>,
+    params: &[Param],
+    ubs: &[(String, u32)],
+    layout: &wgpu::BindGroupLayout,
+    inp: &Inputs,
+    missing: &mut Vec<String>,
+) -> wgpu::BindGroup {
+        let mut bufs: Vec<(u32, wgpu::Buffer)> = Vec::new();
+        let mut views: Vec<(u32, wgpu::TextureView)> = Vec::new();
+        let mut samplers: Vec<(u32, wgpu::Sampler)> = Vec::new();
+        if let Some(st) = st {
+            
+            for &(slot, size) in &st.reflect.cbuffers {
+                if let Some((name, _)) = ubs.iter().find(|u| u.1 == slot) {
+                    if let Some((_, b)) = inp.ubs.iter().find(|u| u.0 == name) {
+                        bufs.push((slot, (*b).clone()));
+                    } else {
+                        missing.push(format!("ub {name}"));
+                        bufs.push((slot, dummies.zero_buffer(gpu, size as usize * 16)));
+                    }
+                    continue;
+                }
+                // $Globals: loose constants of this buffer
+                let mut data = vec![0u8; (size as usize * 16).max(16)];
+                for p in params
+                    .iter()
+                    .filter(|p| p.kind == 'P' && p.bound() && p.buffer as u32 == slot)
+                {
+                    match inp.consts.iter().find(|c| c.0 == p.name) {
+                        Some((_, v)) => {
+                            let bytes: &[u8] = bytemuck::cast_slice(v);
+                            let n = bytes.len().min(p.size as usize);
+                            let o = p.slot as usize;
+                            if o + n <= data.len() {
+                                data[o..o + n].copy_from_slice(&bytes[..n]);
+                            }
+                        }
+                        None => missing.push(format!("const {}", p.name)),
+                    }
+                }
+                bufs.push((slot, gpu.uniform("globals", &data)));
+            }
+            for &(slot, ty) in &st.reflect.textures {
+                let name = params
+                    .iter()
+                    .find(|p| {
+                        p.kind == 'R'
+                            && p.bound()
+                            && p.slot as u32 == slot
+                            && !p.name.ends_with("Sampler")
+                    })
+                    .map(|p| p.name);
+                let v = name
+                    .and_then(|n| inp.res.iter().find(|r| r.0 == n))
+                    .and_then(|r| {
+                        if let Res::Tex(v) = &r.1 {
+                            Some((*v).clone())
+                        } else {
+                            None
+                        }
+                    });
+                match v {
+                    Some(v) => views.push((slot, v)),
+                    None => {
+                        missing.push(format!("texture {} (t{slot})", name.unwrap_or("?")));
+                        views.push((slot, dummies.view(gpu, ty)));
+                    }
+                }
+            }
+            for &(slot, cmp) in &st.reflect.samplers {
+                let name = params
+                    .iter()
+                    .find(|p| {
+                        p.kind == 'R'
+                            && p.bound()
+                            && p.slot as u32 == slot
+                            && p.name.ends_with("Sampler")
+                    })
+                    .map(|p| p.name);
+                let s = name
+                    .and_then(|n| inp.res.iter().find(|r| r.0 == n))
+                    .and_then(|r| {
+                        if let Res::Sampler(s) = &r.1 {
+                            Some((*s).clone())
+                        } else {
+                            None
+                        }
+                    });
+                samplers.push((
+                    slot,
+                    s.unwrap_or_else(|| {
+                        if cmp {
+                            dummies.cmp_sampler.clone()
+                        } else {
+                            dummies.sampler.clone()
+                        }
+                    }),
+                ));
+            }
+        }
+        let mut entries: Vec<wgpu::BindGroupEntry> = Vec::new();
+        let mut storages: Vec<(u32, wgpu::TextureView)> = Vec::new();
+        if let Some(st) = st {
+            for &(slot, _, _) in &st.reflect.storage_textures {
+                let v = params
+                    .iter()
+                    .filter(|p| p.kind == 'R' && p.bound() && p.slot as u32 == slot)
+                    .find_map(|p| inp.res.iter().find(|r| r.0 == p.name).and_then(|r| if let Res::Storage(v) = &r.1 { Some((*v).clone()) } else { None }));
+                match v {
+                    Some(v) => storages.push((slot, v)),
+                    None => missing.push(format!("storage texture u{slot}")),
+                }
+            }
+        }
+        for (slot, v) in &storages {
+            entries.push(wgpu::BindGroupEntry {
+                binding: wgsl::UAV_BASE + slot,
+                resource: wgpu::BindingResource::TextureView(v),
+            });
+        }
+        for (slot, b) in &bufs {
+            entries.push(wgpu::BindGroupEntry {
+                binding: wgsl::CB_BASE + slot,
+                resource: b.as_entire_binding(),
+            });
+        }
+        for (slot, v) in &views {
+            entries.push(wgpu::BindGroupEntry {
+                binding: wgsl::TEX_BASE + slot,
+                resource: wgpu::BindingResource::TextureView(v),
+            });
+        }
+        for (slot, s) in &samplers {
+            entries.push(wgpu::BindGroupEntry {
+                binding: wgsl::SAMP_BASE + slot,
+                resource: wgpu::BindingResource::Sampler(s),
+            });
+        }
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout,
+            entries: &entries,
+        })
+}
+
+/// A global compute shader bound by parameter name.
+pub struct GlobalCompute {
+    pub prog: super::program::ComputeProgram,
+    pub params: Vec<Param>,
+    pub ubs: Vec<(String, u32)>,
+}
+
+impl GlobalCompute {
+    pub fn new(gpu: &Gpu, g: &GlobalShaders, cs: &str, link: &wgsl::Link) -> Result<GlobalCompute, String> {
+        let c = g.get(cs).ok_or(format!("no global shader {cs}"))?;
+        Ok(GlobalCompute {
+            prog: super::program::ComputeProgram::new(gpu, cs, &c.dxbc, link)?,
+            params: shrec::params(cs, &c.record, 0).unwrap_or_default(),
+            ubs: shrec::uniform_buffers(&c.record),
+        })
+    }
+
+    pub fn bind(&self, gpu: &Gpu, dummies: &Dummies, inp: &Inputs, missing: &mut Vec<String>) -> wgpu::BindGroup {
+        stage_group(gpu, dummies, Some(&self.prog.cs), &self.params, &self.ubs, &self.prog.group, inp, missing)
+    }
+
+    pub fn dispatch(&self, enc: &mut wgpu::CommandEncoder, group: &wgpu::BindGroup, x: u32, y: u32, z: u32) {
+        let mut c = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: None });
+        c.set_pipeline(&self.prog.pipeline);
+        c.set_bind_group(0, group, &[]);
+        c.dispatch_workgroups(x, y, z);
     }
 }
 

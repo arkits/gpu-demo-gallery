@@ -165,6 +165,8 @@ pub struct Tess {
     ds_inputs: Vec<(Range, Range, Range, wgpu::Buffer)>,
     max_storage: u64,
     pub overflowed: bool,
+    /// dispatches recorded since the last `flush`
+    pending: Vec<(wgpu::ComputePipeline, Vec<(u32, wgpu::BindGroup)>, u32)>,
     /// VS outputs already computed this frame: (mesh, program, component)
     vs_done: std::collections::HashMap<(usize, usize, usize), Range>,
 }
@@ -216,6 +218,7 @@ impl Tess {
             max_storage,
             overflowed: false,
             vs_done: Default::default(),
+            pending: Vec::new(),
         }
     }
 
@@ -263,6 +266,21 @@ impl Tess {
         }
         self.used[k] = off + size;
         Some((off, size))
+    }
+
+    /// Encodes the recorded tessellation work in one compute pass.
+    pub fn flush(&mut self, enc: &mut wgpu::CommandEncoder) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut c = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("tessellation"), timestamp_writes: None });
+        for (pipe, groups, n) in self.pending.drain(..) {
+            c.set_pipeline(&pipe);
+            for (i, g) in &groups {
+                c.set_bind_group(*i, g, &[]);
+            }
+            c.dispatch_workgroups(n, 1, 1);
+        }
     }
 
     /// Points, indices and overflowed patches of the last frame (blocks).
@@ -407,22 +425,16 @@ impl Tess {
         );
 
         let groups = |n: u32| n.div_ceil(64);
-        // Each pass is its own dispatch scope: storage writes are visible to the next.
-        let mut pass = |label: &str, pipe: &wgpu::ComputePipeline, gs: &[(u32, &wgpu::BindGroup)], n: u32| {
-            let mut c = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(label), timestamp_writes: None });
-            c.set_pipeline(pipe);
-            for (i, g) in gs {
-                c.set_bind_group(*i, *g, &[]);
-            }
-            c.dispatch_workgroups(n, 1, 1);
-        };
+        // Queued for one compute pass (`flush`): every dispatch is its own
+        // usage scope, so storage writes are visible to the next dispatch.
+        let _ = &enc;
         if cached.is_none() {
-            pass("vs", &t.vs_pipe, &[(0, vs_group), (2, &g_vs)], groups(vcount));
+            self.pending.push((t.vs_pipe.clone(), vec![(0, vs_group.clone()), (2, g_vs)], groups(vcount)));
         }
-        pass("hs", &t.hs_pipe, &[(0, hs_group), (2, &g_hs)], groups(tris));
-        pass("tessellate begin", &self.begin_pipe, &[(0, &g_b0), (1, &g_b1)], 1);
-        pass("tessellate", &self.tess_pipe, &[(0, &g_t)], groups(tris));
-        pass("tessellate end", &self.end_pipe, &[(0, &g_e0), (1, &g_e1)], 1);
+        self.pending.push((t.hs_pipe.clone(), vec![(0, hs_group.clone()), (2, g_hs)], groups(tris)));
+        self.pending.push((self.begin_pipe.clone(), vec![(0, g_b0), (1, g_b1)], 1));
+        self.pending.push((self.tess_pipe.clone(), vec![(0, g_t)], groups(tris)));
+        self.pending.push((self.end_pipe.clone(), vec![(0, g_e0), (1, g_e1)], 1));
         self.vs_done.insert(vs_key, vr);
         self.ds_inputs.push((vr, pr, hr, mesh.adjacency.clone()));
         Some(slot)

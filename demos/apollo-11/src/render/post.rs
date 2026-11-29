@@ -638,6 +638,7 @@ impl Post {
         s: &PostSettings,
         scene_color: &wgpu::TextureView,
         bloom: Option<&wgpu::TextureView>,
+        eye: &wgpu::TextureView,
         size: (u32, u32),
         out: &wgpu::TextureView,
         out_format: wgpu::TextureFormat,
@@ -658,7 +659,6 @@ impl Post {
             dimension: Some(wgpu::TextureViewDimension::D3),
             ..Default::default()
         });
-        let eye = self.eye.create_view(&Default::default());
         let vc = s.v4("VignetteColor");
         let grain_jitter = s.f("GrainJitter");
         let rnd = |i: u32| ((i.wrapping_mul(2654435761) >> 8) as f32) / (1u32 << 24) as f32;
@@ -666,7 +666,7 @@ impl Post {
             .ub("FDrawRectangleParameters", &rect_ub)
             .ts("PostprocessInput0", scene_color, &self.linear)
             .ts("PostprocessInput1", bloom.unwrap_or(&black), &self.linear)
-            .tex("EyeAdaptation", &eye)
+            .tex("EyeAdaptation", eye)
             .ts("ColorGradingLUT", &lut, &self.linear)
             .ts("BloomDirtMask", &black, &self.linear)
             .c("ViewportSize", &[w, h, 1.0 / w, 1.0 / h])
@@ -674,7 +674,8 @@ impl Post {
             .c("PostprocessInput1Size", &[w, h, 1.0 / w, 1.0 / h])
             .c("ColorScale0", &[tint.x, tint.y, tint.z, 0.0])
             .c("ColorScale1", &[bloom_i, bloom_i, bloom_i, 0.0])
-            .c("InverseGamma", &[1.0 / 2.2, 2.2 / 2.2])
+            // (1 / DisplayGamma, 2.2 / DisplayGamma) with gamma 2.2
+            .c("InverseGamma", &[1.0 / 2.2, 1.0])
             .c(
                 "VignetteColorIntensity",
                 &[vc.x, vc.y, vc.z, s.f("VignetteIntensity")],

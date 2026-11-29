@@ -9,6 +9,7 @@ pub mod post;
 pub mod program;
 pub mod shadows;
 pub mod tess;
+pub mod bloom;
 pub mod ublayout;
 pub mod view;
 
@@ -798,6 +799,7 @@ impl Renderer {
             });
             items.push((d, pipe, groups, slot));
         }
+        self.tess.flush(enc);
         let views: Vec<wgpu::TextureView> = std::iter::once(&t.scene_color)
             .chain(t.gbuffer.iter())
             .map(|x| x.create_view(&Default::default()))

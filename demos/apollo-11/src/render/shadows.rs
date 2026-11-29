@@ -318,6 +318,7 @@ impl Renderer {
             });
             items.push((d, pipe, groups, slot));
         }
+        self.tess.flush(enc);
         let dv = st.depth.create_view(&Default::default());
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ShadowDepths"),

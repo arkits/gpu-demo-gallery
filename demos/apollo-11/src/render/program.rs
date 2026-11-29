@@ -145,6 +145,23 @@ pub fn entries(s: Option<&Stage>, vis: wgpu::ShaderStages) -> Vec<wgpu::BindGrou
             count: None,
         });
     }
+    for &(slot, fmt, dim) in &s.reflect.storage_textures {
+        out.push(wgpu::BindGroupLayoutEntry {
+            binding: wgsl::UAV_BASE + slot,
+            visibility: vis,
+            ty: B::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: storage_format(fmt),
+                view_dimension: match dim {
+                    2 => wgpu::TextureViewDimension::D1,
+                    4 => wgpu::TextureViewDimension::D2Array,
+                    5 => wgpu::TextureViewDimension::D3,
+                    _ => wgpu::TextureViewDimension::D2,
+                },
+            },
+            count: None,
+        });
+    }
     for &(slot, _) in &s.reflect.uavs {
         out.push(wgpu::BindGroupLayoutEntry {
             binding: wgsl::UAV_BASE + slot,
@@ -158,6 +175,51 @@ pub fn entries(s: Option<&Stage>, vis: wgpu::ShaderStages) -> Vec<wgpu::BindGrou
         });
     }
     out
+}
+
+/// wgpu format of a WGSL storage texel format name.
+pub fn storage_format(f: &str) -> wgpu::TextureFormat {
+    use wgpu::TextureFormat as T;
+    match f {
+        "rgba32float" => T::Rgba32Float,
+        "r32float" => T::R32Float,
+        "r32uint" => T::R32Uint,
+        "rgba8unorm" => T::Rgba8Unorm,
+        "rgba32uint" => T::Rgba32Uint,
+        _ => T::Rgba16Float,
+    }
+}
+
+/// A compute shader (CS) and its pipeline; resources in group 0.
+pub struct ComputeProgram {
+    pub cs: Stage,
+    pub group: wgpu::BindGroupLayout,
+    pub pipeline: wgpu::ComputePipeline,
+}
+
+impl ComputeProgram {
+    pub fn new(gpu: &Gpu, label: &str, cs: &[u8], link: &Link) -> Result<ComputeProgram, String> {
+        let sh = dxbc::parse(cs).map_err(|e| format!("{label}: {e}"))?;
+        let cs = stage(gpu, label, cs, &sh, Mode::Compute, link)?;
+        let group = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(label),
+            entries: &entries(Some(&cs), wgpu::ShaderStages::COMPUTE),
+        });
+        let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(&group)],
+            immediate_size: 0,
+        });
+        let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            module: &cs.module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        Ok(ComputeProgram { cs, group, pipeline })
+    }
 }
 
 /// D3D11-style fixed-function state for one draw.
@@ -310,6 +372,7 @@ impl Program {
             hcp: if has_cp_phase { sig_layout(&hsh.osgn) } else { Default::default() },
             in_cps,
             out_cps,
+            uav_formats: Vec::new(),
         };
         let vs_buf = stage(gpu, label, vs, &vsh, Mode::VertexToBuffer, &link)?;
         let hs = stage(gpu, label, hs, &hsh, Mode::Hull, &link)?;
