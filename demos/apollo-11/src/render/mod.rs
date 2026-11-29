@@ -23,6 +23,8 @@ use program::{PipeKey, Program, States};
 pub const SCENE_COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const GBUFFER_A: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
 pub const GBUFFER_8: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// GBufferC (base colour) is created with TexCreate_SRGB (0x10810a0).
+pub const GBUFFER_C: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32FloatStencil8;
 
 pub struct GpuMesh {
@@ -88,7 +90,7 @@ impl Targets {
             gbuffer: vec![
                 mk("GBufferA", GBUFFER_A),
                 mk("GBufferB", GBUFFER_8),
-                mk("GBufferC", GBUFFER_8),
+                mk("GBufferC", GBUFFER_C),
                 mk("GBufferD", GBUFFER_8),
                 mk("GBufferE", GBUFFER_8),
             ],
@@ -580,7 +582,7 @@ impl Renderer {
                     SCENE_COLOR,
                     GBUFFER_A,
                     GBUFFER_8,
-                    GBUFFER_8,
+                    GBUFFER_C,
                     GBUFFER_8,
                     GBUFFER_8,
                 ],
