@@ -5,7 +5,7 @@
 struct Globals {
     view_proj: mat4x4<f32>,
     eye: vec4<f32>,
-    // .x wing_opacity.
+    // .x wing_opacity, .y wireframe.
     misc: vec4<f32>,
 }
 
@@ -55,6 +55,12 @@ struct V2F {
     @location(2) tangent: vec3<f32>,
     @location(3) binormal: vec3<f32>,
     @location(4) tex: vec2<f32>,
+    @location(5) bary: vec3<f32>,
+}
+
+fn corner(vid: u32) -> vec3<f32> {
+    let k = vid % 3u;
+    return vec3<f32>(f32(k == 0u), f32(k == 1u), f32(k == 2u));
 }
 
 fn vec_mul(m: mat4x4<f32>, v: vec3<f32>) -> vec3<f32> {
@@ -65,7 +71,7 @@ fn ortho_normalize(i: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
     return normalize(i - dot(i, base) * base);
 }
 
-fn body(a: Body, skin: mat4x4<f32>, inst: u32) -> V2F {
+fn body(a: Body, skin: mat4x4<f32>, inst: u32, vid: u32) -> V2F {
     let n_index = remap[inst];
     let m = model_mat[n_index];
     var world = skin * vec4<f32>(a.pos, 1.0);
@@ -84,6 +90,7 @@ fn body(a: Body, skin: mat4x4<f32>, inst: u32) -> V2F {
     o.tangent = wt;
     o.binormal = wb;
     o.tex = a.tex;
+    o.bary = corner(vid);
     return o;
 }
 
@@ -92,26 +99,26 @@ fn bone(b: f32) -> u32 {
 }
 
 @vertex
-fn vs_super_lo(a: Body, @builtin(instance_index) inst: u32) -> V2F {
-    return body(a, skin1[3], inst);
+fn vs_super_lo(a: Body, @builtin(instance_index) inst: u32, @builtin(vertex_index) vid: u32) -> V2F {
+    return body(a, skin1[3], inst, vid);
 }
 
 @vertex
-fn vs_lo(a: Body, @builtin(instance_index) inst: u32) -> V2F {
+fn vs_lo(a: Body, @builtin(instance_index) inst: u32, @builtin(vertex_index) vid: u32) -> V2F {
     let c = 1.0 / (a.weights.x + a.weights.y);
     let skin = a.weights.x * c * skin1[bone(a.bones.x)] + a.weights.y * c * skin1[bone(a.bones.y)];
-    return body(a, skin, inst);
+    return body(a, skin, inst, vid);
 }
 
 @vertex
-fn vs_hi(a: Body, @builtin(instance_index) inst: u32) -> V2F {
+fn vs_hi(a: Body, @builtin(instance_index) inst: u32, @builtin(vertex_index) vid: u32) -> V2F {
     let skin = a.weights.x * skin2[bone(a.bones.x)] + a.weights.y * skin2[bone(a.bones.y)]
         + a.weights.z * skin2[bone(a.bones.z)] + a.weights.w * skin2[bone(a.bones.w)];
-    return body(a, skin, inst);
+    return body(a, skin, inst, vid);
 }
 
 @vertex
-fn vs_wing(a: Wing, @builtin(instance_index) inst: u32) -> V2F {
+fn vs_wing(a: Wing, @builtin(instance_index) inst: u32, @builtin(vertex_index) vid: u32) -> V2F {
     let n_index = remap[inst];
     let k = shape.x;
     let wing = wing_mats[k * 64u + n_index];
@@ -130,6 +137,7 @@ fn vs_wing(a: Wing, @builtin(instance_index) inst: u32) -> V2F {
     o.tangent = wt;
     o.binormal = normalize(cross(wt, wn));
     o.tex = a.tex;
+    o.bary = corner(vid);
     return o;
 }
 
@@ -164,14 +172,27 @@ fn shade(v: V2F, bump: vec2<f32>, sample: vec4<f32>, is_wing: bool) -> vec4<f32>
     return vec4<f32>((diffuse * light + spec_mag * spec) * GLOBAL_COLOR_SCALE, opacity);
 }
 
+// 'w': drawBugsPass in wireframe, as edges of each triangle.
+fn wire_cut(bary: vec3<f32>) -> bool {
+    let w = fwidth(bary);
+    let e = bary / max(w, vec3<f32>(1e-6));
+    return g.misc.y > 0.0 && min(e.x, min(e.y, e.z)) >= 0.5;
+}
+
 @fragment
 fn fs_body(v: V2F) -> @location(0) vec4<f32> {
+    if wire_cut(v.bary) {
+        discard;
+    }
     let bump = (textureSample(bump_tex, linear_clamp, v.tex).xy * 2.0 - 1.0) * 2.3;
     return shade(v, bump, textureSample(color_tex, linear_clamp, v.tex), false);
 }
 
 @fragment
 fn fs_wing(v: V2F) -> @location(0) vec4<f32> {
+    if wire_cut(v.bary) {
+        discard;
+    }
     let bump = (textureSample(bump_tex, aniso, v.tex).xy * 2.0 - 1.0) * 9.0;
     return shade(v, bump, textureSample(color_tex, aniso, v.tex), true);
 }

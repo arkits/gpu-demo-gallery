@@ -41,7 +41,6 @@ struct Globals {
 
 struct Mesh {
     vb: wgpu::Buffer,
-    ib: wgpu::Buffer,
     count: u32,
 }
 
@@ -153,16 +152,17 @@ fn mesh(gpu: &Gpu, n: &Node, body: bool) -> Result<Mesh, Error> {
     if idx.iter().any(|&i| i as usize >= verts) {
         return Err(format!("{}: index out of range", n.name).into());
     }
+    // Unindexed, so each triangle knows its corners for the wireframe.
+    let stride = if body { 19 } else { 11 };
+    let flat: Vec<f32> = idx
+        .iter()
+        .flat_map(|&i| v[i as usize * stride..(i as usize + 1) * stride].to_vec())
+        .collect();
     Ok(Mesh {
         vb: gpu.buffer_init(
             &n.name,
-            bytemuck::cast_slice(&v),
+            bytemuck::cast_slice(&flat),
             wgpu::BufferUsages::VERTEX,
-        ),
-        ib: gpu.buffer_init(
-            &n.name,
-            bytemuck::cast_slice(&idx),
-            wgpu::BufferUsages::INDEX,
         ),
         count: idx.len() as u32,
     })
@@ -908,12 +908,13 @@ impl Bugs {
         view_proj: Mat4,
         eye: glam::Vec3,
         wing_opacity: f32,
+        wireframe: bool,
     ) {
         let q = &gpu.queue;
         let g = Globals {
             view_proj: mat(&view_proj),
             eye: [eye.x, eye.y, eye.z, 0.0],
-            misc: [wing_opacity, 0.0, 0.0, 0.0],
+            misc: [wing_opacity, f32::from(u8::from(wireframe)), 0.0, 0.0],
         };
         q.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         let flat = |ms: &[Mat4]| ms.iter().flat_map(mat).collect::<Vec<f32>>();
@@ -969,9 +970,8 @@ impl Bugs {
             p.set_pipeline(&self.pipes[s.pipe]);
             p.set_bind_group(1, &self.bg1[s.group], &[]);
             p.set_vertex_buffer(0, m.vb.slice(..));
-            p.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
             let base = s.lod as u32 * SLOTS as u32;
-            p.draw_indexed(0..m.count, 0, base..base + n);
+            p.draw(0..m.count, base..base + n);
         }
     }
 }

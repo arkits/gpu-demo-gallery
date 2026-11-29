@@ -479,6 +479,7 @@ impl Demo {
                 Event::ClearWaterfalls => {
                     self.water_clear = true;
                     self.emitters.clear();
+                    self.listen.soon();
                 }
                 _ => {}
             }
@@ -584,6 +585,7 @@ impl Demo {
             brightness: self.st.brightness,
             glow_str: 1.0,
             draw_rock: self.st.brightness > 0.0,
+            wireframe: self.st.wireframe,
             rainbow_color: [1.0; 4],
             rainbow_dir: [0.0, 1.0, 0.0],
             overlays: &overlays,
@@ -735,7 +737,8 @@ impl Demo {
         } else {
             0.6
         };
-        self.bugs.set(gpu, &f, vp, c.eye(), opacity);
+        self.bugs
+            .set(gpu, &f, vp, c.eye(), opacity, self.st.wireframe);
         // The insects hush when the water is loud (last frame's level).
         let w = f64::from(self.water_level);
         let b = f64::from(self.st.brightness);

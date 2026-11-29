@@ -100,6 +100,8 @@ pub struct FrameIn<'a> {
     pub brightness: f32,
     pub glow_str: f32,
     pub draw_rock: bool,
+    /// 'w' (0x40f630).
+    pub wireframe: bool,
     pub rainbow_color: [f32; 4],
     pub rainbow_dir: [f32; 3],
     pub overlays: &'a [(OverlayKind, Overlay)],
@@ -892,7 +894,13 @@ impl Renderer {
             planar_scales: [f.planar[0], f.planar[1], f.planar[2], 1.0],
             bump_scales: [f.bump[0], f.bump[1], f.bump[2], 1.0],
             disp_scales: [f.disp[0], f.disp[1], f.disp[2], 1.0],
-            misc: [f.mip_bias, 0.0, 0.0, 0.0],
+            // Wireframe: rock.vsh's zbias of -1e-5 (0x40f630).
+            misc: [
+                f.mip_bias,
+                if f.wireframe { -1.0e-5 } else { 0.0 },
+                f32::from(u8::from(f.wireframe)),
+                0.0,
+            ],
         };
         gpu.queue
             .write_buffer(&self.rock_draw_buf, 0, bytemuck::bytes_of(&rd));

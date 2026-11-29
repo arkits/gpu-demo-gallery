@@ -125,6 +125,11 @@ impl Listen {
         }
     }
 
+    /// 'z' (and clearing the waterfalls): listen again on the next frame.
+    pub fn soon(&mut self) {
+        self.last = -99999.0;
+    }
+
     /// One frame of 0x415c40's listening, before the water draws. `t` is the
     /// animation time, `slot_y` the world height held by each volume slice.
     pub fn frame(&mut self, t: f64, eye: Vec3, slot_y: &[f32], height: f32) -> Heard {

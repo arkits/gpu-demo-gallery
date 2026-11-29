@@ -36,7 +36,7 @@ struct RockDraw {
     planar_scales: vec4<f32>,
     bump_scales: vec4<f32>,
     disp_scales: vec4<f32>,
-    // .x anisotropy-sampler mip bias (args), .y zbias.
+    // .x anisotropy-sampler mip bias (args), .y zbias, .z wireframe.
     misc: vec4<f32>,
 }
 
@@ -84,6 +84,8 @@ struct V2F {
     @location(0) normal: vec3<f32>,
     @location(1) ws_fog: vec4<f32>,
     @location(2) noise_ambo: vec4<f32>,
+    // Barycentric corner weights, for the wireframe.
+    @location(3) bary: vec3<f32>,
 }
 
 fn gen_fog(p: vec3<f32>, eye: vec3<f32>) -> f32 {
@@ -108,8 +110,10 @@ fn apply_fog(color: vec3<f32>, fog: f32) -> vec3<f32> {
 }
 
 @vertex
-fn vs_rock(a: VIn) -> V2F {
+fn vs_rock(a: VIn, @builtin(vertex_index) vid: u32) -> V2F {
     var o: V2F;
+    let k = vid % 3u;
+    o.bary = vec3<f32>(f32(k == 0u), f32(k == 1u), f32(k == 2u));
     let wc = vec4<f32>(a.pos_ambo.xyz, 1.0);
     var pc = rd.view_proj * wc;
     pc.z += pc.w * rd.misc.y;
@@ -198,8 +202,25 @@ fn lichen_sample(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
     return textureSampleBias(t, aniso, uv, rd.misc.x);
 }
 
+// 'w' draws the rock as lines over the black depth pass: Direct3D's wireframe
+// fill, which WebGPU lacks, kept to the pixels along each triangle's edges.
+fn on_edge(bary: vec3<f32>) -> bool {
+    let w = fwidth(bary);
+    let e = bary / max(w, vec3<f32>(1e-6));
+    // Half a pixel each side: one pixel along shared edges.
+    return min(e.x, min(e.y, e.z)) < 0.5;
+}
+
 @fragment
 fn fs_rock(v: V2F) -> @location(0) vec4<f32> {
+    let edge = on_edge(v.bary);
+    if rd.misc.z > 0.0 && !edge {
+        discard;
+    }
+    return shade_rock(v);
+}
+
+fn shade_rock(v: V2F) -> vec4<f32> {
     let ao_scale = 1.0;
     let uvw = ws_to_uvw(rock, v.ws_fog.xyz);
     let wet_sample = wetness(uvw);
