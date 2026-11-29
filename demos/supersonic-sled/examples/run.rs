@@ -27,10 +27,14 @@ fn main() {
     let secs: f64 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(5.0);
     let preset: usize = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
     let (w, h) = (1280u32, 720u32);
-    let fs = DirFs::new(std::path::Path::new(concat!(
+    let dfs = DirFs::new(std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/data"
     )));
+    let fs = supersonic_sled::scene::RecordFs {
+        inner: &dfs,
+        seen: Default::default(),
+    };
     let (d, q) = device();
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut demo = Demo::new(&fs, d, q, fmt, (w, h));
@@ -95,4 +99,8 @@ fn main() {
     }
     supersonic_sled::shot::save(&demo.r.device, &demo.r.queue, &target, &out);
     eprintln!("wrote {out}");
+    if let Ok(p) = std::env::var("RECORD") {
+        let list: Vec<String> = fs.seen.lock().unwrap().iter().cloned().collect();
+        std::fs::write(p, list.join("\n")).unwrap();
+    }
 }

@@ -20,6 +20,9 @@ pub enum Key {
     Char(char),
 }
 
+/// Files read after start-up (sounds, menus) that the content pack must carry.
+pub const EXTRA_FILES: &[&str] = &[];
+
 pub struct Demo {
     pub scene: Scene,
     pub sliders: Sliders,

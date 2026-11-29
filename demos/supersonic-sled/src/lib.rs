@@ -8,10 +8,13 @@ pub mod image;
 pub mod native;
 pub mod nma;
 pub mod nmb;
+pub mod pack;
 pub mod render;
 pub mod scene;
 pub mod shader;
 pub mod shot;
 pub mod sim;
 pub mod sliders;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
 pub mod xform;

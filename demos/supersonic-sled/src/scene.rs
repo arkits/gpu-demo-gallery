@@ -499,3 +499,19 @@ pub fn text_mesh(n: &Node) -> nmb::Mesh {
     }
     m
 }
+
+/// Records every path read through it (to build the web content pack).
+pub struct RecordFs<'a> {
+    pub inner: &'a dyn Fs,
+    pub seen: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl Fs for RecordFs<'_> {
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        let r = self.inner.read(path);
+        if r.is_some() {
+            self.seen.lock().unwrap().insert(path.to_ascii_lowercase());
+        }
+        r
+    }
+}

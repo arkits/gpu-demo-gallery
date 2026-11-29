@@ -2155,12 +2155,14 @@ impl Renderer {
                     resource,
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
             let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
             let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(&shape.name),
                 layout,
                 entries: &entries,
             });
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(e) = pollster::block_on(scope.pop()) {
                 let msg = format!("{}: {e}", shape.name);
                 self.warn(msg);
