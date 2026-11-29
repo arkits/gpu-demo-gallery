@@ -71,7 +71,9 @@ fn f32s(v: &[f64]) -> Vec<u8> {
 }
 
 fn u32s(v: &[f64]) -> Vec<u8> {
-    v.iter().flat_map(|x| (*x as i32 as u32).to_le_bytes()).collect()
+    v.iter()
+        .flat_map(|x| (*x as i32 as u32).to_le_bytes())
+        .collect()
 }
 
 pub struct Rock {
@@ -87,7 +89,12 @@ pub struct Rock {
     field_cb: wgpu::Buffer,
     field_jobs: wgpu::Buffer,
     pass_jobs: [wgpu::Buffer; 4],
-    floater_cb: [wgpu::Buffer; 4],
+    // Kept alive: the bind groups hold them.
+    _floater_cb: [wgpu::Buffer; 4],
+    /// One slice of each volume's format. Slices are drawn here and copied
+    /// in: wgpu's WebGPU backend drops `depth_slice`, so a 3D texture cannot
+    /// be drawn into directly in browsers.
+    stage: [wgpu::Texture; 3],
     mc_slices: wgpu::Buffer,
     field_pipe: wgpu::RenderPipeline,
     ambo_pipe: wgpu::RenderPipeline,
@@ -103,36 +110,43 @@ pub struct Rock {
 
 fn shader(gpu: &Gpu, name: &str, parts: &[&str]) -> wgpu::ShaderModule {
     let src: String = parts.concat();
-    gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(name),
-        source: wgpu::ShaderSource::Wgsl(src.into()),
-    })
+    gpu.device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(name),
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        })
 }
 
 pub const COMMON: &str = include_str!("../shaders/common.wgsl");
 
-fn slice_pipeline(gpu: &Gpu, m: &wgpu::ShaderModule, fs: &str, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-    gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(fs),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: m,
-            entry_point: Some("vs_quad"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: m,
-            entry_point: Some(fs),
-            compilation_options: Default::default(),
-            targets: &[Some(format.into())],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+fn slice_pipeline(
+    gpu: &Gpu,
+    m: &wgpu::ShaderModule,
+    fs: &str,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    gpu.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(fs),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: m,
+                entry_point: Some("vs_quad"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: m,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
 }
 
 impl Rock {
@@ -158,7 +172,10 @@ impl Rock {
         ];
         let field_view = field.create_view(&Default::default());
         let ambo_view = ambo.create_view(&Default::default());
-        let fl_views: Vec<_> = floaters.iter().map(|t| t.create_view(&Default::default())).collect();
+        let fl_views: Vec<_> = floaters
+            .iter()
+            .map(|t| t.create_view(&Default::default()))
+            .collect();
 
         // 21500000 bytes per million voxels of the ring, split in thick slices.
         let thick = ring.div_ceil(12) as usize;
@@ -187,14 +204,26 @@ impl Rock {
         let cb = gpu.uniform("g_GlobalRockCB", std::mem::size_of::<RockCB>() as u64);
         let field_cb = gpu.uniform("g_FieldDataCB", 102 * 16);
         let field_jobs = gpu.buffer("field slices", MAX_JOBS * 48, wgpu::BufferUsages::STORAGE);
-        let pass_jobs = std::array::from_fn(|_| gpu.buffer("slices", MAX_JOBS * 16, wgpu::BufferUsages::STORAGE));
-        let floater_cb: [wgpu::Buffer; 4] = std::array::from_fn(|_| gpu.uniform("floater ShaderCB", 16));
+        let pass_jobs = std::array::from_fn(|_| {
+            gpu.buffer("slices", MAX_JOBS * 16, wgpu::BufferUsages::STORAGE)
+        });
+        let floater_cb: [wgpu::Buffer; 4] =
+            std::array::from_fn(|_| gpu.uniform("floater ShaderCB", 16));
         // floater_group_1..3: pass and ray_sign_mult.
-        let fcb = [[0.0f32, 1.0, 1.0, 1.0], [0.0, 1.0, 1.0, 1.0], [1.0, -1.0, -1.0, -1.0], [2.0, 1.0, 1.0, -1.0]];
+        let fcb = [
+            [0.0f32, 1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0, 1.0],
+            [1.0, -1.0, -1.0, -1.0],
+            [2.0, 1.0, 1.0, -1.0],
+        ];
         for (b, v) in floater_cb.iter().zip(fcb) {
             gpu.queue.write_buffer(b, 0, bytemuck::cast_slice(&v));
         }
-        let mc_slices = gpu.buffer("rock_thickSliceInfo", 16 * MAX_JOBS, wgpu::BufferUsages::STORAGE);
+        let mc_slices = gpu.buffer(
+            "rock_thickSliceInfo",
+            16 * MAX_JOBS,
+            wgpu::BufferUsages::STORAGE,
+        );
 
         // Look-up tables from sceneBS.nma.
         let c = |cb: &str, p: &str| nma_constants(scene, cb, p);
@@ -208,7 +237,14 @@ impl Rock {
         }
         let ambo_lut = gpu.buffer_init("g_ambo_lut", &ambo_lut, wgpu::BufferUsages::UNIFORM);
         let mut mc_lut = u32s(&c("g_mc_lut", "case_to_numpolys")?);
-        for p in ["cornerAmask0123", "cornerAmask4567", "cornerBmask0123", "cornerBmask4567", "vec_start", "vec_dir"] {
+        for p in [
+            "cornerAmask0123",
+            "cornerAmask4567",
+            "cornerBmask0123",
+            "cornerBmask4567",
+            "vec_start",
+            "vec_dir",
+        ] {
             mc_lut.extend(f32s(&c("g_mc_lut", p)?));
         }
         if mc_lut.len() != (256 + 72) * 16 {
@@ -221,25 +257,33 @@ impl Rock {
         }
         let tri = gpu.buffer_init("g_mc_lut2", &tri, wgpu::BufferUsages::STORAGE);
 
-        let field_mod = shader(gpu, "field", &[COMMON, include_str!("../shaders/field.wgsl")]);
+        let field_mod = shader(
+            gpu,
+            "field",
+            &[COMMON, include_str!("../shaders/field.wgsl")],
+        );
         let ambo_mod = shader(gpu, "ambo", &[COMMON, include_str!("../shaders/ambo.wgsl")]);
         let mc_mod = shader(gpu, "mc", &[COMMON, include_str!("../shaders/mc.wgsl")]);
         let field_pipe = slice_pipeline(gpu, &field_mod, "fs_field", FIELD_FORMAT);
         let ambo_pipe = slice_pipeline(gpu, &ambo_mod, "fs_ambo", AMBO_FORMAT);
         let floater_start_pipe = slice_pipeline(gpu, &ambo_mod, "fs_floater_start", FLOATER_FORMAT);
         let floater_max_pipe = slice_pipeline(gpu, &ambo_mod, "fs_floater_max", FLOATER_FORMAT);
-        let mc_pipe = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("mc"),
-            layout: None,
-            module: &mc_mod,
-            entry_point: Some("cs_mc"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let mc_pipe = gpu
+            .device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("mc"),
+                layout: None,
+                module: &mc_mod,
+                entry_point: Some("cs_mc"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
 
         use wgpu::BindingResource as R;
         fn entries(list: Vec<(u32, wgpu::BindingResource)>) -> Vec<wgpu::BindGroupEntry> {
-            list.into_iter().map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource }).collect()
+            list.into_iter()
+                .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+                .collect()
         }
         let field_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("field"),
@@ -316,7 +360,10 @@ impl Rock {
             field_cb,
             field_jobs,
             pass_jobs,
-            floater_cb,
+            _floater_cb: floater_cb,
+            stage: [FIELD_FORMAT, AMBO_FORMAT, FLOATER_FORMAT].map(|f| {
+                gpu.target_dim("slice", [grid, grid, 1], f, 1, wgpu::TextureDimension::D2)
+            }),
             mc_slices,
             field_pipe,
             ambo_pipe,
@@ -333,7 +380,8 @@ impl Rock {
 
     pub fn set_field(&self, gpu: &Gpu, f: &Field) {
         let c = f.constants();
-        gpu.queue.write_buffer(&self.field_cb, 0, bytemuck::cast_slice(&c));
+        gpu.queue
+            .write_buffer(&self.field_cb, 0, bytemuck::cast_slice(&c));
     }
 
     /// Records this frame's building, in the scene's pass order: field, ambient
@@ -344,63 +392,87 @@ impl Rock {
             .iter()
             .flat_map(|j| {
                 let p = j.pillars;
-                [j.ypos, 0.0, 0.0, 0.0, p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1], p[3][0], p[3][1]]
+                [
+                    j.ypos, 0.0, 0.0, 0.0, p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1],
+                    p[3][0], p[3][1],
+                ]
             })
             .collect();
         if !jobs.is_empty() {
-            gpu.queue.write_buffer(&self.field_jobs, 0, bytemuck::cast_slice(&jobs));
+            gpu.queue
+                .write_buffer(&self.field_jobs, 0, bytemuck::cast_slice(&jobs));
         }
         for (k, list) in w.passes.iter().enumerate() {
             let ys: Vec<f32> = list.iter().flat_map(|j| [j.ypos, 0.0, 0.0, 0.0]).collect();
             if !ys.is_empty() {
-                gpu.queue.write_buffer(&self.pass_jobs[k], 0, bytemuck::cast_slice(&ys));
+                gpu.queue
+                    .write_buffer(&self.pass_jobs[k], 0, bytemuck::cast_slice(&ys));
             }
         }
         let slice_pass = |enc: &mut wgpu::CommandEncoder,
                           tex: &wgpu::Texture,
+                          stage: &wgpu::Texture,
                           pipe: &wgpu::RenderPipeline,
                           bg: &wgpu::BindGroup,
                           rt: u32,
                           inst: u32| {
-            let view = tex.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D3),
-                ..Default::default()
-            });
+            let view = stage.create_view(&Default::default());
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
-                    depth_slice: Some(rt),
+                    depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    // Every texel is written.
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 ..Default::default()
             });
             p.set_pipeline(pipe);
             p.set_bind_group(0, bg, &[]);
             p.draw(0..3, inst..inst + 1);
+            drop(p);
+            let mut to = tex.as_image_copy();
+            to.origin.z = rt;
+            enc.copy_texture_to_texture(stage.as_image_copy(), to, stage.size());
         };
         for (i, j) in w.field.iter().enumerate() {
-            slice_pass(enc, &self.field, &self.field_pipe, &self.field_bg, j.rt, i as u32);
+            slice_pass(
+                enc,
+                &self.field,
+                &self.stage[0],
+                &self.field_pipe,
+                &self.field_bg,
+                j.rt,
+                i as u32,
+            );
         }
         for (k, list) in w.passes.iter().enumerate() {
-            let (tex, pipe) = match k {
-                0 => (&self.ambo, &self.ambo_pipe),
-                1 => (&self.floaters[0], &self.floater_start_pipe),
-                2 => (&self.floaters[1], &self.floater_max_pipe),
-                _ => (&self.floaters[2], &self.floater_max_pipe),
+            let (tex, stage, pipe) = match k {
+                0 => (&self.ambo, &self.stage[1], &self.ambo_pipe),
+                1 => (&self.floaters[0], &self.stage[2], &self.floater_start_pipe),
+                2 => (&self.floaters[1], &self.stage[2], &self.floater_max_pipe),
+                _ => (&self.floaters[2], &self.stage[2], &self.floater_max_pipe),
             };
             for (i, j) in list.iter().enumerate() {
-                slice_pass(enc, tex, pipe, &self.pass_bg[k], j.rt, i as u32);
+                slice_pass(enc, tex, stage, pipe, &self.pass_bg[k], j.rt, i as u32);
             }
         }
         if let Some((t, fresh)) = w.thick {
             if fresh {
                 enc.clear_buffer(&self.args[t], 0, Some(4));
             }
-            let v: Vec<f32> = w.rock.iter().flat_map(|r| [r.y0, r.y1, self.capacity as f32, 0.0]).collect();
+            let v: Vec<f32> = w
+                .rock
+                .iter()
+                .flat_map(|r| [r.y0, r.y1, self.capacity as f32, 0.0])
+                .collect();
             if !v.is_empty() {
-                gpu.queue.write_buffer(&self.mc_slices, 0, bytemuck::cast_slice(&v));
+                gpu.queue
+                    .write_buffer(&self.mc_slices, 0, bytemuck::cast_slice(&v));
                 // One layer of workgroups per thin slice.
                 let groups = (self.grid - 1).div_ceil(8);
                 let mut p = enc.begin_compute_pass(&Default::default());

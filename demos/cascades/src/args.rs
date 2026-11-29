@@ -134,7 +134,7 @@ impl Args {
     /// The volume sizes 0x409b50 derives: grid (multiple of 16, 24..192),
     /// MC ring, and volume depth.
     pub fn sizes(&self) -> (i32, i32, i32) {
-        let g = ((self.grid & 0xfff0).min(0xc0)).max(0x18);
+        let g = (self.grid & 0xfff0).clamp(0x18, 0xc0);
         let ring = ((g as f32 * self.vert_mult) as i32) & 0xfff0;
         let mut depth = (ring + 0x39) & 0xfff0;
         let mut ring = ring;

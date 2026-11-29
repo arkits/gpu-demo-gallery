@@ -10,7 +10,7 @@ const [, , url, out, command, gpu = "webgpu", moment = "0:"] = process.argv;
 mkdirSync(out, { recursive: true });
 const flags = {
   webgpu: ["--enable-unsafe-webgpu"],
-  webgl: [],
+
 }[gpu];
 if (!flags) throw new Error(`unknown gpu ${gpu}`);
 const problems = [];
@@ -27,7 +27,9 @@ const uses = () => page.evaluate(() => {
   const c = document.getElementById("view");
   return c.getContext("webgpu") ? "webgpu" : c.getContext("webgl2") ? "webgl" : "nothing";
 });
-page.on("console", (m) => m.type() === "error" && check(false, `console: ${m.text().slice(0, 300)}`));
+// Chrome reports WebGPU validation errors as warnings.
+const bad = (m) => m.type() === "error" || (m.type() === "warning" && /Invalid|While (encoding|calling|validating)/.test(m.text()));
+page.on("console", (m) => bad(m) && check(false, `console: ${m.text().slice(0, 300)}`));
 page.on("pageerror", (e) => check(false, `page: ${String(e).slice(0, 300)}`));
 const shot = (name) => page.screenshot({ path: `${out}/${gpu}-${name}.png` });
 const frames = (ms) => page.evaluate((ms) => new Promise((done) => {

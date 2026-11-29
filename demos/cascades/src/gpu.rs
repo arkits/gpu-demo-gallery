@@ -45,11 +45,12 @@ impl Gpu {
     pub fn buffer_init(&self, label: &str, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
         let mut d = data.to_vec();
         d.resize(d.len().max(16).next_multiple_of(16), 0);
-        self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: &d,
-            usage: usage | wgpu::BufferUsages::COPY_DST,
-        })
+        self.device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: &d,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+            })
     }
 
     pub fn uniform(&self, label: &str, size: u64) -> wgpu::Buffer {
@@ -64,7 +65,11 @@ impl Gpu {
         };
         let t = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
-            size: wgpu::Extent3d { width: img.width, height: img.height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: img.width,
+                height: img.height,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: img.levels.len() as u32,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -87,7 +92,11 @@ impl Gpu {
                     bytes_per_row: Some(w * img.kind.bytes() as u32),
                     rows_per_image: Some(h),
                 },
-                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
             );
         }
         t
@@ -101,7 +110,11 @@ impl Gpu {
         let [w, h, d] = v.size;
         let t = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: d },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: d,
+            },
             mip_level_count: v.levels.len() as u32,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
@@ -124,7 +137,11 @@ impl Gpu {
                     bytes_per_row: Some(lw * v.texel),
                     rows_per_image: Some(lh),
                 },
-                wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: ld },
+                wgpu::Extent3d {
+                    width: lw,
+                    height: lh,
+                    depth_or_array_layers: ld,
+                },
             );
         }
         t
@@ -139,7 +156,12 @@ impl Gpu {
         let s = fw;
         let px = |x: u32, y: u32| {
             let o = ((y * img.width + x) * 4) as usize;
-            [img.levels[0][o], img.levels[0][o + 1], img.levels[0][o + 2], img.levels[0][o + 3]]
+            [
+                img.levels[0][o],
+                img.levels[0][o + 1],
+                img.levels[0][o + 2],
+                img.levels[0][o + 3],
+            ]
         };
         let face = |f: usize| -> Vec<u8> {
             let mut out = Vec::with_capacity((s * s * 4) as usize);
@@ -161,7 +183,11 @@ impl Gpu {
         };
         let t = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
-            size: wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 6 },
+            size: wgpu::Extent3d {
+                width: s,
+                height: s,
+                depth_or_array_layers: 6,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -174,18 +200,36 @@ impl Gpu {
                 wgpu::TexelCopyTextureInfo {
                     texture: &t,
                     mip_level: 0,
-                    origin: wgpu::Origin3d { x: 0, y: 0, z: f as u32 },
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: f as u32,
+                    },
                     aspect: wgpu::TextureAspect::All,
                 },
                 &face(f),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(s * 4), rows_per_image: Some(s) },
-                wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 1 },
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(s * 4),
+                    rows_per_image: Some(s),
+                },
+                wgpu::Extent3d {
+                    width: s,
+                    height: s,
+                    depth_or_array_layers: 1,
+                },
             );
         }
         t
     }
 
-    pub fn target(&self, label: &str, size: [u32; 3], format: wgpu::TextureFormat, samples: u32) -> wgpu::Texture {
+    pub fn target(
+        &self,
+        label: &str,
+        size: [u32; 3],
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> wgpu::Texture {
         let dimension = if size[2] > 1 && format != wgpu::TextureFormat::Rgba16Float {
             wgpu::TextureDimension::D3
         } else {
@@ -202,13 +246,19 @@ impl Gpu {
         samples: u32,
         dimension: wgpu::TextureDimension,
     ) -> wgpu::Texture {
-        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST;
         if samples == 1 {
             usage |= wgpu::TextureUsages::TEXTURE_BINDING;
         }
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
-            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] },
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: size[2],
+            },
             mip_level_count: 1,
             sample_count: samples,
             dimension,

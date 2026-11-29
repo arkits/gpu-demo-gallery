@@ -43,7 +43,8 @@ impl Player {
         config.format = plain.unwrap_or(config.format);
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let demo = Demo::new(&gpu, &files, config.format)?;
+        let mut demo = Demo::new(&gpu, &files, config.format)?;
+        demo.seed_clock(clock_ms());
         let mut player = Self {
             gpu,
             demo,
@@ -61,7 +62,11 @@ impl Player {
     fn warm_up(&mut self) {
         let t = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
-            size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -71,7 +76,9 @@ impl Player {
         });
         self.draw(&t.create_view(&Default::default()), (64, 64));
         let done = self.ready.clone();
-        self.gpu.queue.on_submitted_work_done(move || done.store(true, Ordering::Release));
+        self.gpu
+            .queue
+            .on_submitted_work_done(move || done.store(true, Ordering::Release));
     }
 
     /// True once the GPU has compiled everything. Poll before starting.
@@ -117,7 +124,11 @@ impl Player {
         let (w, h) = (self.config.width, self.config.height);
         let t = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -135,5 +146,18 @@ impl Player {
             self.error = Some(e.to_string());
         }
         self.gpu.queue.submit([enc.finish()]);
+    }
+}
+
+/// Milliseconds of the wall clock, for seeding.
+fn clock_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        t.map_or(0, |d| d.as_millis() as u64)
     }
 }

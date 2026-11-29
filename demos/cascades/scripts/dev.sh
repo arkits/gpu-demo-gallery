@@ -1,31 +1,28 @@
 #!/bin/sh
 # Development and testing in one place. Nothing here opens a window except
-# `run` and `open`. Needs the demo's files in data/, or CLEAR_SAILING_DATA.
+# `run` and `open`. Needs the demo's files in data/, or CASCADES_DATA.
 #
 #   scripts/dev.sh run [args]        build and open the native player in front
 #   scripts/dev.sh open              build and open the macOS app
 #   scripts/dev.sh web [port]        build and serve the browser version (8080)
 #   scripts/dev.sh check             format, lints (native and wasm) and tests
-#   scripts/dev.sh shot T KEYS [out] render the moment T after pressing KEYS
+#   scripts/dev.sh shot PRESET N [out] render preset (or "random") after N frames
 #   scripts/dev.sh smoke [secs]      run the native player in a hidden window
-#   scripts/dev.sh webtest           drive the browser version (WebGPU and WebGL2)
-#   scripts/dev.sh compare           same frames natively, in WebGPU and in WebGL2
+#   scripts/dev.sh webtest           drive the browser version (WebGPU)
 #   scripts/dev.sh package           macOS app and Windows exe
-#   scripts/dev.sh all               check, smoke, webtest, compare
+#   scripts/dev.sh all               check, smoke, webtest
 set -eu
 cd "$(dirname "$0")/.."
-CLEAR_SAILING_DATA=${CLEAR_SAILING_DATA:-$PWD/data}
-export CLEAR_SAILING_DATA
+CASCADES_DATA=${CASCADES_DATA:-$PWD/data}
+export CASCADES_DATA
 OUT=target/devtest
 PORT=8135
 mkdir -p "$OUT"
-# Seconds and keys of the moments that `compare` looks at.
-STILLS="1: 4: 8:f 20:h"
 
 need_data() {
-  [ -d "$CLEAR_SAILING_DATA" ] || { echo "demo not found: $CLEAR_SAILING_DATA" >&2; exit 1; }
+  [ -d "$CASCADES_DATA" ] || { echo "demo not found: $CASCADES_DATA" >&2; exit 1; }
 }
-shot() { cargo run -q --release --example shot -- "$CLEAR_SAILING_DATA" "$@"; }
+shot() { cargo run -q --release --example shot -- "$CASCADES_DATA" "$@"; }
 # Installs the browser driver under target/, not globally; uses installed Chrome.
 driver() {
   if [ ! -d target/tools/webtest/node_modules/playwright-core ]; then
@@ -62,9 +59,9 @@ build_web() {
 command=${1:-help}
 [ $# -eq 0 ] || shift
 case $command in
-run) need_data; exec cargo run -q --release -- "$@" "$CLEAR_SAILING_DATA" ;;
+run) need_data; exec cargo run -q --release -- "$@" "$CASCADES_DATA" ;;
 open) sh scripts/package-macos.sh >"$OUT/package.log" 2>&1 || { cat "$OUT/package.log"; exit 1; }
-  open "dist/Clear Sailing.app" ;;
+  open "dist/Cascades.app" ;;
 web) need_data; build_web; exec python3 scripts/serve.py "${1:-8080}" ;;
 check)
   need_data
@@ -73,24 +70,16 @@ check)
   cargo clippy -q --lib --target wasm32-unknown-unknown -- -D warnings
   cargo test -q --release
   ;;
-shot) need_data; shot "$1" "${2:-}" "${3:-$OUT/shot.png}" ;;
+shot) need_data; shot "$1" "$2" "${3:-$OUT/shot.png}" ;;
 smoke)
   need_data
-  cargo build -q --release --bin clear-sailing
-  target/release/clear-sailing --smoke "${1:-5}" "$CLEAR_SAILING_DATA" | tee "$OUT/smoke.log"
+  cargo build -q --release --bin cascades
+  target/release/cascades --smoke "${1:-5}" "$CASCADES_DATA" | tee "$OUT/smoke.log"
   # A hidden window cannot present, so frames are drawn offscreen.
   grep -q '^frames [1-9][0-9]' "$OUT/smoke.log"
   ;;
-webtest) need_data; driver; build_web; browser "show webgpu" "show webgl" ;;
-compare)
-  need_data; driver; build_web
-  for s in $STILLS; do
-    shot "${s%%:*}" "${s#*:}" "$OUT/native-still.png" >/dev/null
-    browser "still webgpu $s" "still webgl $s"
-    python3 tools/compare_png.py --max-mean 1.5 "$OUT/native-still.png" "$OUT/webgpu-still.png" "$OUT/webgl-still.png"
-  done
-  ;;
+webtest) need_data; driver; build_web; browser "show webgpu" ;;
 package) sh scripts/package-macos.sh; sh scripts/package-windows.sh ;;
-all) for c in check smoke webtest compare; do echo "== $c"; sh "$0" $c; done; echo "all passed" ;;
+all) for c in check smoke webtest; do echo "== $c"; sh "$0" $c; done; echo "all passed" ;;
 *) sed -n '2,/^set/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
 esac

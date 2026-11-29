@@ -190,10 +190,11 @@ pub struct Renderer {
 
 fn module(gpu: &Gpu, name: &str, parts: &[&str]) -> wgpu::ShaderModule {
     let src: String = parts.concat();
-    gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(name),
-        source: wgpu::ShaderSource::Wgsl(src.into()),
-    })
+    gpu.device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(name),
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -208,27 +209,34 @@ fn pipe(
     samples: u32,
     topology: wgpu::PrimitiveTopology,
 ) -> wgpu::RenderPipeline {
-    gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(fs),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: m,
-            entry_point: Some(vs),
-            compilation_options: Default::default(),
-            buffers,
-        },
-        primitive: wgpu::PrimitiveState { topology, ..Default::default() },
-        depth_stencil: depth,
-        multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
-        fragment: Some(wgpu::FragmentState {
-            module: m,
-            entry_point: Some(fs),
-            compilation_options: Default::default(),
-            targets,
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+    gpu.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(fs),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: m,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers,
+            },
+            primitive: wgpu::PrimitiveState {
+                topology,
+                ..Default::default()
+            },
+            depth_stencil: depth,
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: m,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
 }
 
 pub fn cols(m: Mat4) -> [f32; 16] {
@@ -253,18 +261,27 @@ impl Renderer {
         let lights_buf = gpu.uniform("LightCB", std::mem::size_of::<Lights>() as u64);
         let rock_draw_buf = gpu.uniform("rock ShaderCB", std::mem::size_of::<RockDraw>() as u64);
         let sky_buf = gpu.uniform("bkg ShaderCB", std::mem::size_of::<Sky>() as u64);
-        let cube_bufs: Vec<_> = (0..12).map(|_| gpu.uniform("cube face", std::mem::size_of::<Sky>() as u64)).collect();
-        let post_bufs: Vec<_> = (0..6).map(|_| gpu.uniform("post", std::mem::size_of::<Post>() as u64)).collect();
+        let cube_bufs: Vec<_> = (0..12)
+            .map(|_| gpu.uniform("cube face", std::mem::size_of::<Sky>() as u64))
+            .collect();
+        let post_bufs: Vec<_> = (0..6)
+            .map(|_| gpu.uniform("post", std::mem::size_of::<Post>() as u64))
+            .collect();
         let overlay_bufs: Vec<_> = (0..4).map(|_| gpu.uniform("overlay", 32)).collect();
         let cube = |label, size| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
-                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 6 },
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 6,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba16Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
         };
@@ -308,20 +325,48 @@ impl Renderer {
             )
         });
         use wgpu::BindingResource as R;
-        fn sky_entries<'a>(sl: &'a wgpu::Buffer, li: &'a wgpu::Buffer, buf: &'a wgpu::Buffer) -> Vec<wgpu::BindGroupEntry<'a>> {
+        fn sky_entries<'a>(
+            sl: &'a wgpu::Buffer,
+            li: &'a wgpu::Buffer,
+            buf: &'a wgpu::Buffer,
+        ) -> Vec<wgpu::BindGroupEntry<'a>> {
             vec![
-                wgpu::BindGroupEntry { binding: 0, resource: sl.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: li.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: sl.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: li.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: buf.as_entire_binding(),
+                },
             ]
         }
         let mut e = sky_entries(&sliders_buf, &lights_buf, &sky_buf);
         e.extend([
-            wgpu::BindGroupEntry { binding: 3, resource: R::TextureView(&noise_uncomp[0]) },
-            wgpu::BindGroupEntry { binding: 4, resource: R::TextureView(&noise_uncomp[1]) },
-            wgpu::BindGroupEntry { binding: 5, resource: R::TextureView(&noise_uncomp[2]) },
-            wgpu::BindGroupEntry { binding: 6, resource: R::TextureView(sky_cube) },
-            wgpu::BindGroupEntry { binding: 7, resource: R::Sampler(&s.linear_repeat) },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: R::TextureView(&noise_uncomp[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: R::TextureView(&noise_uncomp[1]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: R::TextureView(&noise_uncomp[2]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: R::TextureView(sky_cube),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: R::Sampler(&s.linear_repeat),
+            },
         ]);
         let sky_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sky"),
@@ -364,11 +409,25 @@ impl Renderer {
             [1.0, -1.0, -1.0],
             [1.0, 1.0, -1.0],
         ];
-        let idx: Vec<u16> = (0..6u16).flat_map(|f| [0, 2, 1, 2, 1, 3].map(|k| f * 4 + k)).collect();
-        let box_vb = gpu.buffer_init("QuadGeomBlurBox", bytemuck::cast_slice(&corners), wgpu::BufferUsages::VERTEX);
-        let box_ib = gpu.buffer_init("QuadGeomBlurBox idx", bytemuck::cast_slice(&idx), wgpu::BufferUsages::INDEX);
+        let idx: Vec<u16> = (0..6u16)
+            .flat_map(|f| [0, 2, 1, 2, 1, 3].map(|k| f * 4 + k))
+            .collect();
+        let box_vb = gpu.buffer_init(
+            "QuadGeomBlurBox",
+            bytemuck::cast_slice(&corners),
+            wgpu::BufferUsages::VERTEX,
+        );
+        let box_ib = gpu.buffer_init(
+            "QuadGeomBlurBox idx",
+            bytemuck::cast_slice(&idx),
+            wgpu::BufferUsages::INDEX,
+        );
 
-        let rock_mod = module(gpu, "rock", &[crate::rock::COMMON, include_str!("../shaders/rock.wgsl")]);
+        let rock_mod = module(
+            gpu,
+            "rock",
+            &[crate::rock::COMMON, include_str!("../shaders/rock.wgsl")],
+        );
         let rock_layout = wgpu::VertexBufferLayout {
             array_stride: VERTEX,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -390,50 +449,98 @@ impl Renderer {
         };
         // _CullDefault: back faces (counter-clockwise front) culled.
         let zfirst_pipe_desc = |vs: &str, fs: &str, dep| {
-            gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(fs),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &rock_mod,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(rock_layout.clone())],
-                },
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: Some(wgpu::Face::Back),
-                    front_face: wgpu::FrontFace::Ccw,
-                    ..Default::default()
-                },
-                depth_stencil: dep,
-                multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
-                fragment: Some(wgpu::FragmentState {
-                    module: &rock_mod,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(rgb_only.clone())],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            gpu.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(fs),
+                    layout: None,
+                    vertex: wgpu::VertexState {
+                        module: &rock_mod,
+                        entry_point: Some(vs),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(rock_layout.clone())],
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: Some(wgpu::Face::Back),
+                        front_face: wgpu::FrontFace::Ccw,
+                        ..Default::default()
+                    },
+                    depth_stencil: dep,
+                    multisample: wgpu::MultisampleState {
+                        count: SAMPLES,
+                        ..Default::default()
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &rock_mod,
+                        entry_point: Some(fs),
+                        compilation_options: Default::default(),
+                        targets: &[Some(rgb_only.clone())],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
         };
-        let zfirst_pipe = zfirst_pipe_desc("vs_zfirst", "fs_zfirst", depth(true, wgpu::CompareFunction::Less));
-        let rock_pipe = zfirst_pipe_desc("vs_rock", "fs_rock", depth(true, wgpu::CompareFunction::LessEqual));
+        let zfirst_pipe = zfirst_pipe_desc(
+            "vs_zfirst",
+            "fs_zfirst",
+            depth(true, wgpu::CompareFunction::Less),
+        );
+        let rock_pipe = zfirst_pipe_desc(
+            "vs_rock",
+            "fs_rock",
+            depth(true, wgpu::CompareFunction::LessEqual),
+        );
         let rock_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rock"),
             layout: &rock_pipe.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: rock.cb.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: sliders_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: lights_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: rock_draw_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: R::TextureView(&noise_uncomp[0]) },
-                wgpu::BindGroupEntry { binding: 5, resource: R::TextureView(&noise_uncomp[1]) },
-                wgpu::BindGroupEntry { binding: 6, resource: R::TextureView(&noise_uncomp[2]) },
-                wgpu::BindGroupEntry { binding: 7, resource: wetness.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 9, resource: R::TextureView(&cube_view(&diffuse_cube)) },
-                wgpu::BindGroupEntry { binding: 10, resource: R::TextureView(&cube_view(&spec_cube)) },
-                wgpu::BindGroupEntry { binding: 11, resource: R::Sampler(&s.linear_repeat) },
-                wgpu::BindGroupEntry { binding: 12, resource: R::Sampler(&s.aniso) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: rock.cb.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: sliders_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: lights_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: rock_draw_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: R::TextureView(&noise_uncomp[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: R::TextureView(&noise_uncomp[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: R::TextureView(&noise_uncomp[2]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wetness.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: R::TextureView(&cube_view(&diffuse_cube)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: R::TextureView(&cube_view(&spec_cube)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: R::Sampler(&s.linear_repeat),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: R::Sampler(&s.aniso),
+                },
             ],
         });
 
@@ -447,10 +554,50 @@ impl Renderer {
             stencil: Default::default(),
             bias: Default::default(),
         });
-        let copy_pipe = pipe(gpu, &post_mod, "vs_full", "fs_copy", &[], &[Some(COLOR_FORMAT.into())], no_depth, SAMPLES, tri);
-        let down_pipe = pipe(gpu, &post_mod, "vs_full", "fs_downsample", &[], &[Some(GLOW_FORMAT.into())], None, 1, tri);
-        let blur_pipe = pipe(gpu, &post_mod, "vs_full", "fs_lineblur", &[], &[Some(GLOW_FORMAT.into())], None, 1, tri);
-        let comp_pipe = pipe(gpu, &post_mod, "vs_full", "fs_composite", &[], &[Some(surface_format.into())], None, 1, tri);
+        let copy_pipe = pipe(
+            gpu,
+            &post_mod,
+            "vs_full",
+            "fs_copy",
+            &[],
+            &[Some(COLOR_FORMAT.into())],
+            no_depth,
+            SAMPLES,
+            tri,
+        );
+        let down_pipe = pipe(
+            gpu,
+            &post_mod,
+            "vs_full",
+            "fs_downsample",
+            &[],
+            &[Some(GLOW_FORMAT.into())],
+            None,
+            1,
+            tri,
+        );
+        let blur_pipe = pipe(
+            gpu,
+            &post_mod,
+            "vs_full",
+            "fs_lineblur",
+            &[],
+            &[Some(GLOW_FORMAT.into())],
+            None,
+            1,
+            tri,
+        );
+        let comp_pipe = pipe(
+            gpu,
+            &post_mod,
+            "vs_full",
+            "fs_composite",
+            &[],
+            &[Some(surface_format.into())],
+            None,
+            1,
+            tri,
+        );
         let alpha = wgpu::ColorTargetState {
             format: surface_format,
             blend: Some(wgpu::BlendState {
@@ -468,19 +615,49 @@ impl Renderer {
             write_mask: wgpu::ColorWrites::ALL,
         };
         let strip = wgpu::PrimitiveTopology::TriangleStrip;
-        let pic_pipe = pipe(gpu, &post_mod, "vs_overlay", "fs_picture", &[], &[Some(alpha.clone())], None, 1, strip);
-        let logo_pipe = pipe(gpu, &post_mod, "vs_overlay", "fs_logo", &[], &[Some(alpha)], None, 1, strip);
+        let pic_pipe = pipe(
+            gpu,
+            &post_mod,
+            "vs_overlay",
+            "fs_picture",
+            &[],
+            &[Some(alpha.clone())],
+            None,
+            1,
+            strip,
+        );
+        let logo_pipe = pipe(
+            gpu,
+            &post_mod,
+            "vs_overlay",
+            "fs_logo",
+            &[],
+            &[Some(alpha)],
+            None,
+            1,
+            strip,
+        );
         let overlay_bgs = overlays
             .iter()
             .enumerate()
             .map(|(i, (k, view, _))| {
-                let p = if *k == OverlayKind::Logo { &logo_pipe } else { &pic_pipe };
+                let p = if *k == OverlayKind::Logo {
+                    &logo_pipe
+                } else {
+                    &pic_pipe
+                };
                 let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("overlay"),
                     layout: &p.get_bind_group_layout(1),
                     entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: overlay_bufs[i].as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: R::TextureView(view) },
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: overlay_bufs[i].as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: R::TextureView(view),
+                        },
                     ],
                 });
                 (*k, bg)
@@ -490,13 +667,19 @@ impl Renderer {
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("overlay sampler"),
                 layout: &p.get_bind_group_layout(0),
-                entries: &[wgpu::BindGroupEntry { binding: 4, resource: R::Sampler(&s.linear_clamp) }],
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: R::Sampler(&s.linear_clamp),
+                }],
             })
         });
         let zfirst_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("zfirst"),
             layout: &zfirst_pipe.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry { binding: 3, resource: rock_draw_buf.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 3,
+                resource: rock_draw_buf.as_entire_binding(),
+            }],
         });
         let spec_view = cube_view(&spec_cube);
         Ok(Self {
@@ -547,10 +730,19 @@ impl Renderer {
             .views
             .iter()
             .enumerate()
-            .map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: R::TextureView(v) })
+            .map(|(i, v)| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: R::TextureView(v),
+            })
             .collect();
-        entries.push(wgpu::BindGroupEntry { binding: 9, resource: R::TextureView(&self.detail[0]) });
-        entries.push(wgpu::BindGroupEntry { binding: 10, resource: R::TextureView(&self.detail[1]) });
+        entries.push(wgpu::BindGroupEntry {
+            binding: 9,
+            resource: R::TextureView(&self.detail[0]),
+        });
+        entries.push(wgpu::BindGroupEntry {
+            binding: 10,
+            resource: R::TextureView(&self.detail[1]),
+        });
         self.rock_bg1 = Some(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("lichens"),
             layout: &self.rock_pipe.get_bind_group_layout(1),
@@ -565,20 +757,51 @@ impl Renderer {
         let t = Targets::new(gpu, size);
         use wgpu::BindingResource as R;
         let v = |t: &wgpu::Texture| t.create_view(&Default::default());
-        let (bkg, color, rainbow, g0, g1) = (v(&t.bkg), v(&t.color), v(&t.rainbow), v(&t.glow[0]), v(&t.glow[1]));
+        let (bkg, color, rainbow, g0, g1) = (
+            v(&t.bkg),
+            v(&t.color),
+            v(&t.rainbow),
+            v(&t.glow[0]),
+            v(&t.glow[1]),
+        );
         let spectrum = &self.spectrum;
         // copy, downsample, blur x4, composite.
         // Auto layouts hold only the bindings an entry point uses.
-        let make = |i: usize, p: &wgpu::RenderPipeline, a: &wgpu::TextureView, b: &wgpu::TextureView, used: &[u32]| {
+        let make = |i: usize,
+                    p: &wgpu::RenderPipeline,
+                    a: &wgpu::TextureView,
+                    b: &wgpu::TextureView,
+                    used: &[u32]| {
             let all = [
-                wgpu::BindGroupEntry { binding: 0, resource: self.sliders_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.post_bufs[i].as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: R::TextureView(a) },
-                wgpu::BindGroupEntry { binding: 3, resource: R::TextureView(b) },
-                wgpu::BindGroupEntry { binding: 4, resource: R::Sampler(&s.linear_clamp) },
-                wgpu::BindGroupEntry { binding: 5, resource: R::TextureView(spectrum) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.sliders_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.post_bufs[i].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: R::TextureView(a),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: R::TextureView(b),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: R::Sampler(&s.linear_clamp),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: R::TextureView(spectrum),
+                },
             ];
-            let entries: Vec<_> = all.into_iter().filter(|e| used.contains(&e.binding)).collect();
+            let entries: Vec<_> = all
+                .into_iter()
+                .filter(|e| used.contains(&e.binding))
+                .collect();
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("post"),
                 layout: &p.get_bind_group_layout(0),
@@ -593,17 +816,22 @@ impl Renderer {
             make(4, &self.blur_pipe, &g0, &g0, &[1, 2, 4]),
             make(5, &self.blur_pipe, &g1, &g1, &[1, 2, 4]),
         ];
-        self.post_bgs.push(make(0, &self.comp_pipe, &g0, &color, &[0, 1, 2, 3, 4, 5]));
+        self.post_bgs
+            .push(make(0, &self.comp_pipe, &g0, &color, &[0, 1, 2, 3, 4, 5]));
         self.targets = Some(t);
     }
 
     pub fn render_cubes(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder) {
-        for (c, (tex, size)) in [(&self.diffuse_cube, 16.0f32), (&self.spec_cube, 32.0)].iter().enumerate() {
+        for (c, (tex, size)) in [(&self.diffuse_cube, 16.0f32), (&self.spec_cube, 32.0)]
+            .iter()
+            .enumerate()
+        {
             for f in 0..6 {
                 let i = c * 6 + f;
                 let mut sky = Sky::zeroed();
                 sky.face = [f as f32, *size, 0.0, 0.0];
-                gpu.queue.write_buffer(&self.cube_bufs[i], 0, bytemuck::bytes_of(&sky));
+                gpu.queue
+                    .write_buffer(&self.cube_bufs[i], 0, bytemuck::bytes_of(&sky));
                 let view = tex.create_view(&wgpu::TextureViewDescriptor {
                     dimension: Some(wgpu::TextureViewDimension::D2),
                     base_array_layer: f as u32,
@@ -616,7 +844,10 @@ impl Renderer {
                         view: &view,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
                     })],
                     ..Default::default()
                 });
@@ -640,8 +871,10 @@ impl Renderer {
         f: &FrameIn,
     ) {
         self.ensure_targets(gpu, s, size);
-        gpu.queue.write_buffer(&self.sliders_buf, 0, bytemuck::bytes_of(&f.sliders));
-        gpu.queue.write_buffer(&self.lights_buf, 0, bytemuck::bytes_of(&f.lights));
+        gpu.queue
+            .write_buffer(&self.sliders_buf, 0, bytemuck::bytes_of(&f.sliders));
+        gpu.queue
+            .write_buffer(&self.lights_buf, 0, bytemuck::bytes_of(&f.lights));
         if f.lights_changed {
             self.render_cubes(gpu, enc);
         }
@@ -656,7 +889,8 @@ impl Renderer {
             disp_scales: [f.disp[0], f.disp[1], f.disp[2], 1.0],
             misc: [f.mip_bias, 0.0, 0.0, 0.0],
         };
-        gpu.queue.write_buffer(&self.rock_draw_buf, 0, bytemuck::bytes_of(&rd));
+        gpu.queue
+            .write_buffer(&self.rock_draw_buf, 0, bytemuck::bytes_of(&rd));
         let sky = Sky {
             view: cols(f.view),
             proj: cols(f.proj),
@@ -664,7 +898,8 @@ impl Renderer {
             time: [f.anim_time, f.real_time, 0.0, 0.0],
             face: [0.0; 4],
         };
-        gpu.queue.write_buffer(&self.sky_buf, 0, bytemuck::bytes_of(&sky));
+        gpu.queue
+            .write_buffer(&self.sky_buf, 0, bytemuck::bytes_of(&sky));
         let t = self.targets.as_ref().expect("targets");
         let (w, h) = size;
         let (hw, hh) = ((w / 2).max(1) as f32, (h / 2).max(1) as f32);
@@ -676,13 +911,21 @@ impl Renderer {
             rainbow_dir: [f.rainbow_dir[0], f.rainbow_dir[1], f.rainbow_dir[2], 0.0],
             inv_view_proj: cols(vp.inverse()),
         };
-        gpu.queue.write_buffer(&self.post_bufs[1], 0, bytemuck::bytes_of(&post));
-        gpu.queue.write_buffer(&self.post_bufs[0], 0, bytemuck::bytes_of(&post));
-        let axes = [[1.2, 0.2, 0.5, 0.5], [-0.2, 1.2, -0.5, -0.5], [0.6, 0.0, 0.5, 0.5], [0.0, 0.6, -0.5, -0.5]];
+        gpu.queue
+            .write_buffer(&self.post_bufs[1], 0, bytemuck::bytes_of(&post));
+        gpu.queue
+            .write_buffer(&self.post_bufs[0], 0, bytemuck::bytes_of(&post));
+        let axes = [
+            [1.2, 0.2, 0.5, 0.5],
+            [-0.2, 1.2, -0.5, -0.5],
+            [0.6, 0.0, 0.5, 0.5],
+            [0.0, 0.6, -0.5, -0.5],
+        ];
         for (k, a) in axes.iter().enumerate() {
             post.axis = *a;
             post.src = [hw, hh, 1.0 / hw, 1.0 / hh];
-            gpu.queue.write_buffer(&self.post_bufs[2 + k], 0, bytemuck::bytes_of(&post));
+            gpu.queue
+                .write_buffer(&self.post_bufs[2 + k], 0, bytemuck::bytes_of(&post));
         }
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         // drawBkgPass
@@ -696,7 +939,12 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: c[0], g: c[1], b: c[2], a: c[3] }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: c[0],
+                            g: c[1],
+                            b: c[2],
+                            a: c[3],
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -718,11 +966,17 @@ impl Renderer {
                     view: &cv,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &dv,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
@@ -762,18 +1016,27 @@ impl Renderer {
                         view: &cv,
                         depth_slice: None,
                         resolve_target: Some(&rv),
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
                     }),
                     Some(wgpu::RenderPassColorAttachment {
                         view: &rmv,
                         depth_slice: None,
                         resolve_target: Some(&rrv),
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
                     }),
                 ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &dv,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
@@ -782,14 +1045,20 @@ impl Renderer {
                 w.draw(&mut p);
             }
         }
-        let pass = |enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, p: &wgpu::RenderPipeline, bg: &wgpu::BindGroup| {
+        let pass = |enc: &mut wgpu::CommandEncoder,
+                    target: &wgpu::TextureView,
+                    p: &wgpu::RenderPipeline,
+                    bg: &wgpu::BindGroup| {
             let mut r = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 ..Default::default()
             });
@@ -811,7 +1080,10 @@ impl Renderer {
                     view: out,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 ..Default::default()
             });
@@ -819,12 +1091,27 @@ impl Renderer {
             r.set_bind_group(0, &self.post_bgs[6], &[]);
             r.draw(0..3, 0..1);
             for (i, (kind, o)) in f.overlays.iter().enumerate() {
-                let Some(bg) = self.overlay_bgs.iter().find(|b| b.0 == *kind) else { continue };
-                let k = self.overlay_bgs.iter().position(|b| b.0 == *kind).unwrap_or(i);
-                gpu.queue.write_buffer(&self.overlay_bufs[k], 0, bytemuck::bytes_of(o));
-                let p = if *kind == OverlayKind::Logo { &self.logo_pipe } else { &self.pic_pipe };
+                let Some(bg) = self.overlay_bgs.iter().find(|b| b.0 == *kind) else {
+                    continue;
+                };
+                let k = self
+                    .overlay_bgs
+                    .iter()
+                    .position(|b| b.0 == *kind)
+                    .unwrap_or(i);
+                gpu.queue
+                    .write_buffer(&self.overlay_bufs[k], 0, bytemuck::bytes_of(o));
+                let p = if *kind == OverlayKind::Logo {
+                    &self.logo_pipe
+                } else {
+                    &self.pic_pipe
+                };
                 r.set_pipeline(p);
-                let g0 = if *kind == OverlayKind::Logo { &self.ov_bg0[1] } else { &self.ov_bg0[0] };
+                let g0 = if *kind == OverlayKind::Logo {
+                    &self.ov_bg0[1]
+                } else {
+                    &self.ov_bg0[0]
+                };
                 r.set_bind_group(0, g0, &[]);
                 r.set_bind_group(1, &bg.1, &[]);
                 r.draw(0..4, 0..1);

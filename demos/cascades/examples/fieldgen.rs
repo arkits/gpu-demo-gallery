@@ -4,11 +4,17 @@ fn main() {
     let seed: u32 = std::env::args().nth(1).unwrap().parse().unwrap();
     let mut r = cascades::rng::Rand(seed);
     let f = cascades::field::Field::random(96, &mut r);
-    let w: Vec<String> = (0x24..0x524).step_by(4).map(|o| format!("{:08x}", f.at(o).to_bits())).collect();
+    let w: Vec<String> = (0x24..0x524)
+        .step_by(4)
+        .map(|o| format!("{:08x}", f.at(o).to_bits()))
+        .collect();
     println!("{}", w.join(" "));
     for s in [-300, 0, 1, 2, 77] {
         let p = f.pillar_centres(s);
-        let v: Vec<String> = p.iter().flat_map(|c| c.iter().map(|x| format!("{:08x}", x.to_bits()))).collect();
+        let v: Vec<String> = p
+            .iter()
+            .flat_map(|c| c.iter().map(|x| format!("{:08x}", x.to_bits())))
+            .collect();
         println!("{s} {}", v.join(" "));
     }
 }

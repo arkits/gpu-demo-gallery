@@ -30,7 +30,11 @@ pub fn geometry(grid: u32, r: &mut Rand) -> (Field, [Xform; 4], [Xform; 4]) {
     let mut prewarp: [Xform; 4] = Default::default();
     for p in &mut prewarp {
         let (x, y, z) = (r.unit(), r.unit(), r.unit());
-        p.rotation = [f(x * 6.28000020980835), f(y * 6.28000020980835), f(z * 6.28000020980835)];
+        p.rotation = [
+            f(x * 6.28000020980835),
+            f(y * 6.28000020980835),
+            f(z * 6.28000020980835),
+        ];
         let (x, y, z) = (r.unit(), r.unit(), r.unit());
         p.translation = [f(x * 10.0 - 5.0), f(y * 10.0 - 5.0), f(z * 10.0 - 5.0)];
         let a = r.unit();
@@ -61,7 +65,12 @@ pub fn pick(table: &[f32], n: i32, r: &mut Rand) -> i32 {
 
 /// 0x425010: three lichens for a motif (random if None) and their planar
 /// scales.
-pub fn textures(args: &Args, old_first: i32, motif: Option<i32>, r: &mut Rand) -> ([i32; 3], [f32; 3]) {
+pub fn textures(
+    args: &Args,
+    old_first: i32,
+    motif: Option<i32>,
+    r: &mut Rand,
+) -> ([i32; 3], [f32; 3]) {
     let motif = motif.unwrap_or_else(|| pick(&args.motif, 5, r));
     let mut lichen = [0i32; 3];
     for l in &mut lichen {
@@ -88,13 +97,37 @@ pub fn textures(args: &Args, old_first: i32, motif: Option<i32>, r: &mut Rand) -
         };
         *p = match lichen[i] {
             1 | 2 | 4 | 6 => powed(r, 1.0, 0.0, 1.0, *p),
-            3 => lin(r, 0.4000000059604645, 0.6000000238418579, 1.2000000476837158, *p),
-            5 => lin(r, 0.6000000238418579, 0.4000000059604645, 1.2000000476837158, *p),
+            3 => lin(
+                r,
+                0.4000000059604645,
+                0.6000000238418579,
+                1.2000000476837158,
+                *p,
+            ),
+            5 => lin(
+                r,
+                0.6000000238418579,
+                0.4000000059604645,
+                1.2000000476837158,
+                *p,
+            ),
             7 => powed(r, 1.0, 0.20000000298023224, 1.0, *p),
-            8 => lin(r, 0.30000001192092896, 0.699999988079071, 1.100000023841858, *p),
+            8 => lin(
+                r,
+                0.30000001192092896,
+                0.699999988079071,
+                1.100000023841858,
+                *p,
+            ),
             9 => powed(r, 1.5, 1.0, 1.5, *p),
             10 => powed(r, 1.0, 0.5, 1.0, *p),
-            11 => lin(r, 0.550000011920929, 0.3499999940395355, 1.399999976158142, *p),
+            11 => lin(
+                r,
+                0.550000011920929,
+                0.3499999940395355,
+                1.399999976158142,
+                *p,
+            ),
             12 | 16 | 18 => powed(r, 1.0, 0.4000000059604645, 1.0, *p),
             13 => powed(r, 1.5, 0.4000000059604645, 1.0, *p),
             14 => lin(r, 0.4000000059604645, 0.6000000238418579, 1.0, *p),
@@ -102,7 +135,11 @@ pub fn textures(args: &Args, old_first: i32, motif: Option<i32>, r: &mut Rand) -
             17 => powed(r, 1.0, 1.0, 1.0, *p),
             19 => lin(r, 0.30000001192092896, 0.699999988079071, 1.0, *p),
             20 | 22 => {
-                let c = if lichen[i] == 22 { 1.399999976158142 } else { 1.0 };
+                let c = if lichen[i] == 22 {
+                    1.399999976158142
+                } else {
+                    1.0
+                };
                 lin(r, 0.4000000059604645, 0.4000000059604645, c, *p)
             }
             21 => lin(r, 0.20000000298023224, 0.5, 1.0, *p),
@@ -113,7 +150,9 @@ pub fn textures(args: &Args, old_first: i32, motif: Option<i32>, r: &mut Rand) -
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    f(f64::from(a[2]) * f64::from(b[2]) + f64::from(a[1]) * f64::from(b[1]) + f64::from(a[0]) * f64::from(b[0]))
+    f(f64::from(a[2]) * f64::from(b[2])
+        + f64::from(a[1]) * f64::from(b[1])
+        + f64::from(a[0]) * f64::from(b[0]))
 }
 
 fn normalize(v: [f32; 3]) -> [f32; 3] {
@@ -141,7 +180,8 @@ pub fn lights(vivid: bool, r: &mut Rand) -> ([[f32; 4]; 3], [[f32; 3]; 3]) {
         let m = f((b + a) * 0.5);
         let mix = f64::from(m).powf(f64::from(e)) as f32;
         for k in 0..3 {
-            col[i][k] = f((1.0 - f64::from(mix)) * f64::from(col[i][k]) + f64::from(lum) * f64::from(mix));
+            col[i][k] =
+                f((1.0 - f64::from(mix)) * f64::from(col[i][k]) + f64::from(lum) * f64::from(mix));
         }
         if i == 2 {
             for k in 0..3 {
@@ -158,13 +198,18 @@ pub fn lights(vivid: bool, r: &mut Rand) -> ([[f32; 4]; 3], [[f32; 3]; 3]) {
         }
         dir[i] = normalize(d);
     }
-    let half = normalize([dir[0][0] + dir[1][0], dir[0][1] + dir[1][1], dir[0][2] + dir[1][2]]);
+    let half = normalize([
+        dir[0][0] + dir[1][0],
+        dir[0][1] + dir[1][1],
+        dir[0][2] + dir[1][2],
+    ]);
     let mut most = 0f32;
     for v in [half, dir[0], dir[1]] {
         let a2 = dot(v, dir[2]).max(0.0);
         let a1 = dot(v, dir[1]).max(0.0);
         let a0 = dot(v, dir[0]).max(0.0);
-        let s: [f32; 3] = std::array::from_fn(|k| col[2][k] * a2 + (col[1][k] * a1 + col[0][k] * a0));
+        let s: [f32; 3] =
+            std::array::from_fn(|k| col[2][k] * a2 + (col[1][k] * a1 + col[0][k] * a0));
         let m = s[0].max(s[1]).max(s[2]);
         most = most.max(m);
     }
@@ -197,7 +242,11 @@ pub fn bkg_xforms(r: &mut Rand) -> ([[f32; 3]; 3], [[f32; 3]; 3]) {
     let mut trans = [[0f32; 3]; 3];
     for i in 0..3 {
         let (x, y, z) = (r.unit(), r.unit(), r.unit());
-        rot[i] = [f(x * 6.28000020980835), f(y * 6.28000020980835), f(z * 6.28000020980835)];
+        rot[i] = [
+            f(x * 6.28000020980835),
+            f(y * 6.28000020980835),
+            f(z * 6.28000020980835),
+        ];
         let (x, y, z) = (r.unit(), r.unit(), r.unit());
         trans[i] = [f(x * 10.0 - 5.0), f(y * 10.0 - 5.0), f(z * 10.0 - 5.0)];
     }

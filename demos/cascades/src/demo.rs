@@ -14,8 +14,8 @@ use crate::render::{FrameIn, Lichens, Overlay, OverlayKind, Renderer, Sliders};
 use crate::rock::{Rock, RockCB};
 use crate::scene::Scene;
 use crate::slices::Slices;
-use crate::water::{Water, WaterIn};
 use crate::state::{Event, State};
+use crate::water::{Water, WaterIn};
 use crate::{random, rng};
 
 pub struct Demo {
@@ -84,10 +84,21 @@ impl Demo {
             vol("textures/random_noise_01_32x32x32_with_mips.vol")?,
             vol("textures/random_noise_02_32x32x32_with_mips.vol")?,
         ];
-        let rock = Rock::new(gpu, &samplers, &scene_nma, grid as u32, depth as u32, ring as u32, &hyper)?;
-        let img = |name: &str| -> Result<image::Image, Error> { image::read(name, files.get(name)?) };
+        let rock = Rock::new(
+            gpu,
+            &samplers,
+            &scene_nma,
+            grid as u32,
+            depth as u32,
+            ring as u32,
+            &hyper,
+        )?;
+        let img =
+            |name: &str| -> Result<image::Image, Error> { image::read(name, files.get(name)?) };
         let tex = |name: &str| -> Result<wgpu::TextureView, Error> {
-            Ok(gpu.image(name, &img(name)?).create_view(&Default::default()))
+            Ok(gpu
+                .image(name, &img(name)?)
+                .create_view(&Default::default()))
         };
         let sky = gpu.cross_cube("skyCube", &img("textures/skycube.tga")?.base());
         let sky_view = sky.create_view(&wgpu::TextureViewDescriptor {
@@ -107,7 +118,11 @@ impl Demo {
         .into_iter()
         .map(|(k, n)| -> Result<_, Error> {
             let i = img(n)?;
-            Ok((k, gpu.image(n, &i).create_view(&Default::default()), (i.width, i.height)))
+            Ok((
+                k,
+                gpu.image(n, &i).create_view(&Default::default()),
+                (i.width, i.height),
+            ))
         })
         .collect::<Result<Vec<_>, Error>>()?;
         let renderer = Renderer::new(
@@ -118,12 +133,15 @@ impl Demo {
             &uncomp,
             &sky_view,
             &wet,
-            [tex("textures/detail_color.tga")?, tex("textures/detail_noise.tga")?],
+            [
+                tex("textures/detail_color.tga")?,
+                tex("textures/detail_noise.tga")?,
+            ],
             tex("textures/spectrum.tga")?,
             overlays,
         )?;
         let slider_cb = {
-            fn find<'a>(n: &'a Node) -> Option<&'a Node> {
+            fn find(n: &Node) -> Option<&Node> {
                 if n.kind == "ConstantBuffer" && n.name == "SliderCB" {
                     return Some(n);
                 }
@@ -152,7 +170,17 @@ impl Demo {
             pad: [0.0; 3],
         };
         let water_nma = nma::read_text(files.get("models/particlewater.nma")?)?;
-        let water = Water::new(gpu, &samplers, &rock, &water_nma, &renderer.lights_buf, &renderer.spec_view, files, crate::render::SAMPLES, wet)?;
+        let water = Water::new(
+            gpu,
+            &samplers,
+            &rock,
+            &water_nma,
+            &renderer.lights_buf,
+            &renderer.spec_view,
+            files,
+            crate::render::SAMPLES,
+            wet,
+        )?;
         let presets = files.presets();
         let first = presets.first().ok_or("no presets")?.clone();
         let p = Preset::read(files.get(&first)?)?;
@@ -194,6 +222,24 @@ impl Demo {
     /// performance counter).
     pub fn seed(&mut self, e: u64) {
         self.entropy ^= e.wrapping_mul(0x9e3779b97f4a7c15);
+    }
+
+    /// 0x422610: `srand(timeGetTime())` at start, so each run differs.
+    pub fn seed_clock(&mut self, ms: u64) {
+        self.st.rand.srand(ms as u32);
+        self.seed(ms);
+    }
+
+    /// A line for tests: time, frame, autopilot and waterfalls.
+    pub fn report(&self) -> String {
+        format!(
+            "t {:.2} frame {} auto {} emitters {} help {:.2}",
+            self.st.anim,
+            self.st.frame,
+            u8::from(self.st.auto),
+            self.emitters.len(),
+            self.st.help
+        )
     }
 
     fn entropy16(&mut self) -> u32 {
@@ -288,7 +334,12 @@ impl Demo {
         if !p.emitters.is_empty() {
             let seed = self.st.rand.next() as f32 / 32767.0;
             let t = self.st.anim as f32;
-            self.water_load = Some(crate::water::load_emitters(&p.emitters, t, self.water.lifetime(), seed));
+            self.water_load = Some(crate::water::load_emitters(
+                &p.emitters,
+                t,
+                self.water.lifetime(),
+                seed,
+            ));
         }
         let c = &mut self.st.camera;
         c.distance = p.cam[0];
@@ -336,7 +387,11 @@ impl Demo {
             let dsp = pick(&format!("textures_big/disp/lichen{l}_disp"))?;
             self.lichen_cache.insert(
                 l,
-                [gpu.image("lichen", &c), gpu.image("lichen bump", &b), gpu.image("lichen disp", &dsp)],
+                [
+                    gpu.image("lichen", &c),
+                    gpu.image("lichen bump", &b),
+                    gpu.image("lichen disp", &dsp),
+                ],
             );
         }
         let v = |l: i32, k: usize| self.lichen_cache[&l][k].create_view(&Default::default());
@@ -413,7 +468,12 @@ impl Demo {
             prewarp: m(self.scene.prewarp_mats()),
             time: [self.st.shader_time as f32, self.st.real as f32, 0.0, 0.0],
             eye: [eye.x, eye.y, eye.z, 0.0],
-            look_at: [self.st.camera.look_at.x, self.st.camera.look_at.y, self.st.camera.look_at.z, 0.0],
+            look_at: [
+                self.st.camera.look_at.x,
+                self.st.camera.look_at.y,
+                self.st.camera.look_at.z,
+                0.0,
+            ],
         }
     }
 
@@ -427,7 +487,8 @@ impl Demo {
         size: (u32, u32),
     ) -> Result<(), Error> {
         self.lichens(gpu, files)?;
-        gpu.queue.write_buffer(&self.rock.cb, 0, bytemuck::bytes_of(&self.rock_cb()));
+        gpu.queue
+            .write_buffer(&self.rock.cb, 0, bytemuck::bytes_of(&self.rock_cb()));
         if self.field_dirty {
             self.rock.set_field(gpu, &self.scene.field);
             self.field_dirty = false;
@@ -442,7 +503,12 @@ impl Demo {
         let work = if self.st.freeze {
             Default::default()
         } else {
-            self.slices.update(self.st.camera.look_at.y, limit, self.args.cull_floaters, &self.scene.field)
+            self.slices.update(
+                self.st.camera.look_at.y,
+                limit,
+                self.args.cull_floaters,
+                &self.scene.field,
+            )
         };
         self.rock.build(gpu, enc, &work);
         let aspect = size.0 as f32 / size.1.max(1) as f32;
@@ -474,7 +540,16 @@ impl Demo {
             rainbow_dir: [0.0, 1.0, 0.0],
             overlays: &overlays,
         };
-        self.renderer.frame(gpu, &self.samplers, &self.rock, Some(&self.water), enc, out, size, &f);
+        self.renderer.frame(
+            gpu,
+            &self.samplers,
+            &self.rock,
+            Some(&self.water),
+            enc,
+            out,
+            size,
+            &f,
+        );
         let _ = &self.scene_nma;
         Ok(())
     }
@@ -491,29 +566,54 @@ impl Demo {
         let logo = (600.0 - idle).max(0.0);
         let mut v = Vec::new();
         let quad = |scale: [f32; 2], offset: [f32; 2]| {
-            [offset[0] - scale[0], offset[1] - scale[1], offset[0] + scale[0], offset[1] + scale[1]]
+            [
+                offset[0] - scale[0],
+                offset[1] - scale[1],
+                offset[0] + scale[0],
+                offset[1] + scale[1],
+            ]
         };
         if self.args.logo {
             let rect = quad([0.16, 0.20], [0.875, -0.555]);
-            v.push((OverlayKind::Logo, Overlay { rect, misc: [logo, 1.0, self.st.shader_time as f32, 0.0] }));
+            v.push((
+                OverlayKind::Logo,
+                Overlay {
+                    rect,
+                    misc: [logo, 1.0, self.st.shader_time as f32, 0.0],
+                },
+            ));
         }
         let f1 = if self.args.help_button { logo } else { 0.0 };
         if f1 > 0.0 {
             let rect = quad([0.16, 0.20], [0.875, -0.555]);
-            v.push((OverlayKind::PressF1, Overlay { rect, misc: [f1, 0.0, self.st.shader_time as f32, 0.0] }));
+            v.push((
+                OverlayKind::PressF1,
+                Overlay {
+                    rect,
+                    misc: [f1, 0.0, self.st.shader_time as f32, 0.0],
+                },
+            ));
         }
         for (k, o) in [(OverlayKind::Help, help), (OverlayKind::About, about)] {
             if o <= 0.0 {
                 continue;
             }
-            let Some((w, h)) = self.renderer.overlay_size(k) else { continue };
+            let Some((w, h)) = self.renderer.overlay_size(k) else {
+                continue;
+            };
             let mut sx = w as f32 / size.0 as f32;
             let mut sy = h as f32 / size.1 as f32;
             if sy > 1.0 {
                 sx /= sy;
                 sy = 1.0;
             }
-            v.push((k, Overlay { rect: [-sx, -sy, sx, sy], misc: [o, 0.0, 0.0, 0.0] }));
+            v.push((
+                k,
+                Overlay {
+                    rect: [-sx, -sy, sx, sy],
+                    misc: [o, 0.0, 0.0, 0.0],
+                },
+            ));
         }
         v
     }
@@ -555,7 +655,12 @@ impl Demo {
         let view = self.st.camera.view();
         let proj = self.st.camera.proj(aspect);
         WaterIn {
-            time: [self.st.anim as f32, self.st.real as f32, self.st.adt as f32, 0.0],
+            time: [
+                self.st.anim as f32,
+                self.st.real as f32,
+                self.st.adt as f32,
+                0.0,
+            ],
             random_seed,
             click,
             auto,
@@ -593,7 +698,12 @@ impl Demo {
     /// waterfall where the ray meets the rock (0x40e840).
     pub fn pointer(&mut self, x: f32, y: f32, buttons: u8, ctrl: bool) {
         let left_down = buttons & 1 != 0 && !self.ctrl_click;
-        if ctrl && left_down && self.emitters.len() < 6 && self.st.help <= 0.0 && self.st.about <= 0.0 {
+        if ctrl
+            && left_down
+            && self.emitters.len() < 6
+            && self.st.help <= 0.0
+            && self.st.about <= 0.0
+        {
             let vp = self.st.camera.proj(self.aspect) * self.st.camera.view();
             let inv = vp.inverse();
             let ndc = glam::Vec2::new(x * 2.0 - 1.0, 1.0 - y * 2.0);

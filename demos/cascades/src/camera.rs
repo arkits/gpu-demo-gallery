@@ -39,7 +39,10 @@ impl Camera {
     }
 
     pub fn eye(&self) -> Vec3 {
-        self.look_at + self.rotation().transform_vector3(Vec3::new(0.0, 0.0, self.distance))
+        self.look_at
+            + self
+                .rotation()
+                .transform_vector3(Vec3::new(0.0, 0.0, self.distance))
     }
 
     /// World to eye.

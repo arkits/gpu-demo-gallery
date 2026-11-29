@@ -152,10 +152,15 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, Error> {
             let w = std::str::from_utf8(&b[i..j])?;
             if let Ok(n) = w.parse::<f64>() {
                 toks.push(Tok::Num(n));
-            } else if w
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-' || c == '+' || c == '<' || c == '>')
-                && !w.is_empty()
+            } else if w.chars().all(|c| {
+                c.is_ascii_alphanumeric()
+                    || c == '_'
+                    || c == '.'
+                    || c == '-'
+                    || c == '+'
+                    || c == '<'
+                    || c == '>'
+            }) && !w.is_empty()
             {
                 // `.875` parses as a number above; anything else is a name.
                 toks.push(Tok::Ident(w.to_owned()));

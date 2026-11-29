@@ -127,9 +127,11 @@ impl Files {
         fn root(p: &Path, depth: usize) -> Option<PathBuf> {
             let has = |d: &Path| {
                 let models = std::fs::read_dir(d.join("models")).ok()?;
-                let found = models
-                    .flatten()
-                    .any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case("scenebs.nma"));
+                let found = models.flatten().any(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case("scenebs.nma")
+                });
                 found.then_some(())
             };
             if has(p).is_some() {
@@ -138,14 +140,23 @@ impl Files {
             if depth == 0 {
                 return None;
             }
-            let mut dirs: Vec<_> = std::fs::read_dir(p).ok()?.flatten().map(|e| e.path()).collect();
+            let mut dirs: Vec<_> = std::fs::read_dir(p)
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .collect();
             dirs.sort();
-            dirs.iter().filter(|d| d.is_dir()).find_map(|d| root(d, depth - 1))
+            dirs.iter()
+                .filter(|d| d.is_dir())
+                .find_map(|d| root(d, depth - 1))
         }
         fn walk(files: &mut Files, base: &Path, path: &Path, depth: usize) -> Result<(), Error> {
             let failed = |e| format!("{}: {e}", path.display());
             if !path.is_dir() {
-                let rel = path.strip_prefix(base)?.to_string_lossy().replace('\\', "/");
+                let rel = path
+                    .strip_prefix(base)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 if wanted(&rel) {
                     files.insert(&rel, std::fs::read(path).map_err(failed)?);
                 }
@@ -162,7 +173,8 @@ impl Files {
         if path.extension().is_some_and(|e| e == "pack" || e == "xz") {
             return Self::open(&std::fs::read(path)?);
         }
-        let base = root(path, 3).ok_or_else(|| format!("{}: no models/sceneBS.nma", path.display()))?;
+        let base =
+            root(path, 3).ok_or_else(|| format!("{}: no models/sceneBS.nma", path.display()))?;
         let mut files = Self::default();
         walk(&mut files, &base, &base, 0)?;
         files.check()?;

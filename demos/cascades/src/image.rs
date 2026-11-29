@@ -35,7 +35,12 @@ pub struct Image {
 
 impl Image {
     pub fn rgba(width: u32, height: u32, rgba: Vec<u8>) -> Self {
-        Self { width, height, kind: Kind::Rgba8, levels: vec![rgba] }
+        Self {
+            width,
+            height,
+            kind: Kind::Rgba8,
+            levels: vec![rgba],
+        }
     }
 
     pub fn level_size(&self, l: usize) -> (u32, u32) {
@@ -57,7 +62,10 @@ impl Image {
             for y in 0..h2 {
                 for x in 0..w2 {
                     let (x0, y0) = (x * 2, y * 2);
-                    let (x1, y1) = (if w > 1 { x0 + 1 } else { x0 }, if h > 1 { y0 + 1 } else { y0 });
+                    let (x1, y1) = (
+                        if w > 1 { x0 + 1 } else { x0 },
+                        if h > 1 { y0 + 1 } else { y0 },
+                    );
                     for c in 0..n {
                         let s = at(x0, y0, c) + at(x1, y0, c) + at(x0, y1, c) + at(x1, y1, c);
                         out.push(((s + 2) / 4) as u8);
@@ -129,7 +137,9 @@ fn dds(d: &[u8]) -> Result<Image, Error> {
             let bits = u32le(h, 88);
             let masks = [u32le(h, 92), u32le(h, 96), u32le(h, 100), u32le(h, 104)];
             let step = bits as usize / 8;
-            let raw = d.get(at..at + (w * hh) as usize * step).ok_or("cut short")?;
+            let raw = d
+                .get(at..at + (w * hh) as usize * step)
+                .ok_or("cut short")?;
             at += (w * hh) as usize * step;
             let get = |p: &[u8], m: u32| {
                 if m == 0 {
@@ -150,7 +160,12 @@ fn dds(d: &[u8]) -> Result<Image, Error> {
                 (32, _) | (24, _) => {
                     let px = raw.chunks_exact(step).flat_map(|p| {
                         let c = masks.map(|m| get(p, m));
-                        [c[0].unwrap_or(0), c[1].unwrap_or(0), c[2].unwrap_or(0), c[3].unwrap_or(255)]
+                        [
+                            c[0].unwrap_or(0),
+                            c[1].unwrap_or(0),
+                            c[2].unwrap_or(0),
+                            c[3].unwrap_or(255),
+                        ]
                     });
                     levels.push(px.collect());
                 }
@@ -162,7 +177,12 @@ fn dds(d: &[u8]) -> Result<Image, Error> {
             }
         }
     }
-    let img = Image { width, height, kind, levels };
+    let img = Image {
+        width,
+        height,
+        kind,
+        levels,
+    };
     Ok(if mip_count == 1 { img.with_mips() } else { img })
 }
 
@@ -192,7 +212,8 @@ fn pixels(b: &[u8]) -> [[u8; 4]; 16] {
             true => ([0, 2, 1, 0][code], 2),
             false => ([0, 3, 1, 2][code], 3),
         };
-        let mix = |c: usize| ((colors[0][c] * (all - part) + colors[1][c] * part + all / 2) / all) as u8;
+        let mix =
+            |c: usize| ((colors[0][c] * (all - part) + colors[1][c] * part + all / 2) / all) as u8;
         let mut alpha = 255;
         if let [a0, a1, bits @ ..] = alphas {
             let (a0, a1) = (u32::from(*a0), u32::from(*a1));
@@ -282,7 +303,11 @@ pub fn volume(name: &str, d: &[u8]) -> Result<Volume, Error> {
             at += n;
             l += 1;
         }
-        Ok(Volume { size, texel, levels })
+        Ok(Volume {
+            size,
+            texel,
+            levels,
+        })
     };
     f().map_err(|e| format!("{name}: {e}").into())
 }

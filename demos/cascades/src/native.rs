@@ -185,7 +185,11 @@ impl Sound {
 
     /// Starts a one-shot sound.
     fn once(&mut self, files: &Files, name: &str) {
-        let Some(buffer) = files.get(name).ok().and_then(|d| wav(d).or_else(|| decode(d))) else {
+        let Some(buffer) = files
+            .get(name)
+            .ok()
+            .and_then(|d| wav(d).or_else(|| decode(d)))
+        else {
             return eprintln!("cannot play {name}");
         };
         let player = rodio::Player::connect_new(self.device.mixer());
@@ -332,7 +336,12 @@ impl Shell {
         let part = |v: f64, n: u32| v / f64::from(n.max(1));
         let (x, y) = (part(self.cursor.x, s.width), part(self.cursor.y, s.height));
         if let Some(p) = &mut self.player {
-            p.demo.pointer(x as f32, y as f32, self.buttons, self.modifiers.control_key());
+            p.demo.pointer(
+                x as f32,
+                y as f32,
+                self.buttons,
+                self.modifiers.control_key(),
+            );
         }
     }
 }

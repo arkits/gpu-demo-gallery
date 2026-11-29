@@ -12,7 +12,11 @@ pub fn wrap(s: i32, n: i32) -> i32 {
 /// 0x4055d0: the generation of a thick slice: which pass through the ring.
 pub fn generation(s: i32, ring: i32) -> i32 {
     let w = wrap(s, ring);
-    let lap = if s < 0 { -(((-1 - s) + ring) / ring) } else { s / ring };
+    let lap = if s < 0 {
+        -(((-1 - s) + ring) / ring)
+    } else {
+        s / ring
+    };
     lap * (ring + 11) / 12 + w / 12
 }
 
@@ -28,7 +32,12 @@ pub struct Slot {
 
 impl Default for Slot {
     fn default() -> Self {
-        Self { done: [false; 10], pillars: [[0.0; 2]; 4], slice: -9999999, ypos: 0.0 }
+        Self {
+            done: [false; 10],
+            pillars: [[0.0; 2]; 4],
+            slice: -9999999,
+            ypos: 0.0,
+        }
     }
 }
 
@@ -197,16 +206,27 @@ impl Slices {
                 if !self.slots[slot].done[0] {
                     self.slots[slot].done[0] = true;
                     let st = &self.slots[slot];
-                    work.field.push(FieldJob { rt: slot as u32, ypos: self.ypos(s), pillars: st.pillars });
+                    work.field.push(FieldJob {
+                        rt: slot as u32,
+                        ypos: self.ypos(s),
+                        pillars: st.pillars,
+                    });
                 }
             }
-            let passes: &[(usize, i32)] = if floaters { &[(1, 4), (4, 16), (5, 9), (6, 2)] } else { &[(1, 4)] };
+            let passes: &[(usize, i32)] = if floaters {
+                &[(1, 4), (4, 16), (5, 9), (6, 2)]
+            } else {
+                &[(1, 4)]
+            };
             for (k, &(flag, e)) in passes.iter().enumerate() {
                 for s in cur - e..=cur + e {
                     let slot = wrap(s, self.depth) as usize;
                     if !self.slots[slot].done[flag] {
                         self.slots[slot].done[flag] = true;
-                        work.passes[k].push(SliceJob { rt: slot as u32, ypos: self.ypos(s) });
+                        work.passes[k].push(SliceJob {
+                            rt: slot as u32,
+                            ypos: self.ypos(s),
+                        });
                     }
                 }
             }

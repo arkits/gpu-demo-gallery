@@ -22,7 +22,9 @@ pub const FOV: f32 = 0.85;
 pub enum Event {
     NewGeometry,
     NewTextures,
-    NewLights { vivid: bool },
+    NewLights {
+        vivid: bool,
+    },
     /// A random preset (`None`) or `presets/%08d.roc`.
     Preset(Option<i32>),
     ClearWaterfalls,
@@ -98,7 +100,11 @@ pub struct State {
 
 impl State {
     pub fn new() -> Self {
-        let camera = Camera { distance: START_DISTANCE, fov: FOV, ..Default::default() };
+        let camera = Camera {
+            distance: START_DISTANCE,
+            fov: FOV,
+            ..Default::default()
+        };
         Self {
             // The C library's generator starts at 1.
             rand: Rand(1),
@@ -179,7 +185,7 @@ impl State {
         self.fov_target = FOV;
         self.look_target = Vec3::new(0.0, self.camera.look_at.y, 0.0);
         let r = self.unit();
-        self.vspeed_target = (-0.055 - (r as f32) * 0.03) as f32;
+        self.vspeed_target = -0.055 - (r as f32) * 0.03;
         if self.freeze {
             self.freeze = false;
         }
@@ -257,7 +263,11 @@ impl State {
         self.dt_raw = raw;
         let mut dt = raw;
         if self.frame > 4 {
-            dt = if raw <= 0.5 { self.dt * 0.8999999761581421 + raw * 0.10000000149011612 } else { self.dt };
+            dt = if raw <= 0.5 {
+                self.dt * 0.8999999761581421 + raw * 0.10000000149011612
+            } else {
+                self.dt
+            };
         }
         self.dt = if dt > 1.0 { 0.0333333 } else { dt };
         self.adt = if self.freeze { 0.0 } else { self.dt * slow };
@@ -313,7 +323,7 @@ impl State {
             self.dist_timer -= self.adt as f32;
             if self.dist_timer <= 0.0 {
                 let r = self.unit();
-                self.dist_choice = ((r as f32 - 0.5) * 1.5 + 2.15) as f32;
+                self.dist_choice = (r as f32 - 0.5) * 1.5 + 2.15;
                 self.dist_timer = 30.0;
             }
             if self.dist_target > self.dist_choice + 0.075 {
@@ -385,7 +395,7 @@ impl State {
                 self.drift_to = -0.3;
             }
             let r = self.unit();
-            self.drift_timer = ((r as f32 - 0.5) * 20.0 + 60.0) as f32;
+            self.drift_timer = (r as f32 - 0.5) * 20.0 + 60.0;
         }
         self.yawspin_target = self.drift * 0.18;
         if !self.blend {
@@ -405,7 +415,7 @@ impl State {
         let c = &mut self.camera;
         c.pitch = wrap(c.pitch);
         c.yaw = wrap(c.yaw);
-        c.pitch = c.pitch.max(PITCH_MIN).min(PITCH_MAX);
+        c.pitch = c.pitch.clamp(PITCH_MIN, PITCH_MAX);
         c.distance = c.distance.min(DIST_MAX);
         if self.nav_dirty {
             if c.distance < DIST_MIN {
@@ -578,7 +588,11 @@ impl State {
     fn panic(&mut self) {
         self.autopilot_off(true);
         let y = self.camera.look_at.y;
-        let y = if (-30000.0..=30000.0).contains(&y) { y } else { 0.0 };
+        let y = if (-30000.0..=30000.0).contains(&y) {
+            y
+        } else {
+            0.0
+        };
         let eye = self.camera.eye();
         self.camera.look_at = Vec3::new(0.0, y, 0.0);
         self.camera.distance = START_DISTANCE;

@@ -83,10 +83,11 @@ pub struct Water {
 
 fn module(gpu: &Gpu, name: &str, parts: &[&str]) -> wgpu::ShaderModule {
     let src: String = parts.concat();
-    gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(name),
-        source: wgpu::ShaderSource::Wgsl(src.into()),
-    })
+    gpu.device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(name),
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        })
 }
 
 impl Water {
@@ -103,7 +104,10 @@ impl Water {
         wet: wgpu::Buffer,
     ) -> Result<Self, Error> {
         let v = |cb: &str, p: &str| -> Result<f32, Error> {
-            Ok(nma_constants(water_nma, cb, p)?.first().copied().unwrap_or(0.0) as f32)
+            Ok(nma_constants(water_nma, cb, p)?
+                .first()
+                .copied()
+                .unwrap_or(0.0) as f32)
         };
         let base = WaterCB {
             emitter: [
@@ -118,7 +122,12 @@ impl Water {
                 v("waterLifetimesCB", "avgBigMistLifetime")?,
                 v("waterLifetimesCB", "avgSmallMistLifetime")?,
             ],
-            life2: [v("waterLifetimesCB", "lifetimeRandomSpread")?, 0.0, 0.0, 0.0],
+            life2: [
+                v("waterLifetimesCB", "lifetimeRandomSpread")?,
+                0.0,
+                0.0,
+                0.0,
+            ],
             move0: [
                 v("waterMovementCB", "particleSpeedMultiplier")?,
                 v("waterMovementCB", "gravityForce")?,
@@ -186,8 +195,16 @@ impl Water {
             gpu.buffer("SOParticleBufferB", u64::from(CAPACITY) * PARTICLE, st),
         ];
         let counts_buf = [
-            gpu.buffer_init("A count", bytemuck::cast_slice(&[0u32, 1, 0, 0, 0, 1, 0, 0]), st | wgpu::BufferUsages::INDIRECT),
-            gpu.buffer_init("B count", bytemuck::cast_slice(&[0u32, 1, 0, 0, 0, 1, 0, 0]), st | wgpu::BufferUsages::INDIRECT),
+            gpu.buffer_init(
+                "A count",
+                bytemuck::cast_slice(&[0u32, 1, 0, 0, 0, 1, 0, 0]),
+                st | wgpu::BufferUsages::INDIRECT,
+            ),
+            gpu.buffer_init(
+                "B count",
+                bytemuck::cast_slice(&[0u32, 1, 0, 0, 0, 1, 0, 0]),
+                st | wgpu::BufferUsages::INDIRECT,
+            ),
         ];
         let temp_len = u64::from(CAPACITY) * MAX_EMITTED + 2 * MAX_NEW;
         let temp = gpu.buffer("water temp", temp_len * PARTICLE, st);
@@ -196,16 +213,21 @@ impl Water {
         let (g, d) = (u64::from(rock.grid), u64::from(rock.depth));
         let wet_len = (g / 2) * (g / 2) * (d / 2);
 
-        let m = module(gpu, "water", &[crate::rock::COMMON, include_str!("../shaders/water.wgsl")]);
+        let m = module(
+            gpu,
+            "water",
+            &[crate::rock::COMMON, include_str!("../shaders/water.wgsl")],
+        );
         let cp = |entry: &str| {
-            gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: None,
-                module: &m,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
+            gpu.device
+                .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(entry),
+                    layout: None,
+                    module: &m,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
         };
         let update = cp("cs_update");
         let emit = cp("cs_emit");
@@ -243,7 +265,11 @@ impl Water {
                         .into_iter()
                         .filter(|(b, _)| used.contains(b))
                         .map(|(binding, resource)| {
-                            let resource = if binding == 0 { rock.cb.as_entire_binding() } else { resource };
+                            let resource = if binding == 0 {
+                                rock.cb.as_entire_binding()
+                            } else {
+                                resource
+                            };
                             wgpu::BindGroupEntry { binding, resource }
                         })
                         .collect();
@@ -275,7 +301,11 @@ impl Water {
         let single = img("textures/singlewiggleparticle_normal.tga")?;
         let wiggle_tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("wigglyParticlesTex"),
-            size: wgpu::Extent3d { width: 512, height: 512, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: 512,
+                height: 512,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -284,7 +314,14 @@ impl Water {
             view_formats: &[],
         });
         let wv = wiggle_tex.create_view(&Default::default());
-        let dm = module(gpu, "water sprites", &[crate::rock::COMMON, include_str!("../shaders/water_draw.wgsl")]);
+        let dm = module(
+            gpu,
+            "water sprites",
+            &[
+                crate::rock::COMMON,
+                include_str!("../shaders/water_draw.wgsl"),
+            ],
+        );
         let blend = wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::SrcAlpha,
@@ -297,54 +334,106 @@ impl Water {
                 operation: wgpu::BlendOperation::Add,
             },
         };
-        let sprite = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ParticleWaterDrawPass"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &dm,
-                entry_point: Some("vs_sprite"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
-            fragment: Some(wgpu::FragmentState {
-                module: &dm,
-                entry_point: Some("fs_sprite"),
-                compilation_options: Default::default(),
-                targets: &[
-                    Some(wgpu::ColorTargetState { format: COLOR_FORMAT, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL }),
-                    Some(wgpu::ColorTargetState { format: RAINBOW_FORMAT, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL }),
-                ],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let sprite = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("ParticleWaterDrawPass"),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &dm,
+                    entry_point: Some("vs_sprite"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &dm,
+                    entry_point: Some("fs_sprite"),
+                    compilation_options: Default::default(),
+                    targets: &[
+                        Some(wgpu::ColorTargetState {
+                            format: COLOR_FORMAT,
+                            blend: Some(blend),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        }),
+                        Some(wgpu::ColorTargetState {
+                            format: RAINBOW_FORMAT,
+                            blend: Some(blend),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        }),
+                    ],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
         let sprite_bg = std::array::from_fn(|k| {
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("sprites"),
                 layout: &sprite.get_bind_group_layout(0),
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: rock.cb.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: cb.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: parts[k].as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: wet.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: R::TextureView(&rock.ambo_view) },
-                    wgpu::BindGroupEntry { binding: 5, resource: R::TextureView(&rock.field_view) },
-                    wgpu::BindGroupEntry { binding: 6, resource: R::Sampler(&s.linear_repeat) },
-                    wgpu::BindGroupEntry { binding: 7, resource: lights.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 8, resource: R::TextureView(spec_cube) },
-                    wgpu::BindGroupEntry { binding: 9, resource: R::TextureView(&wv) },
-                    wgpu::BindGroupEntry { binding: 10, resource: R::TextureView(&sliding) },
-                    wgpu::BindGroupEntry { binding: 11, resource: R::TextureView(&mist) },
-                    wgpu::BindGroupEntry { binding: 12, resource: R::TextureView(&falling) },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: rock.cb.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: cb.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: parts[k].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wet.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: R::TextureView(&rock.ambo_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: R::TextureView(&rock.field_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: R::Sampler(&s.linear_repeat),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: lights.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: R::TextureView(spec_cube),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: R::TextureView(&wv),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: R::TextureView(&sliding),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 11,
+                        resource: R::TextureView(&mist),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 12,
+                        resource: R::TextureView(&falling),
+                    },
                 ],
             })
         });
@@ -359,7 +448,8 @@ impl Water {
         }
         wiggle_data.extend([0.0f32; 4]);
         let wiggle_cb = gpu.uniform("g_WigglyParticlesCB", (wiggle_data.len() * 4) as u64);
-        gpu.queue.write_buffer(&wiggle_cb, 0, bytemuck::cast_slice(&wiggle_data));
+        gpu.queue
+            .write_buffer(&wiggle_cb, 0, bytemuck::cast_slice(&wiggle_data));
         let wm = module(gpu, "wiggle", &[include_str!("../shaders/wiggle.wgsl")]);
         let add = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -373,38 +463,52 @@ impl Water {
                 operation: wgpu::BlendOperation::Add,
             },
         };
-        let wiggle = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("renderToWigglyParticlesTexPass"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &wm,
-                entry_point: Some("vs_wiggle"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &wm,
-                entry_point: Some("fs_wiggle"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    blend: Some(add),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let wiggle = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("renderToWigglyParticlesTexPass"),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &wm,
+                    entry_point: Some("vs_wiggle"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &wm,
+                    entry_point: Some("fs_wiggle"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        blend: Some(add),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
         let wiggle_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("wiggle"),
             layout: &wiggle.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wiggle_cb.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: R::TextureView(&single) },
-                wgpu::BindGroupEntry { binding: 2, resource: R::Sampler(&s.linear_clamp) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wiggle_cb.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: R::TextureView(&single),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: R::Sampler(&s.linear_clamp),
+                },
             ],
         });
         Ok(Self {
@@ -445,7 +549,12 @@ impl Water {
         let mut cb = self.base;
         cb.time = i.time;
         cb.emitter[3] = i.emit_scale;
-        cb.frame = [i.random_seed, 0.0, f32::from(u8::from(i.click.is_some())), f32::from(u8::from(i.auto))];
+        cb.frame = [
+            i.random_seed,
+            0.0,
+            f32::from(u8::from(i.click.is_some())),
+            f32::from(u8::from(i.auto)),
+        ];
         if let Some((o, d)) = i.click {
             cb.click_origin = [o.x, o.y, o.z, 0.0];
             cb.click_dir = [d.x, d.y, d.z, 0.0];
@@ -457,7 +566,8 @@ impl Water {
         gpu.queue.write_buffer(&self.cb, 0, bytemuck::bytes_of(&cb));
         if i.clear {
             for c in &self.counts_buf {
-                gpu.queue.write_buffer(c, 0, bytemuck::cast_slice(&[0u32, 1, 0, 0, 0, 1, 0, 0]));
+                gpu.queue
+                    .write_buffer(c, 0, bytemuck::cast_slice(&[0u32, 1, 0, 0, 0, 1, 0, 0]));
             }
         }
         if i.clear_wetness {
@@ -466,14 +576,26 @@ impl Water {
         if let Some(list) = &i.load {
             // ParticleWaterLoadEmitters replaces the update for this frame.
             let n = list.len().min(CAPACITY as usize) as u32;
-            let flat: Vec<f32> = list.iter().take(n as usize).flat_map(|p| p.iter().copied()).collect();
+            let flat: Vec<f32> = list
+                .iter()
+                .take(n as usize)
+                .flat_map(|p| p.iter().copied())
+                .collect();
             if !flat.is_empty() {
-                gpu.queue.write_buffer(&self.parts[self.cur], 0, bytemuck::cast_slice(&flat));
+                gpu.queue
+                    .write_buffer(&self.parts[self.cur], 0, bytemuck::cast_slice(&flat));
             }
-            gpu.queue.write_buffer(&self.counts_buf[self.cur], 0, bytemuck::cast_slice(&[n, 1, 0, 0, n * 6, 1, 0, 0]));
+            gpu.queue.write_buffer(
+                &self.counts_buf[self.cur],
+                0,
+                bytemuck::cast_slice(&[n, 1, 0, 0, n * 6, 1, 0, 0]),
+            );
         } else {
             let bg = &self.bgs[self.cur];
-            let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("ParticleWaterUpdatePass"), ..Default::default() });
+            let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("ParticleWaterUpdatePass"),
+                ..Default::default()
+            });
             p.set_pipeline(&self.update);
             p.set_bind_group(0, &bg[0], &[]);
             p.dispatch_workgroups(CAPACITY.div_ceil(64), 1, 1);
@@ -492,7 +614,10 @@ impl Water {
         if i.wet {
             // ParticleWaterUpdateWetnessPass: age, then wet from the new particles.
             let bg = &self.bgs[1 - self.cur];
-            let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("wetness"), ..Default::default() });
+            let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("wetness"),
+                ..Default::default()
+            });
             p.set_pipeline(&self.age);
             p.set_bind_group(0, &bg[4], &[]);
             p.dispatch_workgroups((self.wet_len as u32).div_ceil(64), 1, 1);
@@ -503,7 +628,11 @@ impl Water {
         // renderToWigglyParticlesTexPass.
         let n = self.wiggle_data.len();
         self.wiggle_data[n - 4] = i.time[0];
-        gpu.queue.write_buffer(&self.wiggle_cb, ((n - 4) * 4) as u64, bytemuck::cast_slice(&self.wiggle_data[n - 4..]));
+        gpu.queue.write_buffer(
+            &self.wiggle_cb,
+            ((n - 4) * 4) as u64,
+            bytemuck::cast_slice(&self.wiggle_data[n - 4..]),
+        );
         let view = self.wiggle_tex.create_view(&Default::default());
         let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("renderToWigglyParticlesTexPass"),
@@ -512,7 +641,12 @@ impl Water {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.5, g: 0.5, b: 0.0, a: 0.0 }),
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.5,
+                        g: 0.5,
+                        b: 0.0,
+                        a: 0.0,
+                    }),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -533,7 +667,12 @@ impl Water {
 }
 
 /// ParticleWaterVSLoadEmitters: preset emitters as particles.
-pub fn load_emitters(list: &[Emitter], time: f32, lifetime: f32, random_seed: f32) -> Vec<[f32; 12]> {
+pub fn load_emitters(
+    list: &[Emitter],
+    time: f32,
+    lifetime: f32,
+    random_seed: f32,
+) -> Vec<[f32; 12]> {
     let fract = |x: f32| x - x.floor();
     list.iter()
         .enumerate()
@@ -546,7 +685,18 @@ pub fn load_emitters(list: &[Emitter], time: f32, lifetime: f32, random_seed: f3
             }
             seed = ((7271.2651132 * (seed + 0.12345678945687)) % 671.0 + 1.0) / 671.0;
             [
-                e.pos[0], e.pos[1], e.pos[2], e.pos[3], e.vel[0], e.vel[1], e.vel[2], seed, time, time + lifetime, 0.0, 1.0,
+                e.pos[0],
+                e.pos[1],
+                e.pos[2],
+                e.pos[3],
+                e.vel[0],
+                e.vel[1],
+                e.vel[2],
+                seed,
+                time,
+                time + lifetime,
+                0.0,
+                1.0,
             ]
         })
         .collect()

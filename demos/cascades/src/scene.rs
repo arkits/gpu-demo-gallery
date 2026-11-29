@@ -10,7 +10,9 @@ use crate::render::Lights;
 /// A Maya transform with zero pivots and rotation order xyz:
 /// T * Rz * Ry * Rx * S (column vectors), angles in radians.
 pub fn maya(rotation: [f32; 3], scale: [f32; 3], translation: [f32; 3]) -> Mat4 {
-    let r = Quat::from_rotation_z(rotation[2]) * Quat::from_rotation_y(rotation[1]) * Quat::from_rotation_x(rotation[0]);
+    let r = Quat::from_rotation_z(rotation[2])
+        * Quat::from_rotation_y(rotation[1])
+        * Quat::from_rotation_x(rotation[0]);
     Mat4::from_scale_rotation_translation(Vec3::from(scale), r, Vec3::from(translation))
 }
 
@@ -55,12 +57,21 @@ impl Scene {
 
     /// 0x4261b0: lichen numbers past the available ones wrap around.
     pub fn lichens(&self, args: &Args) -> [i32; 3] {
-        self.lichen.map(|l| if l > args.lichens { (l - 1) % args.lichens + 1 } else { l })
+        self.lichen.map(|l| {
+            if l > args.lichens {
+                (l - 1) % args.lichens + 1
+            } else {
+                l
+            }
+        })
     }
 
     pub fn bump_disp(&self, args: &Args) -> ([f32; 3], [f32; 3]) {
         let l = self.lichens(args);
-        (l.map(|k| args.bump[(k - 1) as usize]), l.map(|k| args.disp[(k - 1) as usize]))
+        (
+            l.map(|k| args.bump[(k - 1) as usize]),
+            l.map(|k| args.disp[(k - 1) as usize]),
+        )
     }
 
     /// 0x424960: LightCB.
@@ -71,9 +82,13 @@ impl Scene {
         }
         let mut avg = [0f32; 4];
         for (k, a) in avg.iter_mut().enumerate() {
-            *a = ((f64::from(col[0][k]) + f64::from(col[1][k]) + f64::from(col[2][k])) / 3.0) as f32;
+            *a =
+                ((f64::from(col[0][k]) + f64::from(col[1][k]) + f64::from(col[2][k])) / 3.0) as f32;
         }
-        let (s, c) = (f64::from(self.light_angle).sin() as f32, f64::from(self.light_angle).cos() as f32);
+        let (s, c) = (
+            f64::from(self.light_angle).sin() as f32,
+            f64::from(self.light_angle).cos() as f32,
+        );
         let dir = self.light_dir.map(|d| {
             let x = (f64::from(d[0]) * f64::from(c) - f64::from(d[2]) * f64::from(s)) as f32;
             let z = (f64::from(d[2]) * f64::from(c) + f64::from(d[0]) * f64::from(s)) as f32;
@@ -83,11 +98,15 @@ impl Scene {
     }
 
     pub fn octave_mats(&self) -> [Mat4; 4] {
-        self.octave.clone().map(|x| maya(x.rotation, x.scale, x.translation))
+        self.octave
+            .clone()
+            .map(|x| maya(x.rotation, x.scale, x.translation))
     }
 
     pub fn prewarp_mats(&self) -> [Mat4; 4] {
-        self.prewarp.clone().map(|x| maya(x.rotation, x.scale, x.translation))
+        self.prewarp
+            .clone()
+            .map(|x| maya(x.rotation, x.scale, x.translation))
     }
 
     /// blobNoiseCoordXform1: rotation 73 -21 34 degrees (rock.nma).
