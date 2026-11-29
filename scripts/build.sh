@@ -86,6 +86,8 @@ shot matrox-g400 63 ''
 shot human-head 0 0
 # Cascades: PRESET FRAMES.
 shot cascades 'sunset moss multistream' 900
+# Supersonic Sled: SECONDS CAMERA (100 = automatic cameras), thrust held.
+shot supersonic-sled 8 100
 shot endless-city 0
 # Sushi ports: CHAPTER SECONDS.
 shot chimp 1 20

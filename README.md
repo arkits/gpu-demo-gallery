@@ -2,7 +2,7 @@
 
 [Open the gallery](https://gpu-demo-gallery.pages.dev)
 
-Playable ports of 67 graphics card demos from 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA, originally released between 1997 and 2010. The old Glide, S3D, OpenGL and Direct3D programs now run in the browser with WebGPU or WebGL2. Each demo also has a native player.
+Playable ports of 68 graphics card demos from 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA, originally released between 1997 and 2010. The old Glide, S3D, OpenGL and Direct3D programs now run in the browser with WebGPU or WebGL2. Each demo also has a native player.
 
 These are ports, not recordings or emulators. They read the original models, textures, shaders and audio, then reproduce the rendering, animation and controls in Rust with [wgpu](https://wgpu.rs/). The individual demo folders document the reverse engineering and any remaining differences from the originals.
 
@@ -89,6 +89,7 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 | Box of Smoke | 2006 | NVIDIA GeForce 8 | [Play](https://box-of-smoke-port.pages.dev) | [Code](demos/box-of-smoke) |
 | Human Head | 2007 | NVIDIA GeForce 8800 Ultra | [Play](https://human-head-port.pages.dev) | [Code](demos/human-head) |
 | Cascades | 2008 | NVIDIA GeForce 8 | [Play](https://cascades-port.pages.dev) | [Code](demos/cascades) |
+| Supersonic Sled | 2010 | NVIDIA GeForce GTX 480 | [Play](https://supersonic-sled-port.pages.dev) | [Code](demos/supersonic-sled) |
 | Endless City | 2010 | NVIDIA GeForce GTX 580 | [Play](https://endless-city-port.pages.dev) | [Code](demos/endless-city) |
 
 ## Repository layout

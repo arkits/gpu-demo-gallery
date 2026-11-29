@@ -1,0 +1,63 @@
+# Supersonic Sled
+
+A port of NVIDIA's "Supersonic Sled" demo for the GeForce GTX 480 (2010, Direct3D 11,
+PhysX, CUDA) to current systems: browsers with WebGPU, macOS and Windows. Written in Rust
+with wgpu. A rocket sled with a pilot strapped to it runs down a desert test track on the
+Mile High Mesa; hold the throttle and it goes past the speed of sound.
+
+It follows `SupersonicSled.exe` as decompiled: the scene files and how the demo merges
+them, the render passes it builds (supersampling, shadows, the composite and colour
+correction), the sliders, the sled controller and its forces, the cameras and their
+automatic cuts, the pilot's animation clips, the particles and the sounds. It reads the
+demo's own scenes (`.nma`/`.nmb`), textures, sliders, curves and sounds; the compiled
+shaders (DXBC in the `.bin` files) are translated to WGSL. PhysX is replaced by rapier,
+CUDA by the CPU.
+
+Play it: https://supersonic-sled-port.pages.dev
+
+The demo's files are NVIDIA's and are not in this repository. Put the contents of its
+install folder (the one with `bin`, `models`, `shaders`, `textures`, `audio`, `util`) in
+`data/`, or point `SLED_DATA` at it.
+
+    scripts/dev.sh run      native player
+    scripts/dev.sh web      build the browser version into dist/cloudflare
+    scripts/dev.sh check    format, wasm build, tests
+
+| Input | Action |
+|---|---|
+| ↑ (hold) | Thrust: the engine lights, the brakes release and the sled goes |
+| ↓ (hold) | Brakes |
+| ← → | Cameras: automatic, pilot, two chase cameras, shack, arch, bridge |
+| Enter | Back to the start |
+| Space | Pause |
+| m | Mute |
+| F11 (native), f (page) | Full screen |
+
+## How close it is
+
+Ported: every scene file the demo loads, all 130 shaders it uses, the render pass graph
+including the supersample and composite passes, the sun's shadow map with the demo's
+four shadow rigs, colour correction from the sliders, the sky, the heightfield terrain
+(drawn without tessellation), the sled's physics (thrust ramp, drag, brakes, the skids held
+to the track), the pilot's body and face clips and the clip state machine, the cameras and
+their speed-triggered cuts, the jet flame cones, the spline thrust fire, brake sparks and
+the sounds.
+
+Not ported yet, so different from the original:
+
+- Hull/domain shader tessellation of the terrain; the untessellated mesh is drawn.
+- The thrust smoke, sled dust and the other emitter particles except brake sparks; the
+  low-resolution particle path.
+- Destruction: the shack, arch, bridge and crates do not break (PhysX fracture and the
+  CUDA debris kernel), and the explosion, eject, boosters and ragdoll.
+- The CUDA fluid dust (stable fluids with an FFT).
+- Foliage instancing (grass, bushes, large cacti).
+- The on-screen interface (speedometer, timer, buttons) and the attract-mode autoplay
+  presets.
+- Collision sounds; which loop plays when is reconstructed from the sounds' names.
+
+PhysX 2.8 rigid bodies and joints are rebuilt on rapier; the sled is one rigid body on a
+slide along the track (the original holds four skids to the track with point-on-line
+constraints), so it cannot derail.
+
+How the original works: [docs/ENGINE.md](docs/ENGINE.md).

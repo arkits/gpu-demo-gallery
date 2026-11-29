@@ -1,0 +1,91 @@
+# How Supersonic Sled works
+
+Notes from the decompiled `SupersonicSled.exe` (addresses are its virtual addresses) and
+the demo's files, as used by this port. `[I]` marks what is inferred rather than read.
+
+## Files
+
+- `bin/args.txt` lists the scene files; the sled model is argument 35, then the
+  background, interface and particle scenes. The supersample scene
+  (`util/models/supersample.nma`) and `terrainTess` are added in code.
+- Scenes are text `.nma` with identical binary `.nmb.gz` twins. Binary field ids are the
+  per-type registration order (`_rea/sled/schema.json`). Paths are relative to `bin/` and
+  case-insensitive.
+- Merging (`0x420bf0`, `0x420740`): identical duplicates are dropped and passes of the
+  same name append their shape lists. Names resolve within their own file first: several
+  files define their own `g_TransformPool`.
+- Shaders ship as `.bin`: `[u32 source length][u32 DXBC length]`, HLSL source, DXBC.
+  The port translates DXBC (SM4/5) to WGSL; vertex inputs are named by the HLSL
+  `a2vConnector` fields.
+- Sliders: `models/basesliders_*.txt` set params as `owner/param v0 v1 v2 v3`;
+  `DEMO_PARAMS` holds application tunables (sled, cameras, particles, sound).
+
+## Rendering
+
+- Supersampling (`0x425990`): the primary pass becomes `scenePass` into `bigRenderColor`
+  and `bigRenderVel` with `bigRenderDepth`; `finalCompPass` writes `finalCompTarget`
+  (sRGB); a new primary pass blits it. `depthResolvePass` moves in front of the particle
+  passes; it writes view depth to `bigRenderFloatDepthTarget` for soft particles.
+- Textures: "default" format means sRGB for colour and linear for L8 (`0x5a39d0`,
+  `0x542b80`). TGA rows stay bottom-up (`0x6cd650`); cube crosses split per `0x6ce7b0`.
+- Matrices go to constant buffers row-major. Maya cameras: vertical field of view
+  2·atan(vertical aperture / 2 / (focal length · 0.03937)), right-handed, D3D depth.
+- Built-in states (`0x5db200`): back-face culling, blending off, depth less with writes,
+  linear clamped sampling. `MiscParam` kinds at `0x5cf0c0`.
+- Colour correction (`COLOR_CORRECT_CB`) is computed from `DEMO_PARAMS` (`0x46f0e0`,
+  `0x46f630`).
+- Shadows (`0x424290`): the sun's orthographic shadow camera is fitted around one of four
+  rigs: the pilot (`pilot:tp_Spine3`, radius 5), shack (50), bridge (350), arch (500).
+- Shapes whose names contain `DoNotDraw` are skipped (`0x4282a0`).
+- Built-in `_meshQuad` (`0x5de930`): corners (±1, ±1, 0), UVs 0..1, a 4-index strip.
+
+## Sled
+
+- PhysX 2.8.1, fixed step 1/120 s, gravity −9.81. The skids are held to the track by four
+  point-on-line constraints along +z (`0x49b8c0`); the rails ignore the skids
+  (`0x4ab9e0`).
+- Controller: thrust ramps between low- and high-speed settings (`0x49ae80`), forces and
+  drag at `0x497300`, brakes per skid. The engine lights 1.95–2.05 s after launch
+  (`0x4a4f90`), driving `isEngineOn` for the flame cones.
+- The pilot group is reparented to the seat (`0x4adf80`). Body clips follow the state
+  machine at `0x4a9e00` (idle, brake release, launch, loops A and B with chance
+  branches by speed); face clips are weighted by speed.
+- The terrain heightfield: 10 × 40 tiles of 660 m from `UnifiedMainStrip.dds` (R32F),
+  height = 1485·d^(1/2.2) − 1298.1.
+
+## Cameras
+
+- Presets and events from the model files; events fire when the sled passes a z
+  position (`0x4063e0`). The navigator blends towards the target shot with
+  α = min(1, speed·dt) (`0x402cf0`); orbit pitch and yaw around a look-at point at a
+  distance. Follow targets: none, pilot, sled, sled offset.
+
+## Particles
+
+- `ParticleManagerSSS` (`0x524b90`) has 16 styles (names at `0x8f5ce8`: default,
+  thrustSmoke, sledDust, impactDust, debrisDust, objectSteam, boosterSmoke, ejectSmoke,
+  bridgeDust, shackDust, archDust, brakeSparks, thrustFire, exp_engine_fire,
+  exp_engine_sparks, exp_chassis_fire). Each style's `ParticleParams/<style><Param>`
+  sliders fill `g_Particle_CB` (`g_particleSelect` bits: VS_FireUV, VS_Spline, VS_XFlip,
+  VS_TexRot, VS_VelStretch, VS_Shrink in x; PS_ParticleSmoke … PS_Sun_Lit in y;
+  SelectTex in z) or the emitters (`0x5291b0`).
+- Emitter record (144 bytes, CUDA constant `g_emitterData`, `0x51a040`): position,
+  velocity, dimension, velocity at the previous and current frame with speed,
+  variability, gravity/damping/max speed, start time, duration, output, life, size.
+  `ParticleMgrUpdate_k` (`_rea/sled/ptx/3.ptx`) ages each slot, respawns it behind the
+  emitter by the overshoot while the emitter runs, applies gravity, damping and the speed
+  cap, and stores the squared distance to the eye for sorting.
+- Thrust fire (`NVSplineParticleSystem`, `0x51c860`, `0x51cba0`): `dt · Output`
+  particles a frame (stochastic rounding) on the 16 curves of
+  `models/curves_thruster_fire.txt`, moved along their curve by age / life in the sled's
+  frame. Brake sparks: four emitters on the skids (style 11), on while braking
+  (`0x526d00`). Eject smoke: emitters at `s_p:SeatThrustPosL/R` (`0x52afa0`).
+- `Particles.vsh` draws `_meshQuad` instanced, reading position/size, velocity, random
+  and style/distance/age/life buffers by instance id.
+
+## Sound
+
+FMOD with 3D inverse roll-off; volumes and distances from `Sound_dataParams` sliders.
+The files are loaded at `0x507470`. Which loop plays when (idle, base, crackle, track,
+wind, brakes, gear accents, sonic boom) is reconstructed from the names and the sled's
+state [I].
