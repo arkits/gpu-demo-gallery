@@ -182,6 +182,15 @@ pub mod op {
     pub const LD_STRUCTURED: u32 = 167;
     pub const STORE_STRUCTURED: u32 = 168;
     pub const SYNC: u32 = 190;
+    pub const CASE_: u32 = 6;
+    pub const LD_MS: u32 = 46;
+    pub const ENDSWITCH_: u32 = 23;
+    pub const GATHER4: u32 = 109;
+    pub const SAMPLE_INFO: u32 = 111;
+    pub const GATHER4_C: u32 = 126;
+    pub const GATHER4_PO: u32 = 127;
+    pub const FIRSTBIT_SHI: u32 = 137;
+    pub const UADDC: u32 = 132;
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -165,6 +165,7 @@ struct Ctx<'a> {
     sv_inputs: BTreeMap<u32, u32>,
     ps_interp: BTreeMap<u32, u32>,
     err: Option<String>,
+    switch_open: Vec<bool>,
 }
 
 impl<'a> Ctx<'a> {
@@ -787,6 +788,165 @@ impl<'a> Ctx<'a> {
                     self.line("storageBarrier();");
                 }
             }
+            op::UDIV => {
+                // udiv quot, rem, a, b
+                let a = self.src(&o[2], Ty::U);
+                let b = self.src(&o[3], Ty::U);
+                if o[0].ty != ot::NULL {
+                    self.store(&o[0], format!("select({a} / max({b}, vec4<u32>(1u)), vec4<u32>(0xffffffffu), {b} == vec4<u32>(0u))"), Ty::U, false);
+                }
+                if o[1].ty != ot::NULL {
+                    self.store(&o[1], format!("select({a} % max({b}, vec4<u32>(1u)), vec4<u32>(0xffffffffu), {b} == vec4<u32>(0u))"), Ty::U, false);
+                }
+            }
+            op::UBFE | op::IBFE => {
+                // D3D: width = src0 & 31, offset = src1 & 31; width 0 -> 0;
+                // width + offset >= 32 -> plain shift.
+                let w = self.src(&o[1], Ty::U);
+                let off = self.src(&o[2], Ty::U);
+                let ty = if ins.op == op::UBFE { Ty::U } else { Ty::I };
+                let v = self.src(&o[3], ty);
+                let f = if ins.op == op::UBFE { "u32" } else { "i32" };
+                self.line(&format!("{{ let bw = {w} & vec4<u32>(31u); let bo = {off} & vec4<u32>(31u); let bv = {v};"));
+                self.depth += 1;
+                // WGSL clamps offset/count like D3D's ubfe/ibfe rules.
+                let e = format!(
+                    "vec4<{f}>(extractBits(bv.x, bo.x, bw.x), extractBits(bv.y, bo.y, bw.y), extractBits(bv.z, bo.z, bw.z), extractBits(bv.w, bo.w, bw.w))"
+                );
+                self.store(&o[0], e, ty, false);
+                self.depth -= 1;
+                self.line("}");
+            }
+            op::BFI => {
+                let w = self.src(&o[1], Ty::U);
+                let off = self.src(&o[2], Ty::U);
+                let ins_ = self.src(&o[3], Ty::U);
+                let base = self.src(&o[4], Ty::U);
+                self.line(&format!("{{ let fw = {w} & vec4<u32>(31u); let fo = {off} & vec4<u32>(31u); let fi = {ins_}; let fb = {base};"));
+                self.depth += 1;
+                self.store(&o[0], "vec4<u32>(insertBits(fb.x, fi.x, fo.x, fw.x), insertBits(fb.y, fi.y, fo.y, fw.y), insertBits(fb.z, fi.z, fo.z, fw.z), insertBits(fb.w, fi.w, fo.w, fw.w))".into(), Ty::U, false);
+                self.depth -= 1;
+                self.line("}");
+            }
+            op::BFREV => {
+                let a = self.src(&o[1], Ty::U);
+                self.store(&o[0], format!("reverseBits({a})"), Ty::U, false);
+            }
+            op::COUNTBITS => {
+                let a = self.src(&o[1], Ty::U);
+                self.store(&o[0], format!("countOneBits({a})"), Ty::U, false);
+            }
+            op::FIRSTBIT_LO => {
+                let a = self.src(&o[1], Ty::U);
+                self.store(&o[0], format!("firstTrailingBit({a})"), Ty::U, false);
+            }
+            op::FIRSTBIT_HI => {
+                // D3D counts from the MSB: 31 - firstLeadingBit, ~0 if none.
+                let a = self.src(&o[1], Ty::U);
+                self.store(&o[0], format!("select(vec4<u32>(31u) - firstLeadingBit({a}), vec4<u32>(0xffffffffu), {a} == vec4<u32>(0u))"), Ty::U, false);
+            }
+            op::FIRSTBIT_SHI => {
+                let a = self.src(&o[1], Ty::I);
+                self.store(&o[0], format!("select(vec4<u32>(31u) - firstLeadingBit({a}), vec4<u32>(0xffffffffu), ({a} == vec4<i32>(0)) | ({a} == vec4<i32>(-1)))"), Ty::U, false);
+            }
+            op::F32TOF16 => {
+                let a = self.src(&o[1], Ty::F);
+                self.store(&o[0], format!("vec4<u32>(pack2x16float(vec2<f32>(({a}).x, 0.0)), pack2x16float(vec2<f32>(({a}).y, 0.0)), pack2x16float(vec2<f32>(({a}).z, 0.0)), pack2x16float(vec2<f32>(({a}).w, 0.0)))"), Ty::U, false);
+            }
+            op::F16TOF32 => {
+                let a = self.src(&o[1], Ty::U);
+                self.store(&o[0], format!("vec4<f32>(unpack2x16float(({a}).x & 0xffffu).x, unpack2x16float(({a}).y & 0xffffu).x, unpack2x16float(({a}).z & 0xffffu).x, unpack2x16float(({a}).w & 0xffffu).x)"), Ty::F, false);
+            }
+            op::SWITCH => {
+                let a = self.src(&o[0], Ty::I);
+                self.line(&format!("switch ({a}).x {{"));
+                self.depth += 1;
+                self.switch_open.push(false);
+            }
+            op::CASE_ | op::DEFAULT => {
+                let label = if ins.op == op::DEFAULT {
+                    "default".to_string()
+                } else {
+                    format!("{}i", o[0].imm[0] as i32)
+                };
+                // Consecutive labels with no statements between them share a body.
+                if self.switch_open.last().copied() == Some(true) {
+                    let trimmed = self.out.trim_end_matches('\n');
+                    let last_start = trimmed.rfind('\n').map_or(0, |i| i + 1);
+                    let last = trimmed[last_start..].trim().to_string();
+                    if last.starts_with("case ") && last.ends_with(": {") {
+                        let head = last.trim_end_matches(": {").to_string();
+                        self.out.truncate(last_start);
+                        self.depth -= 1;
+                        self.line(&format!("{head}, {label}: {{"));
+                        self.depth += 1;
+                        return;
+                    }
+                    self.depth -= 1;
+                    self.line("}");
+                }
+                let label = if ins.op == op::DEFAULT {
+                    label
+                } else {
+                    format!("case {label}")
+                };
+                let label = if label == "default" {
+                    "case default".to_string()
+                } else {
+                    label
+                };
+                self.line(&format!("{label}: {{"));
+                self.depth += 1;
+                if let Some(l) = self.switch_open.last_mut() {
+                    *l = true;
+                }
+            }
+            op::ENDSWITCH_ => {
+                if let Some(open) = self.switch_open.pop() {
+                    if open {
+                        self.depth -= 1;
+                        self.line("}");
+                    }
+                }
+                self.depth = self.depth.saturating_sub(1);
+                self.line("}");
+            }
+            op::GATHER4 | op::GATHER4_C => {
+                let slot = o[2].reg();
+                let samp = o[3].reg();
+                let (_, sw) = self.tex_coord(slot);
+                let coord = self.src(&o[1], Ty::F);
+                let off = self.offset_arg(ins, sw.len());
+                let comp = Self::resource_swizzle(&o[3]);
+                let ch = match comp.chars().nth(1) {
+                    Some('y') => 1,
+                    Some('z') => 2,
+                    Some('w') => 3,
+                    _ => 0,
+                };
+                let e = if ins.op == op::GATHER4 {
+                    let depth = self
+                        .textures
+                        .get(&slot)
+                        .is_some_and(|t| t.0.starts_with("texture_depth"));
+                    if depth {
+                        format!("textureGather(t{slot}, s{samp}, ({coord}).{sw}{off})")
+                    } else {
+                        format!("textureGather({ch}, t{slot}, s{samp}, ({coord}).{sw}{off})")
+                    }
+                } else {
+                    let r = self.src(&o[4], Ty::F);
+                    if !self.comparison_samplers.contains(&samp) {
+                        self.comparison_samplers.push(samp);
+                    }
+                    if let Some(t) = self.textures.get_mut(&slot) {
+                        t.0 = "texture_depth_2d";
+                    }
+                    format!("textureGatherCompare(t{slot}, s{samp}, ({coord}).{sw}, ({r}).x{off})")
+                };
+                let rs = Self::resource_swizzle(&o[2]);
+                self.store(&o[0], format!("({e}){rs}"), Ty::F, false);
+            }
             x => self.fail(format!("opcode {x}")),
         }
     }
@@ -895,6 +1055,7 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         sv_inputs: BTreeMap::new(),
         ps_interp: BTreeMap::new(),
         err: None,
+        switch_open: Vec::new(),
     };
     let mut rf = Reflect::default();
     let mut cbs = BTreeMap::new();

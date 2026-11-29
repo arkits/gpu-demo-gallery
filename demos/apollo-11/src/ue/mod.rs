@@ -1,5 +1,6 @@
 //! Readers for the demo's cooked Unreal Engine 4 content.
 
+pub mod global;
 pub mod mat;
 pub mod mesh;
 pub mod pak;
