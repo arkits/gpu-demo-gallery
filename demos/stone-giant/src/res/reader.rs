@@ -9,7 +9,11 @@ pub struct Rd<'a> {
 
 impl<'a> Rd<'a> {
     pub fn new(d: &'a [u8]) -> Self {
-        Rd { d, p: 0, bad: false }
+        Rd {
+            d,
+            p: 0,
+            bad: false,
+        }
     }
     pub fn at(d: &'a [u8], p: usize) -> Self {
         Rd { d, p, bad: false }
@@ -29,11 +33,19 @@ impl<'a> Rd<'a> {
     }
     pub fn u16(&mut self) -> u16 {
         let b = self.bytes(2);
-        if b.len() < 2 { 0 } else { u16::from_le_bytes([b[0], b[1]]) }
+        if b.len() < 2 {
+            0
+        } else {
+            u16::from_le_bytes([b[0], b[1]])
+        }
     }
     pub fn u32(&mut self) -> u32 {
         let b = self.bytes(4);
-        if b.len() < 4 { 0 } else { u32::from_le_bytes(b.try_into().unwrap()) }
+        if b.len() < 4 {
+            0
+        } else {
+            u32::from_le_bytes(b.try_into().unwrap())
+        }
     }
     pub fn i32(&mut self) -> i32 {
         self.u32() as i32

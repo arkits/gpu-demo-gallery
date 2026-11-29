@@ -25,7 +25,11 @@ impl Material {
         let n = [1, 2, 3, 4].get(v.kind as usize).copied().unwrap_or(4);
         let o = v.offset as usize;
         let b = self.values.get(o..o + 4 * n)?;
-        Some(b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect())
+        Some(
+            b.chunks_exact(4)
+                .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+                .collect(),
+        )
     }
 }
 
@@ -42,10 +46,20 @@ pub fn parse(d: &[u8]) -> Result<Vec<Material>, String> {
         let variables = r.list(|r| {
             let kind = r.u32();
             r.u32();
-            Variable { kind, name: r.u32(), offset: r.u32() }
+            Variable {
+                kind,
+                name: r.u32(),
+                offset: r.u32(),
+            }
         });
         let values = r.blob().to_vec();
-        Material { name, shader, textures, variables, values }
+        Material {
+            name,
+            shader,
+            textures,
+            variables,
+            values,
+        }
     });
     if !r.done() {
         return Err(format!("material parse ended at {} of {}", r.p, d.len()));

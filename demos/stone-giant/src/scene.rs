@@ -93,7 +93,11 @@ impl Resources {
     pub fn new(gpu: &Gpu, bundles: Bundles) -> Self {
         let white = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("white"),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -104,8 +108,16 @@ impl Resources {
         gpu.queue.write_texture(
             white.as_image_copy(),
             &[255, 255, 255, 255],
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: None },
-            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
         );
         let view = white.create_view(&Default::default());
         let srgb = white.create_view(&wgpu::TextureViewDescriptor {
@@ -117,7 +129,12 @@ impl Resources {
             textures: HashMap::new(),
             materials: HashMap::new(),
             units: HashMap::new(),
-            white: Rc::new(Texture { texture: white, view, srgb: Some(srgb), size: [1, 1] }),
+            white: Rc::new(Texture {
+                texture: white,
+                view,
+                srgb: Some(srgb),
+                size: [1, 1],
+            }),
         }
     }
 
@@ -157,7 +174,11 @@ impl Resources {
         let out: Vec<Rc<MaterialRes>> = list
             .into_iter()
             .map(|m| {
-                let textures = m.textures.iter().map(|(slot, t)| (*slot, self.texture(gpu, t))).collect();
+                let textures = m
+                    .textures
+                    .iter()
+                    .map(|(slot, t)| (*slot, self.texture(gpu, t)))
+                    .collect();
                 Rc::new(MaterialRes { mat: m, textures })
             })
             .collect();
@@ -183,22 +204,34 @@ impl Resources {
             .iter()
             .map(|m| {
                 use wgpu::util::DeviceExt;
-                let vertices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(name),
-                    contents: &pad4(&m.vertices),
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
-                });
+                let vertices = gpu
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some(name),
+                        contents: &pad4(&m.vertices),
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+                    });
                 let n = m.index_count() as usize;
                 let idx: Vec<u32> = if m.index32() {
-                    m.indices.chunks_exact(4).take(n).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect()
+                    m.indices
+                        .chunks_exact(4)
+                        .take(n)
+                        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                        .collect()
                 } else {
-                    m.indices.chunks_exact(2).take(n).map(|c| u16::from_le_bytes([c[0], c[1]]) as u32).collect()
+                    m.indices
+                        .chunks_exact(2)
+                        .take(n)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]) as u32)
+                        .collect()
                 };
-                let indices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(name),
-                    contents: bytemuck::cast_slice(&idx),
-                    usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
-                });
+                let indices = gpu
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some(name),
+                        contents: bytemuck::cast_slice(&idx),
+                        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
+                    });
                 GpuMesh {
                     vertices,
                     indices,
@@ -213,15 +246,33 @@ impl Resources {
         let batch_materials = u
             .meshes
             .iter()
-            .map(|m| m.batches.iter().map(|b| mats.iter().find(|x| x.mat.name == h32(&b.material)).cloned()).collect())
+            .map(|m| {
+                m.batches
+                    .iter()
+                    .map(|b| {
+                        mats.iter()
+                            .find(|x| x.mat.name == h32(&b.material))
+                            .cloned()
+                    })
+                    .collect()
+            })
             .collect();
         let state_machine = (!u.state_machine.is_empty())
-            .then(|| self.bundles.get_named(kind::state_machine(), &u.state_machine).and_then(crate::anim::parse_state_machine))
+            .then(|| {
+                self.bundles
+                    .get_named(kind::state_machine(), &u.state_machine)
+                    .and_then(crate::anim::parse_state_machine)
+            })
             .flatten();
         let anims = state_machine.as_ref().map_or(Vec::new(), |sm| {
             sm.states
                 .iter()
-                .map(|s| self.bundles.get_named(kind::animation(), &s.animation).and_then(crate::anim::Animation::parse).map(Rc::new))
+                .map(|s| {
+                    self.bundles
+                        .get_named(kind::animation(), &s.animation)
+                        .and_then(crate::anim::Animation::parse)
+                        .map(Rc::new)
+                })
                 .collect()
         });
         let bone_nodes = self
@@ -232,7 +283,15 @@ impl Resources {
             .iter()
             .map(|b| u.node(h32(b)))
             .collect();
-        let r = Rc::new(UnitRes { name: name.to_string(), state_machine, anims, bone_nodes, unit: u, meshes, batch_materials });
+        let r = Rc::new(UnitRes {
+            name: name.to_string(),
+            state_machine,
+            anims,
+            bone_nodes,
+            unit: u,
+            meshes,
+            batch_materials,
+        });
         self.units.insert(h, r.clone());
         Some(r)
     }
@@ -268,7 +327,15 @@ impl Instance {
         local[0] = pose * base0;
         let n = local.len();
         let visible = vec![true; res.unit.instances.len()];
-        let mut i = Instance { player: None, pose, res, local, world: vec![Mat4::IDENTITY; n], visible, alive: true };
+        let mut i = Instance {
+            player: None,
+            pose,
+            res,
+            local,
+            world: vec![Mat4::IDENTITY; n],
+            visible,
+            alive: true,
+        };
         i.update_world();
         i
     }
@@ -279,7 +346,14 @@ impl Instance {
             p.update(dt);
             p.apply(&mut self.local, self.pose);
         } else {
-            self.local[0] = self.pose * self.res.unit.local.first().copied().unwrap_or(Mat4::IDENTITY);
+            self.local[0] = self.pose
+                * self
+                    .res
+                    .unit
+                    .local
+                    .first()
+                    .copied()
+                    .unwrap_or(Mat4::IDENTITY);
         }
         self.update_world();
     }
@@ -288,14 +362,22 @@ impl Instance {
         let parents = &self.res.unit.parents;
         for i in 0..self.local.len() {
             let p = parents.get(i).copied().unwrap_or(-1);
-            self.world[i] = if p >= 0 && (p as usize) < i { self.world[p as usize] * self.local[i] } else { self.local[i] };
+            self.world[i] = if p >= 0 && (p as usize) < i {
+                self.world[p as usize] * self.local[i]
+            } else {
+                self.local[i]
+            };
         }
     }
 
     /// Starts the unit's state machine, if it has one.
     pub fn start_animation(&mut self) {
         if let Some(sm) = self.res.state_machine.clone() {
-            self.player = Some(crate::anim::Player::new(sm, self.res.anims.clone(), self.res.bone_nodes.clone()));
+            self.player = Some(crate::anim::Player::new(
+                sm,
+                self.res.anims.clone(),
+                self.res.bone_nodes.clone(),
+            ));
         }
     }
 
@@ -304,7 +386,8 @@ impl Instance {
     }
 
     pub fn node_position(&self, name: &str) -> Vec3 {
-        self.node(name).map_or(Vec3::ZERO, |n| self.world[n].w_axis.truncate())
+        self.node(name)
+            .map_or(Vec3::ZERO, |n| self.world[n].w_axis.truncate())
     }
 
     pub fn set_group_visible(&mut self, group: &str, on: bool) {

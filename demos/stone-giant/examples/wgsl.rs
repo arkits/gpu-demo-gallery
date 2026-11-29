@@ -8,7 +8,9 @@ use stone_giant::shader::{dxbc, wgsl};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let dir = std::env::var_os("STONE_GIANT_DATA").map(PathBuf::from).unwrap_or_else(|| "data".into());
+    let dir = std::env::var_os("STONE_GIANT_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "data".into());
     let mut b = Bundles::default();
     for e in std::fs::read_dir(dir.join("bundle")).unwrap() {
         let p = e.unwrap().path();
@@ -16,7 +18,11 @@ fn main() {
             b.add(std::fs::read(&p).unwrap());
         }
     }
-    let want = if let Some(x) = a[0].strip_prefix("#") { u32::from_str_radix(x, 16).unwrap() } else { h32(&a[0]) };
+    let want = if let Some(x) = a[0].strip_prefix("#") {
+        u32::from_str_radix(x, 16).unwrap()
+    } else {
+        h32(&a[0])
+    };
     let ctx = h32(a.get(1).map_or("default", |s| s));
     let pass: usize = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
     let stage_filter = a.get(3).cloned();
@@ -28,8 +34,11 @@ fn main() {
             let ti = lib.templates.iter().position(|x| x.name == t).unwrap();
             let p = &lib.programs[ti][0];
             println!("// states {:?}\n// samplers {:?}", p.states, p.samplers);
-            let parsed: Vec<Option<dxbc::Shader>> =
-                p.stages.iter().map(|s| (!s.code.is_empty()).then(|| dxbc::parse(&s.code).unwrap())).collect();
+            let parsed: Vec<Option<dxbc::Shader>> = p
+                .stages
+                .iter()
+                .map(|s| (!s.code.is_empty()).then(|| dxbc::parse(&s.code).unwrap()))
+                .collect();
             let mut link = wgsl::Link::default();
             if let Some(ps) = &parsed[4] {
                 link.varyings = wgsl::fragment_varyings(ps);
@@ -54,11 +63,36 @@ fn main() {
                     4 => wgsl::Mode::Fragment,
                     _ => wgsl::Mode::Compute,
                 };
-                println!("// ===== {} isgn {:?}\n// osgn {:?}", names[i], sh.isgn.iter().map(|e| (&e.name, e.index, e.reg, e.mask)).collect::<Vec<_>>(), sh.osgn.iter().map(|e| (&e.name, e.index, e.reg, e.mask)).collect::<Vec<_>>());
+                println!(
+                    "// ===== {} isgn {:?}\n// osgn {:?}",
+                    names[i],
+                    sh.isgn
+                        .iter()
+                        .map(|e| (&e.name, e.index, e.reg, e.mask))
+                        .collect::<Vec<_>>(),
+                    sh.osgn
+                        .iter()
+                        .map(|e| (&e.name, e.index, e.reg, e.mask))
+                        .collect::<Vec<_>>()
+                );
                 for cb in &sh.rdef.cbs {
-                    println!("// cb {} {:?}", cb.name, cb.vars.iter().map(|v| (&v.name, v.offset)).collect::<Vec<_>>());
+                    println!(
+                        "// cb {} {:?}",
+                        cb.name,
+                        cb.vars
+                            .iter()
+                            .map(|v| (&v.name, v.offset))
+                            .collect::<Vec<_>>()
+                    );
                 }
-                println!("// binds {:?}", sh.rdef.binds.iter().map(|b| (&b.name, b.ty, b.slot)).collect::<Vec<_>>());
+                println!(
+                    "// binds {:?}",
+                    sh.rdef
+                        .binds
+                        .iter()
+                        .map(|b| (&b.name, b.ty, b.slot))
+                        .collect::<Vec<_>>()
+                );
                 println!("{}", wgsl::translate(sh, mode, &link).unwrap().wgsl);
             }
         }

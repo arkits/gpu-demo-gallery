@@ -68,7 +68,14 @@ pub fn parse(d: &[u8]) -> Result<Dds<'_>, String> {
         return Err(format!("DDS format bits {bits} masks {masks:x?}"));
     };
     let faces = if caps2 & 0x200 != 0 { 6 } else { 1 };
-    Ok(Dds { width, height, mips, faces, format, data: &d[128..] })
+    Ok(Dds {
+        width,
+        height,
+        mips,
+        faces,
+        format,
+        data: &d[128..],
+    })
 }
 
 impl Dds<'_> {
@@ -81,7 +88,9 @@ impl Dds<'_> {
                 let w = (self.width >> m).max(1);
                 let h = (self.height >> m).max(1);
                 let n = self.format.level_size(w, h);
-                let Some(b) = self.data.get(o..o + n) else { return out };
+                let Some(b) = self.data.get(o..o + n) else {
+                    return out;
+                };
                 out.push((face, m, w, h, b));
                 o += n;
             }
@@ -97,7 +106,11 @@ pub fn decode_block(f: Format, b: &[u8], out: &mut [[u8; 4]; 16]) {
         let r = ((c >> 11) & 31) as u32;
         let g = ((c >> 5) & 63) as u32;
         let b = (c & 31) as u32;
-        [(r * 255 / 31) as u8, (g * 255 / 63) as u8, (b * 255 / 31) as u8]
+        [
+            (r * 255 / 31) as u8,
+            (g * 255 / 63) as u8,
+            (b * 255 / 31) as u8,
+        ]
     }
     fn color(b: &[u8], out: &mut [[u8; 4]; 16], alpha1: bool) {
         let c0 = u16::from_le_bytes([b[0], b[1]]);

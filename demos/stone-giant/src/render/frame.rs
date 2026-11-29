@@ -75,7 +75,13 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { tessellation: std::env::var_os("STONE_GIANT_NOTESS").is_none(), tri_size: 8.0, lighting: true, nv_dof: false, wireframe: false }
+        Settings {
+            tessellation: std::env::var_os("STONE_GIANT_NOTESS").is_none(),
+            tri_size: 8.0,
+            lighting: true,
+            nv_dof: false,
+            wireframe: false,
+        }
     }
 }
 
@@ -83,10 +89,14 @@ impl Default for Settings {
 #[derive(Clone)]
 pub struct GuiRect {
     pub material: Option<Rc<MaterialRes>>,
-    /// Pixels from the top-left.
+    /// Pixels from the bottom left (the Gui's y goes up).
     pub pos: [f32; 2],
     pub size: [f32; 2],
+    /// Texture rectangle: u0, v0 (top left), u1, v1.
+    pub uv: [f32; 4],
+    /// (a, r, g, b) 0–255 like the scripts' Color.
     pub color: [f32; 4],
+    pub layer: f32,
 }
 
 /// One particle cloud's billboards for this frame.
@@ -116,7 +126,6 @@ struct Target {
 
 /// One draw of a batch with one program.
 struct Item<'a> {
-    inst: &'a Instance,
     res: &'a UnitRes,
     mesh: usize,
     batch: usize,
@@ -130,6 +139,8 @@ struct Item<'a> {
 }
 
 pub struct Renderer {
+    /// Shader → its WIREFRAME variant (F1).
+    wire: HashMap<u32, u32>,
     pub config: Value,
     pub programs: Programs,
     targets: HashMap<String, Target>,
@@ -168,15 +179,24 @@ fn mat_bytes(m: &Mat4) -> [f32; 16] {
 }
 
 impl Renderer {
-    pub fn new(gpu: &Gpu, config: Value, programs: Programs, back_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        gpu: &Gpu,
+        config: Value,
+        programs: Programs,
+        back_format: wgpu::TextureFormat,
+    ) -> Self {
         use wgpu::util::DeviceExt;
         // The fullscreen triangle of FullscreenPass (0x4a3690): position, uv.
-        let tri: [f32; 15] = [-1.0, -3.0, 0.0, 0.0, 2.0, 3.0, 1.0, 0.0, 2.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0];
-        let fs_tri = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("fullscreen"),
-            contents: bytemuck::cast_slice(&tri),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let tri: [f32; 15] = [
+            -1.0, -3.0, 0.0, 0.0, 2.0, 3.0, 1.0, 0.0, 2.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0,
+        ];
+        let fs_tri = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("fullscreen"),
+                contents: bytemuck::cast_slice(&tri),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
         let zero = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("zero"),
             size: 64,
@@ -184,6 +204,10 @@ impl Renderer {
             mapped_at_creation: false,
         });
         Renderer {
+            wire: super::wireframe::WIREFRAME
+                .iter()
+                .map(|(a, b)| (h32(a), h32(b)))
+                .collect(),
             config,
             programs,
             targets: HashMap::new(),
@@ -204,11 +228,16 @@ impl Renderer {
                 mapped_at_creation: false,
             }),
             pvb_data: Vec::new(),
-            corners: wgpu::util::DeviceExt::create_buffer_init(&gpu.device, &wgpu::util::BufferInitDescriptor {
-                label: Some("billboard corners"),
-                contents: bytemuck::cast_slice(&[-1.0f32, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0]),
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
+            corners: wgpu::util::DeviceExt::create_buffer_init(
+                &gpu.device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("billboard corners"),
+                    contents: bytemuck::cast_slice(&[
+                        -1.0f32, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0,
+                    ]),
+                    usage: wgpu::BufferUsages::VERTEX,
+                },
+            ),
             warned: Default::default(),
         }
     }
@@ -236,26 +265,49 @@ impl Renderer {
             }
             let scale = |k: &str| r.get(k).num().unwrap_or(1.0);
             let (tw, th) = if r.get("width").num().is_some() {
-                (r.get("width").num().unwrap() as u32, r.get("height").num().unwrap() as u32)
+                (
+                    r.get("width").num().unwrap() as u32,
+                    r.get("height").num().unwrap() as u32,
+                )
             } else {
-                (((w as f32) * scale("w_scale")) as u32, ((h as f32) * scale("h_scale")) as u32)
+                (
+                    ((w as f32) * scale("w_scale")) as u32,
+                    ((h as f32) * scale("h_scale")) as u32,
+                )
             };
             let format = format_of(fmt);
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(&name),
-                size: wgpu::Extent3d { width: tw.max(1), height: th.max(1), depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: tw.max(1),
+                    height: th.max(1),
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor {
-                aspect: if format.has_depth_aspect() { wgpu::TextureAspect::DepthOnly } else { wgpu::TextureAspect::All },
+                aspect: if format.has_depth_aspect() {
+                    wgpu::TextureAspect::DepthOnly
+                } else {
+                    wgpu::TextureAspect::All
+                },
                 ..Default::default()
             });
-            self.targets.insert(name.clone(), Target { texture, view, format, size: [tw.max(1), th.max(1)] });
+            self.targets.insert(
+                name.clone(),
+                Target {
+                    texture,
+                    view,
+                    format,
+                    size: [tw.max(1), th.max(1)],
+                },
+            );
         }
     }
 
@@ -274,7 +326,14 @@ impl Renderer {
         let v = view.view();
         let p = view.projection(aspect);
         let vp = p * v;
-        let globals = Globals { view: *view, v, p, vp, size: [w as f32, h as f32], settings: self.settings };
+        let globals = Globals {
+            view: *view,
+            v,
+            p,
+            vp,
+            size: [w as f32, h as f32],
+            settings: self.settings,
+        };
 
         // Draw items per layer.
         let ctx_default = h32("default");
@@ -288,26 +347,52 @@ impl Renderer {
                 if !inst.visible.get(mi).copied().unwrap_or(true) {
                     continue;
                 }
-                let Some(m) = res.unit.instance_mesh(mesh_inst) else { continue };
+                let Some(m) = res.unit.instance_mesh(mesh_inst) else {
+                    continue;
+                };
                 let mesh = &res.unit.meshes[m];
-                let world = inst.world.get(mesh_inst.node as usize).copied().unwrap_or(Mat4::IDENTITY);
-                let skin = res.unit.instance_skin(mesh_inst).map(|s| &res.unit.skins[s]).map(|s| {
-                    s.nodes
-                        .iter()
-                        .zip(&s.inv_bind)
-                        .map(|(&n, ib)| world.inverse() * inst.world.get(n as usize).copied().unwrap_or(Mat4::IDENTITY) * *ib)
-                        .collect::<Vec<_>>()
-                });
-                let c = Vec3::from_slice(&mesh.bounds[0..3]).lerp(Vec3::from_slice(&mesh.bounds[3..6]), 0.5);
+                let world = inst
+                    .world
+                    .get(mesh_inst.node as usize)
+                    .copied()
+                    .unwrap_or(Mat4::IDENTITY);
+                let skin = res
+                    .unit
+                    .instance_skin(mesh_inst)
+                    .map(|s| &res.unit.skins[s])
+                    .map(|s| {
+                        s.nodes
+                            .iter()
+                            .zip(&s.inv_bind)
+                            .map(|(&n, ib)| {
+                                world.inverse()
+                                    * inst
+                                        .world
+                                        .get(n as usize)
+                                        .copied()
+                                        .unwrap_or(Mat4::IDENTITY)
+                                    * *ib
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                let c = Vec3::from_slice(&mesh.bounds[0..3])
+                    .lerp(Vec3::from_slice(&mesh.bounds[3..6]), 0.5);
                 let wc = world.transform_point3(c);
                 let depth = (v.transform_point3(wc)).y;
                 for (bi, _) in mesh.batches.iter().enumerate() {
                     let mat = res.batch_materials[m][bi].clone();
                     let Some(mt) = &mat else { continue };
-                    for prog in self.programs.passes(gpu, mt.mat.shader, ctx_default) {
+                    let shader = if self.settings.wireframe {
+                        self.wire
+                            .get(&mt.mat.shader)
+                            .copied()
+                            .unwrap_or(mt.mat.shader)
+                    } else {
+                        mt.mat.shader
+                    };
+                    for prog in self.programs.passes(gpu, shader, ctx_default) {
                         let layer = prog.layers.first().copied().unwrap_or(0);
                         items.entry(layer).or_default().push(Item {
-                            inst,
                             res,
                             mesh: m,
                             batch: bi,
@@ -325,8 +410,8 @@ impl Renderer {
 
         let mut enc = gpu.device.create_command_encoder(&Default::default());
 
-        // Tessellation work for the gbuffer items, before any render pass.
-        if let Some(list) = items.get_mut(&h32("gbuffer")) {
+        // Tessellation work for every tessellated item, before any render pass.
+        for list in items.values_mut() {
             for it in list.iter_mut() {
                 if it.prog.tessellated() {
                     it.tess_slot = self.record_tess(gpu, &mut enc, it, &globals);
@@ -334,18 +419,50 @@ impl Renderer {
             }
         }
 
-        let layers = self.config.get("layer_configs").get("default").array().to_vec();
+        let layers = self
+            .config
+            .get("layer_configs")
+            .get("default")
+            .array()
+            .to_vec();
         let mut first = true;
         for layer in &layers {
             let name = layer.get("name").str().unwrap_or("");
             if let Some(g) = layer.get("resource_generator").str() {
-                let mods = self.config.get("resource_generators").get(g).get("modifiers").array().to_vec();
+                let mods = self
+                    .config
+                    .get("resource_generators")
+                    .get(g)
+                    .get("modifiers")
+                    .array()
+                    .to_vec();
                 self.run_modifiers(gpu, &mut enc, &mods, &globals, scene, back);
             }
-            let rts_p: Vec<String> = layer.get("render_targets").str().unwrap_or("").split_whitespace().map(String::from).collect();
-            self.draw_particles(gpu, &mut enc, scene, h32(name), &rts_p, layer.get("depth_stencil_target").str(), &globals, back);
+            let rts_p: Vec<String> = layer
+                .get("render_targets")
+                .str()
+                .unwrap_or("")
+                .split_whitespace()
+                .map(String::from)
+                .collect();
+            self.draw_particles(
+                gpu,
+                &mut enc,
+                scene,
+                h32(name),
+                &rts_p,
+                layer.get("depth_stencil_target").str(),
+                &globals,
+                back,
+            );
             let list = items.get_mut(&h32(name));
-            let rts: Vec<String> = layer.get("render_targets").str().unwrap_or("").split_whitespace().map(String::from).collect();
+            let rts: Vec<String> = layer
+                .get("render_targets")
+                .str()
+                .unwrap_or("")
+                .split_whitespace()
+                .map(String::from)
+                .collect();
             let ds = layer.get("depth_stencil_target").str();
             if first {
                 // Start of the viewport: clear the gbuffer and depth.
@@ -366,7 +483,10 @@ impl Renderer {
         if !scene.gui.is_empty() {
             self.draw_gui(gpu, &mut enc, &scene.gui, &globals, back);
         }
-        if let Some(t) = std::env::var("STONE_GIANT_SHOW").ok().filter(|t| self.targets.contains_key(t)) {
+        if let Some(t) = std::env::var("STONE_GIANT_SHOW")
+            .ok()
+            .filter(|t| self.targets.contains_key(t))
+        {
             let m = Value::Object(vec![
                 ("input".into(), Value::Str(t)),
                 ("output".into(), Value::Str("back_buffer".into())),
@@ -383,15 +503,35 @@ impl Renderer {
         gpu.queue.submit([enc.finish()]);
     }
 
-    fn view_of<'a>(&'a self, name: &str, back: &'a wgpu::TextureView) -> Option<&'a wgpu::TextureView> {
-        if name == "back_buffer" { Some(back) } else { self.targets.get(name).map(|t| &t.view) }
+    fn view_of<'a>(
+        &'a self,
+        name: &str,
+        back: &'a wgpu::TextureView,
+    ) -> Option<&'a wgpu::TextureView> {
+        if name == "back_buffer" {
+            Some(back)
+        } else {
+            self.targets.get(name).map(|t| &t.view)
+        }
     }
 
     fn format_of_target(&self, name: &str) -> wgpu::TextureFormat {
-        if name == "back_buffer" { self.back_format } else { self.targets.get(name).map_or(self.back_format, |t| t.format) }
+        if name == "back_buffer" {
+            self.back_format
+        } else {
+            self.targets
+                .get(name)
+                .map_or(self.back_format, |t| t.format)
+        }
     }
 
-    fn clear(&self, enc: &mut wgpu::CommandEncoder, rts: &[String], ds: Option<&str>, back: &wgpu::TextureView) {
+    fn clear(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        rts: &[String],
+        ds: Option<&str>,
+        back: &wgpu::TextureView,
+    ) {
         let atts: Vec<Option<wgpu::RenderPassColorAttachment>> = rts
             .iter()
             .filter_map(|n| self.view_of(n, back))
@@ -400,15 +540,30 @@ impl Renderer {
                     view: v,
                     resolve_target: None,
                     depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(if std::env::var_os("STONE_GIANT_RED").is_some() { wgpu::Color::RED } else { wgpu::Color::TRANSPARENT }), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(
+                            if std::env::var_os("STONE_GIANT_RED").is_some() {
+                                wgpu::Color::RED
+                            } else {
+                                wgpu::Color::TRANSPARENT
+                            },
+                        ),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })
             })
             .collect();
         let dv = self.depth_view(ds);
         let depth = dv.as_ref().map(|v| wgpu::RenderPassDepthStencilAttachment {
             view: v,
-            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-            stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Store }),
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0),
+                store: wgpu::StoreOp::Store,
+            }),
         });
         drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("clear"),
@@ -426,14 +581,19 @@ impl Renderer {
     }
 
     /// Constant buffer bytes for one RDEF cbuffer, filled by variable name.
-    fn cbuffer(&self, cb: &RdefCb, look: &dyn Fn(&str) -> Option<Vec<f32>>) -> Vec<u8> {
+    fn cbuffer(&self, cb: &RdefCb, look: &dyn Fn(&str) -> Option<Vec<f32>>, prog: u32) -> Vec<u8> {
         let size = (cb.size as usize).next_multiple_of(16).max(16);
         let mut b = vec![0u8; size];
         for var in &cb.vars {
             let vals = match look(&var.name) {
                 Some(v) => v,
                 None => {
-                    self.warn(format!("cbuffer {}: no value for {}", cb.name, var.name));
+                    self.warn(format!(
+                        "program {prog:08x} cbuffer {} {:?}: no value for {}",
+                        cb.name,
+                        cb.vars.iter().map(|v| &v.name).collect::<Vec<_>>(),
+                        var.name
+                    ));
                     continue;
                 }
             };
@@ -461,20 +621,29 @@ impl Renderer {
         let sh = &stage.shader;
         let mut offsets = Vec::new();
         for &(slot, _) in &stage.reflect.cbuffers {
-            let Some(bind) = sh.rdef.binds.iter().find(|b| b.ty == 0 && b.slot == slot) else { return None };
-            let Some(cb) = sh.rdef.cbs.iter().find(|c| c.name == bind.name) else { return None };
-            let bytes = self.cbuffer(cb, look);
+            let bind = sh.rdef.binds.iter().find(|b| b.ty == 0 && b.slot == slot)?;
+            let cb = sh.rdef.cbs.iter().find(|c| c.name == bind.name)?;
+            let bytes = self.cbuffer(cb, look, prog.name);
             let o = self.arena.push(&bytes)?;
             offsets.push((slot, o, bytes.len() as u64));
         }
         let mut views = Vec::new();
         for &(slot, _) in &stage.reflect.textures {
-            let name = sh.rdef.binds.iter().find(|b| b.ty == 2 && b.slot == slot).map(|b| b.name.clone()).unwrap_or_default();
+            let name = sh
+                .rdef
+                .binds
+                .iter()
+                .find(|b| b.ty == 2 && b.slot == slot)
+                .map(|b| b.name.clone())
+                .unwrap_or_default();
             let srgb = prog
                 .samplers
                 .iter()
                 .find(|s| s.0 == h32(&name))
-                .is_some_and(|s| s.1.iter().any(|x| x.0 == crate::res::shaderlib::rs::SRGB && x.1 != 0));
+                .is_some_and(|s| {
+                    s.1.iter()
+                        .any(|x| x.0 == crate::res::shaderlib::rs::SRGB && x.1 != 0)
+                });
             let v = match tex(&name) {
                 Some((v, _)) => v,
                 None => {
@@ -487,8 +656,19 @@ impl Renderer {
         }
         let mut samplers = Vec::new();
         for &(slot, _) in &stage.reflect.samplers {
-            let name = sh.rdef.binds.iter().find(|b| b.ty == 3 && b.slot == slot).map(|b| b.name.clone()).unwrap_or_default();
-            let states = prog.samplers.iter().find(|s| s.0 == h32(&name)).map(|s| s.1.clone()).unwrap_or_default();
+            let name = sh
+                .rdef
+                .binds
+                .iter()
+                .find(|b| b.ty == 3 && b.slot == slot)
+                .map(|b| b.name.clone())
+                .unwrap_or_default();
+            let states = prog
+                .samplers
+                .iter()
+                .find(|s| s.0 == h32(&name))
+                .map(|s| s.1.clone())
+                .unwrap_or_default();
             samplers.push((slot, gpu.sampler(&states)));
         }
         let mut entries = Vec::new();
@@ -503,15 +683,29 @@ impl Renderer {
             });
         }
         for (slot, v) in &views {
-            entries.push(wgpu::BindGroupEntry { binding: wgsl::TEX_BASE + slot, resource: wgpu::BindingResource::TextureView(v) });
+            entries.push(wgpu::BindGroupEntry {
+                binding: wgsl::TEX_BASE + slot,
+                resource: wgpu::BindingResource::TextureView(v),
+            });
         }
         for (slot, s) in &samplers {
-            entries.push(wgpu::BindGroupEntry { binding: wgsl::SAMP_BASE + slot, resource: wgpu::BindingResource::Sampler(s) });
+            entries.push(wgpu::BindGroupEntry {
+                binding: wgsl::SAMP_BASE + slot,
+                resource: wgpu::BindingResource::Sampler(s),
+            });
         }
-        Some(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries }))
+        Some(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout,
+            entries: &entries,
+        }))
     }
 
-    fn item_lookup<'b>(&'b self, it: &'b Item, g: &'b Globals) -> impl Fn(&str) -> Option<Vec<f32>> + 'b {
+    fn item_lookup<'b>(
+        &'b self,
+        it: &'b Item,
+        g: &'b Globals,
+    ) -> impl Fn(&str) -> Option<Vec<f32>> + 'b {
         move |name: &str| {
             if let Some(v) = g.lookup(name) {
                 return Some(v);
@@ -537,24 +731,32 @@ impl Renderer {
         }
     }
 
-    fn item_textures<'b>(&'b self, it: &'b Item) -> impl Fn(&str) -> Option<(wgpu::TextureView, bool)> + 'b {
+    fn item_textures<'b>(
+        &'b self,
+        it: &'b Item,
+    ) -> impl Fn(&str) -> Option<(wgpu::TextureView, bool)> + 'b {
         move |name: &str| {
             let h = h32(name);
             let m = it.mat.as_ref()?;
-            let srgb = it
-                .prog
-                .samplers
-                .iter()
-                .find(|s| s.0 == h)
-                .is_some_and(|s| s.1.iter().any(|x| x.0 == crate::res::shaderlib::rs::SRGB && x.1 != 0));
+            let srgb = it.prog.samplers.iter().find(|s| s.0 == h).is_some_and(|s| {
+                s.1.iter()
+                    .any(|x| x.0 == crate::res::shaderlib::rs::SRGB && x.1 != 0)
+            });
             let t = m.textures.iter().find(|t| t.0 == h)?;
-            let v = if srgb { t.1.srgb.clone().unwrap_or_else(|| t.1.view.clone()) } else { t.1.view.clone() };
+            let v = if srgb {
+                t.1.srgb.clone().unwrap_or_else(|| t.1.view.clone())
+            } else {
+                t.1.view.clone()
+            };
             Some((v, srgb))
         }
     }
 
     /// Vertex buffer layouts for a mesh, matching the VS inputs by semantic.
-    fn vertex_layout(stage: &StageCode, mesh: &GpuMesh) -> (Vec<Option<wgpu::VertexBufferLayout<'static>>>, bool) {
+    fn vertex_layout(
+        stage: &StageCode,
+        mesh: &GpuMesh,
+    ) -> (Vec<Option<wgpu::VertexBufferLayout<'static>>>, bool) {
         let mut attrs = Vec::new();
         let mut missing = Vec::new();
         for (reg, sem, idx, _ctype, _mask) in &stage.reflect.inputs {
@@ -566,7 +768,11 @@ impl Renderer {
                 _ => wgpu::VertexFormat::Unorm8x4,
             };
             match semantic_of(sem).and_then(|s| mesh.element(s, *idx)) {
-                Some((off, f)) => attrs.push(wgpu::VertexAttribute { format: fmt_of(f), offset: off as u64, shader_location: *reg }),
+                Some((off, f)) => attrs.push(wgpu::VertexAttribute {
+                    format: fmt_of(f),
+                    offset: off as u64,
+                    shader_location: *reg,
+                }),
                 None => missing.push(wgpu::VertexAttribute {
                     format: wgpu::VertexFormat::Float32x4,
                     offset: 0,
@@ -575,16 +781,30 @@ impl Renderer {
             }
         }
         let a: &'static [wgpu::VertexAttribute] = Box::leak(attrs.into_boxed_slice());
-        let mut v = vec![Some(wgpu::VertexBufferLayout { array_stride: mesh.stride as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: a })];
+        let mut v = vec![Some(wgpu::VertexBufferLayout {
+            array_stride: mesh.stride as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: a,
+        })];
         let has_missing = !missing.is_empty();
         if has_missing {
             let m: &'static [wgpu::VertexAttribute] = Box::leak(missing.into_boxed_slice());
-            v.push(Some(wgpu::VertexBufferLayout { array_stride: 0, step_mode: wgpu::VertexStepMode::Vertex, attributes: m }));
+            v.push(Some(wgpu::VertexBufferLayout {
+                array_stride: 0,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: m,
+            }));
         }
         (v, has_missing)
     }
 
-    fn record_tess(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, it: &Item, g: &Globals) -> Option<u32> {
+    fn record_tess(
+        &mut self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        it: &Item,
+        g: &Globals,
+    ) -> Option<u32> {
         let prog = it.prog.clone();
         let mesh = &it.res.meshes[it.mesh];
         let batch = &it.res.unit.meshes[it.mesh].batches[it.batch];
@@ -603,7 +823,14 @@ impl Renderer {
             let tv = collect_tex(&vs.shader, tex_ptr);
             drop(look);
             drop(texs);
-            self.stage_group_owned(gpu, &vs_pipe.get_bind_group_layout(0), vs, &prog, &vals, &tv)?
+            self.stage_group_owned(
+                gpu,
+                &vs_pipe.get_bind_group_layout(0),
+                vs,
+                &prog,
+                &vals,
+                &tv,
+            )?
         };
         let look = self.item_lookup(it, g);
         let texs = self.item_textures(it);
@@ -611,8 +838,26 @@ impl Renderer {
         let hs_tv = collect_tex(&hs.shader, &texs);
         drop(look);
         drop(texs);
-        let hs_group = self.stage_group_owned(gpu, &hs_pipe.get_bind_group_layout(0), hs, &prog, &hs_vals, &hs_tv)?;
-        self.tess.record(gpu, enc, &prog, mesh, batch.first_tri, batch.tris, &vs_pipe, &vs_group, &hs_pipe, &hs_group)
+        let hs_group = self.stage_group_owned(
+            gpu,
+            &hs_pipe.get_bind_group_layout(0),
+            hs,
+            &prog,
+            &hs_vals,
+            &hs_tv,
+        )?;
+        self.tess.record(
+            gpu,
+            enc,
+            &prog,
+            mesh,
+            batch.first_tri,
+            batch.tris,
+            &vs_pipe,
+            &vs_group,
+            &hs_pipe,
+            &hs_group,
+        )
     }
 
     fn stage_group_owned(
@@ -639,7 +884,8 @@ impl Renderer {
         g: &Globals,
         back: &wgpu::TextureView,
     ) {
-        let colors: Vec<wgpu::TextureFormat> = rts.iter().map(|n| self.format_of_target(n)).collect();
+        let colors: Vec<wgpu::TextureFormat> =
+            rts.iter().map(|n| self.format_of_target(n)).collect();
         // Prepare every draw (pipelines, bind groups) before opening the pass.
         struct Prepared {
             pipe: wgpu::RenderPipeline,
@@ -682,22 +928,49 @@ impl Renderer {
             let vvals = collect_lookup(&vstage.shader.rdef.cbs, &look);
             let vtex = collect_tex(&vstage.shader, &texs);
             let (pvals, ptex) = match &prog.ps {
-                Some(ps) => (collect_lookup(&ps.shader.rdef.cbs, &look), collect_tex(&ps.shader, &texs)),
+                Some(ps) => (
+                    collect_lookup(&ps.shader.rdef.cbs, &look),
+                    collect_tex(&ps.shader, &texs),
+                ),
                 None => Default::default(),
             };
             drop(look);
             drop(texs);
             let mut groups = Vec::new();
-            let Some(g0) = self.stage_group_owned(gpu, &pipe.get_bind_group_layout(0), vstage, &prog, &vvals, &vtex) else { continue };
+            let Some(g0) = self.stage_group_owned(
+                gpu,
+                &pipe.get_bind_group_layout(0),
+                vstage,
+                &prog,
+                &vvals,
+                &vtex,
+            ) else {
+                continue;
+            };
             groups.push((0, g0));
-            if let Some(ps) = &prog.ps {
-                if !ps.reflect.cbuffers.is_empty() || !ps.reflect.textures.is_empty() || !ps.reflect.samplers.is_empty() {
-                    let Some(g1) = self.stage_group_owned(gpu, &pipe.get_bind_group_layout(1), ps, &prog, &pvals, &ptex) else { continue };
-                    groups.push((1, g1));
-                }
+            if let Some(ps) = &prog.ps
+                && (!ps.reflect.cbuffers.is_empty()
+                    || !ps.reflect.textures.is_empty()
+                    || !ps.reflect.samplers.is_empty())
+            {
+                let Some(g1) = self.stage_group_owned(
+                    gpu,
+                    &pipe.get_bind_group_layout(1),
+                    ps,
+                    &prog,
+                    &pvals,
+                    &ptex,
+                ) else {
+                    continue;
+                };
+                groups.push((1, g1));
             }
             if let Some(slot) = it.tess_slot {
-                groups.push((wgsl::TESS_GROUP, self.tess.ds_group(gpu, &pipe.get_bind_group_layout(wgsl::TESS_GROUP), slot)));
+                groups.push((
+                    wgsl::TESS_GROUP,
+                    self.tess
+                        .ds_group(gpu, &pipe.get_bind_group_layout(wgsl::TESS_GROUP), slot),
+                ));
             }
             prepared.push(Prepared {
                 pipe,
@@ -719,17 +992,28 @@ impl Renderer {
                     view: v,
                     resolve_target: None,
                     depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
                 })
             })
             .collect();
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("layer"),
             color_attachments: &atts,
-            depth_stencil_attachment: depth_view.as_ref().map(|v| wgpu::RenderPassDepthStencilAttachment {
-                view: v,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+            depth_stencil_attachment: depth_view.as_ref().map(|v| {
+                wgpu::RenderPassDepthStencilAttachment {
+                    view: v,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                }
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
@@ -743,7 +1027,10 @@ impl Renderer {
             // SAFETY: `res` points into an Rc<UnitRes> held by the scene for the frame.
             let res = unsafe { &*p.res };
             if let Some(slot) = p.tess {
-                pass.set_index_buffer(self.tess.index_buffer().slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_index_buffer(
+                    self.tess.index_buffer().slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
                 pass.draw_indexed_indirect(self.tess.indirect_buffer(), slot as u64 * 20);
             } else {
                 let mesh = &res.meshes[p.mesh];
@@ -782,7 +1069,11 @@ impl Renderer {
                             ok = false;
                         }
                     }
-                    let list = if ok { m.get("pass_modifiers") } else { m.get("fail_modifiers") };
+                    let list = if ok {
+                        m.get("pass_modifiers")
+                    } else {
+                        m.get("fail_modifiers")
+                    };
                     let list = list.array().to_vec();
                     self.run_modifiers(gpu, enc, &list, g, scene, back);
                 }
@@ -794,15 +1085,34 @@ impl Renderer {
     }
 
     fn shader_program(&self, gpu: &Gpu, shader: &str) -> Option<Rc<Program>> {
-        self.programs.passes(gpu, h32(shader), h32("default")).into_iter().next()
+        self.programs
+            .passes(gpu, h32(shader), h32("default"))
+            .into_iter()
+            .next()
     }
 
-    fn fullscreen(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, m: &Value, g: &Globals, scene: &Scene, back: &wgpu::TextureView) {
+    fn fullscreen(
+        &mut self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        m: &Value,
+        g: &Globals,
+        scene: &Scene,
+        back: &wgpu::TextureView,
+    ) {
         let (prog, mat) = if let Some(s) = m.get("shader").str() {
             (self.shader_program(gpu, s), None)
         } else if let Some(mn) = m.get("material").str() {
             let mat = self.env_material(mn);
-            (mat.as_ref().and_then(|mt| self.programs.passes(gpu, mt.mat.shader, h32("default")).into_iter().next()), mat)
+            (
+                mat.as_ref().and_then(|mt| {
+                    self.programs
+                        .passes(gpu, mt.mat.shader, h32("default"))
+                        .into_iter()
+                        .next()
+                }),
+                mat,
+            )
         } else {
             (None, None)
         };
@@ -810,9 +1120,24 @@ impl Renderer {
             self.warn(format!("fullscreen pass without program: {m:?}"));
             return;
         };
-        let inputs: Vec<String> = m.get("input").str().unwrap_or("").split_whitespace().map(String::from).collect();
-        let outputs: Vec<String> = m.get("output").str().unwrap_or("").split_whitespace().map(String::from).collect();
-        if outputs.iter().any(|o| o != "back_buffer" && !self.targets.contains_key(o)) {
+        let inputs: Vec<String> = m
+            .get("input")
+            .str()
+            .unwrap_or("")
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let outputs: Vec<String> = m
+            .get("output")
+            .str()
+            .unwrap_or("")
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        if outputs
+            .iter()
+            .any(|o| o != "back_buffer" && !self.targets.contains_key(o))
+        {
             self.warn(format!("fullscreen pass output missing: {outputs:?}"));
             return;
         }
@@ -821,42 +1146,90 @@ impl Renderer {
         for (i, n) in inputs.iter().enumerate() {
             if let Some(t) = self.targets.get(n) {
                 texs.insert(format!("input_texture{i}"), (t.view.clone(), false));
-                vals.insert(format!("input_texture{i}_size"), vec![t.size[0] as f32, t.size[1] as f32]);
-                vals.insert(format!("inv_input_texture{i}_size"), vec![1.0 / t.size[0] as f32, 1.0 / t.size[1] as f32]);
+                vals.insert(
+                    format!("input_texture{i}_size"),
+                    vec![t.size[0] as f32, t.size[1] as f32],
+                );
+                vals.insert(
+                    format!("inv_input_texture{i}_size"),
+                    vec![1.0 / t.size[0] as f32, 1.0 / t.size[1] as f32],
+                );
             }
         }
         for (n, t) in &self.targets {
             texs.entry(n.clone()).or_insert((t.view.clone(), false));
         }
-        vals.insert("world_view_proj".into(), mat_bytes(&Mat4::IDENTITY).to_vec());
+        vals.insert(
+            "world_view_proj".into(),
+            mat_bytes(&Mat4::IDENTITY).to_vec(),
+        );
         vals.insert("world".into(), mat_bytes(&Mat4::IDENTITY).to_vec());
-        let colors: Vec<wgpu::TextureFormat> = outputs.iter().map(|n| self.format_of_target(n)).collect();
+        let colors: Vec<wgpu::TextureFormat> =
+            outputs.iter().map(|n| self.format_of_target(n)).collect();
         let Some(vs) = prog.vs.as_ref() else { return };
         let vertex = vec![Some(wgpu::VertexBufferLayout {
             array_stride: 20,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &[
-                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
-                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 12, shader_location: 1 },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: 12,
+                    shader_location: 1,
+                },
             ],
         })];
         // Input registers other than 0/1 are not fed by the fullscreen triangle.
         let _ = vs;
-        let key = PipeKey { vertex, colors, depth: None, tess: false, wireframe: false, topology: wgpu::PrimitiveTopology::TriangleList };
+        let key = PipeKey {
+            vertex,
+            colors,
+            depth: None,
+            tess: false,
+            wireframe: false,
+            topology: wgpu::PrimitiveTopology::TriangleList,
+        };
         let pipe = prog.pipeline(gpu, &key);
         let gl = |n: &str| {
             g.lookup(n).or_else(|| vals.get(n).cloned()).or_else(|| {
                 let mt = mat.as_ref()?;
                 let h = h32(n);
-                scene.env_values.get(&(mt.mat.name, h)).cloned().or_else(|| mt.mat.floats(h))
+                scene
+                    .env_values
+                    .get(&(mt.mat.name, h))
+                    .cloned()
+                    .or_else(|| mt.mat.floats(h))
             })
         };
-        let all: HashMap<String, Vec<f32>> =
-            collect_lookup(&vs.shader.rdef.cbs, &gl).into_iter().chain(prog.ps.as_ref().map_or(Default::default(), |ps| collect_lookup(&ps.shader.rdef.cbs, &gl))).collect();
-        let Some(g0) = self.stage_group_owned(gpu, &pipe.get_bind_group_layout(0), vs, &prog, &all, &texs) else { return };
+        let all: HashMap<String, Vec<f32>> = collect_lookup(&vs.shader.rdef.cbs, &gl)
+            .into_iter()
+            .chain(prog.ps.as_ref().map_or(Default::default(), |ps| {
+                collect_lookup(&ps.shader.rdef.cbs, &gl)
+            }))
+            .collect();
+        let Some(g0) =
+            self.stage_group_owned(gpu, &pipe.get_bind_group_layout(0), vs, &prog, &all, &texs)
+        else {
+            return;
+        };
         let g1 = match &prog.ps {
-            Some(ps) if !ps.reflect.cbuffers.is_empty() || !ps.reflect.textures.is_empty() || !ps.reflect.samplers.is_empty() => {
-                match self.stage_group_owned(gpu, &pipe.get_bind_group_layout(1), ps, &prog, &all, &texs) {
+            Some(ps)
+                if !ps.reflect.cbuffers.is_empty()
+                    || !ps.reflect.textures.is_empty()
+                    || !ps.reflect.samplers.is_empty() =>
+            {
+                match self.stage_group_owned(
+                    gpu,
+                    &pipe.get_bind_group_layout(1),
+                    ps,
+                    &prog,
+                    &all,
+                    &texs,
+                ) {
                     Some(g) => Some(g),
                     None => return,
                 }
@@ -871,7 +1244,10 @@ impl Renderer {
                     view: v,
                     resolve_target: None,
                     depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
                 })
             })
             .collect();
@@ -892,9 +1268,23 @@ impl Renderer {
         pass.draw(0..3, 0..1);
     }
 
-    fn deferred(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, m: &Value, g: &Globals, scene: &Scene, back: &wgpu::TextureView) {
-        let Some(proxies) = self.proxies.clone() else { return };
-        let out = m.get("output").str().unwrap_or("light_accumulation").to_string();
+    fn deferred(
+        &mut self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        m: &Value,
+        g: &Globals,
+        scene: &Scene,
+        back: &wgpu::TextureView,
+    ) {
+        let Some(proxies) = self.proxies.clone() else {
+            return;
+        };
+        let out = m
+            .get("output")
+            .str()
+            .unwrap_or("light_accumulation")
+            .to_string();
         let types = m.get("light_types").array().to_vec();
         let mut texs: HashMap<String, (wgpu::TextureView, bool)> = HashMap::new();
         for (n, t) in &self.targets {
@@ -903,21 +1293,47 @@ impl Renderer {
         let mut prepared = Vec::new();
         for l in &scene.lights {
             let ty = if l.kind == 1 { "spot" } else { "omni" };
-            let Some(lt) = types.iter().find(|t| t.get("type").str() == Some(ty)) else { continue };
-            let Some(prog) = lt.get("shader").str().and_then(|s| self.shader_program(gpu, s)) else { continue };
+            let Some(lt) = types.iter().find(|t| t.get("type").str() == Some(ty)) else {
+                continue;
+            };
+            let Some(prog) = lt
+                .get("shader")
+                .str()
+                .and_then(|s| self.shader_program(gpu, s))
+            else {
+                continue;
+            };
             let mesh_name = lt.get("proxy_mesh").str().unwrap_or("");
-            let Some(mi) = proxies.unit.instances.iter().position(|i| i.name == h32(mesh_name)) else {
+            let Some(mi) = proxies
+                .unit
+                .instances
+                .iter()
+                .position(|i| i.name == h32(mesh_name))
+            else {
                 self.warn(format!("light proxy {mesh_name} missing"));
                 continue;
             };
-            let Some(mesh_index) = proxies.unit.instance_mesh(&proxies.unit.instances[mi]) else { continue };
+            let Some(mesh_index) = proxies.unit.instance_mesh(&proxies.unit.instances[mi]) else {
+                continue;
+            };
             let mesh = &proxies.meshes[mesh_index];
             let Some(vs) = prog.vs.as_ref() else { continue };
             let (vertex, missing) = Self::vertex_layout(vs, mesh);
             let colors = vec![self.format_of_target(&out)];
-            let key = PipeKey { vertex, colors, depth: Some(DEPTH), tess: false, wireframe: false, topology: wgpu::PrimitiveTopology::TriangleList };
+            let key = PipeKey {
+                vertex,
+                colors,
+                depth: Some(DEPTH),
+                tess: false,
+                wireframe: false,
+                topology: wgpu::PrimitiveTopology::TriangleList,
+            };
             let pipe = prog.pipeline(gpu, &key);
-            let world = if l.kind == 1 { l.pose } else { Mat4::from_translation(l.position) };
+            let world = if l.kind == 1 {
+                l.pose
+            } else {
+                Mat4::from_translation(l.position)
+            };
             let lv = |n: &str| -> Option<Vec<f32>> {
                 if let Some(v) = g.lookup(n) {
                     return Some(v);
@@ -943,31 +1359,68 @@ impl Renderer {
             };
             let vals: HashMap<String, Vec<f32>> = collect_lookup(&vs.shader.rdef.cbs, &lv)
                 .into_iter()
-                .chain(prog.ps.as_ref().map_or(Default::default(), |ps| collect_lookup(&ps.shader.rdef.cbs, &lv)))
+                .chain(prog.ps.as_ref().map_or(Default::default(), |ps| {
+                    collect_lookup(&ps.shader.rdef.cbs, &lv)
+                }))
                 .collect();
-            let Some(g0) = self.stage_group_owned(gpu, &pipe.get_bind_group_layout(0), vs, &prog, &vals, &texs) else { continue };
+            let Some(g0) = self.stage_group_owned(
+                gpu,
+                &pipe.get_bind_group_layout(0),
+                vs,
+                &prog,
+                &vals,
+                &texs,
+            ) else {
+                continue;
+            };
             let Some(ps) = prog.ps.as_ref() else { continue };
-            let Some(g1) = self.stage_group_owned(gpu, &pipe.get_bind_group_layout(1), ps, &prog, &vals, &texs) else { continue };
+            let Some(g1) = self.stage_group_owned(
+                gpu,
+                &pipe.get_bind_group_layout(1),
+                ps,
+                &prog,
+                &vals,
+                &texs,
+            ) else {
+                continue;
+            };
             let count = proxies.unit.meshes[mesh_index].index_count();
             prepared.push((pipe, g0, g1, mesh_index, count, missing));
         }
         if std::env::var_os("STONE_GIANT_DEBUG").is_some() {
-            eprintln!("deferred: {} of {} lights prepared", prepared.len(), scene.lights.len());
+            eprintln!(
+                "deferred: {} of {} lights prepared",
+                prepared.len(),
+                scene.lights.len()
+            );
         }
         let depth_view = self.depth_view(Some("depth_stencil_buffer"));
-        let Some(target) = self.view_of(&out, back) else { return };
+        let Some(target) = self.view_of(&out, back) else {
+            return;
+        };
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("lights"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 resolve_target: None,
                 depth_slice: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
             })],
-            depth_stencil_attachment: depth_view.as_ref().map(|v| wgpu::RenderPassDepthStencilAttachment {
-                view: v,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+            depth_stencil_attachment: depth_view.as_ref().map(|v| {
+                wgpu::RenderPassDepthStencilAttachment {
+                    view: v,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                }
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
@@ -1000,12 +1453,24 @@ impl Renderer {
         back: &wgpu::TextureView,
     ) {
         let mut order: Vec<usize> = (0..scene.particles.len()).collect();
-        order.sort_by(|a, b| scene.particles[*b].depth.total_cmp(&scene.particles[*a].depth));
-        let colors: Vec<wgpu::TextureFormat> = rts.iter().map(|n| self.format_of_target(n)).collect();
+        order.sort_by(|a, b| {
+            scene.particles[*b]
+                .depth
+                .total_cmp(&scene.particles[*a].depth)
+        });
+        let colors: Vec<wgpu::TextureFormat> =
+            rts.iter().map(|n| self.format_of_target(n)).collect();
         let mut prepared = Vec::new();
         for i in order {
             let pd = &scene.particles[i];
-            let Some(prog) = self.programs.passes(gpu, pd.material.mat.shader, h32("default")).into_iter().next() else { continue };
+            let Some(prog) = self
+                .programs
+                .passes(gpu, pd.material.mat.shader, h32("default"))
+                .into_iter()
+                .next()
+            else {
+                continue;
+            };
             if prog.layers.first().copied().unwrap_or(0) != layer || pd.count == 0 {
                 continue;
             }
@@ -1038,22 +1503,58 @@ impl Renderer {
                     continue;
                 }
                 match laid.iter().find(|l| l.0 == sem && l.1 == *idx) {
-                    Some(l) => attrs.push(wgpu::VertexAttribute { format: l.2, offset: l.3, shader_location: *reg }),
-                    None => missing.push(wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 0, shader_location: *reg }),
+                    Some(l) => attrs.push(wgpu::VertexAttribute {
+                        format: l.2,
+                        offset: l.3,
+                        shader_location: *reg,
+                    }),
+                    None => missing.push(wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x4,
+                        offset: 0,
+                        shader_location: *reg,
+                    }),
                 }
             }
             let a: &'static [wgpu::VertexAttribute] = Box::leak(attrs.into_boxed_slice());
-            let mut vertex = vec![Some(wgpu::VertexBufferLayout { array_stride: pd.vis.stride as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: a })];
+            let mut vertex = vec![Some(wgpu::VertexBufferLayout {
+                array_stride: pd.vis.stride as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: a,
+            })];
             let c: &'static [wgpu::VertexAttribute] = Box::leak(
-                corner_loc.map(|l| vec![wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: l }]).unwrap_or_default().into_boxed_slice(),
+                corner_loc
+                    .map(|l| {
+                        vec![wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x2,
+                            offset: 0,
+                            shader_location: l,
+                        }]
+                    })
+                    .unwrap_or_default()
+                    .into_boxed_slice(),
             );
-            vertex.push(Some(wgpu::VertexBufferLayout { array_stride: 8, step_mode: wgpu::VertexStepMode::Vertex, attributes: c }));
+            vertex.push(Some(wgpu::VertexBufferLayout {
+                array_stride: 8,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: c,
+            }));
             let has_missing = !missing.is_empty();
             if has_missing {
                 let m: &'static [wgpu::VertexAttribute] = Box::leak(missing.into_boxed_slice());
-                vertex.push(Some(wgpu::VertexBufferLayout { array_stride: 0, step_mode: wgpu::VertexStepMode::Vertex, attributes: m }));
+                vertex.push(Some(wgpu::VertexBufferLayout {
+                    array_stride: 0,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: m,
+                }));
             }
-            let key = PipeKey { vertex, colors: colors.clone(), depth: ds.map(|_| DEPTH), tess: false, wireframe: false, topology: wgpu::PrimitiveTopology::TriangleList };
+            let key = PipeKey {
+                vertex,
+                colors: colors.clone(),
+                depth: ds.map(|_| DEPTH),
+                tess: false,
+                wireframe: false,
+                topology: wgpu::PrimitiveTopology::TriangleList,
+            };
             let pipe = prog.pipeline(gpu, &key);
             let mat = pd.material.clone();
             let look = |n: &str| -> Option<Vec<f32>> {
@@ -1070,18 +1571,45 @@ impl Renderer {
                 texs.insert(n.clone(), (t.view.clone(), false));
             }
             for (slot, t) in &mat.textures {
-                let srgb = prog.samplers.iter().find(|s| s.0 == *slot).is_some_and(|s| s.1.iter().any(|x| x.0 == crate::res::shaderlib::rs::SRGB && x.1 != 0));
-                let v = if srgb { t.srgb.clone().unwrap_or_else(|| t.view.clone()) } else { t.view.clone() };
+                let srgb = prog
+                    .samplers
+                    .iter()
+                    .find(|s| s.0 == *slot)
+                    .is_some_and(|s| {
+                        s.1.iter()
+                            .any(|x| x.0 == crate::res::shaderlib::rs::SRGB && x.1 != 0)
+                    });
+                let v = if srgb {
+                    t.srgb.clone().unwrap_or_else(|| t.view.clone())
+                } else {
+                    t.view.clone()
+                };
                 if let Some(name) = crate::render::frame::texture_slot_name(*slot) {
                     texs.insert(name.to_string(), (v, srgb));
                 }
             }
             let vvals = collect_lookup(&vs.shader.rdef.cbs, &look);
-            let Some(g0) = self.stage_group_owned(gpu, &pipe.get_bind_group_layout(0), vs, &prog, &vvals, &texs) else { continue };
+            let Some(g0) = self.stage_group_owned(
+                gpu,
+                &pipe.get_bind_group_layout(0),
+                vs,
+                &prog,
+                &vvals,
+                &texs,
+            ) else {
+                continue;
+            };
             let g1 = match &prog.ps {
                 Some(ps) => {
                     let pv = collect_lookup(&ps.shader.rdef.cbs, &look);
-                    match self.stage_group_owned(gpu, &pipe.get_bind_group_layout(1), ps, &prog, &pv, &texs) {
+                    match self.stage_group_owned(
+                        gpu,
+                        &pipe.get_bind_group_layout(1),
+                        ps,
+                        &prog,
+                        &pv,
+                        &texs,
+                    ) {
                         Some(g) => g,
                         None => continue,
                     }
@@ -1094,7 +1622,15 @@ impl Renderer {
             }
             self.pvb_data.resize(start, 0);
             self.pvb_data.extend_from_slice(&pd.vertices);
-            prepared.push((pipe, g0, g1, start as u64, pd.vertices.len() as u64, pd.count, has_missing));
+            prepared.push((
+                pipe,
+                g0,
+                g1,
+                start as u64,
+                pd.vertices.len() as u64,
+                pd.count,
+                has_missing,
+            ));
         }
         if prepared.is_empty() {
             return;
@@ -1108,17 +1644,28 @@ impl Renderer {
                     view: v,
                     resolve_target: None,
                     depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
                 })
             })
             .collect();
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("particles"),
             color_attachments: &atts,
-            depth_stencil_attachment: depth_view.as_ref().map(|v| wgpu::RenderPassDepthStencilAttachment {
-                view: v,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+            depth_stencil_attachment: depth_view.as_ref().map(|v| {
+                wgpu::RenderPassDepthStencilAttachment {
+                    view: v,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                }
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
@@ -1145,8 +1692,176 @@ impl Renderer {
         self.gui_material = m;
     }
 
-    fn draw_gui(&mut self, _gpu: &Gpu, _enc: &mut wgpu::CommandEncoder, _rects: &[GuiRect], _g: &Globals, _back: &wgpu::TextureView) {
-        // Filled in with the GUI port.
+    /// Screen GUI: rectangles and bitmaps in pixels, origin bottom-left, drawn
+    /// in layer order with the `gui` shaders (textured ones use the bitmap's
+    /// material) onto the back buffer.
+    fn draw_gui(
+        &mut self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        rects: &[GuiRect],
+        g: &Globals,
+        back: &wgpu::TextureView,
+    ) {
+        let [w, h] = g.size;
+        let mut order: Vec<usize> = (0..rects.len()).collect();
+        order.sort_by(|a, b| rects[*a].layer.total_cmp(&rects[*b].layer));
+        let ortho = Mat4::from_cols(
+            glam::Vec4::new(2.0 / w, 0.0, 0.0, 0.0),
+            glam::Vec4::new(0.0, 2.0 / h, 0.0, 0.0),
+            glam::Vec4::new(0.0, 0.0, 1.0, 0.0),
+            glam::Vec4::new(-1.0, -1.0, 0.0, 1.0),
+        );
+        let mut prepared = Vec::new();
+        for i in order {
+            let r = &rects[i];
+            let prog = match &r.material {
+                Some(m) => self
+                    .programs
+                    .passes(gpu, m.mat.shader, h32("default"))
+                    .into_iter()
+                    .next(),
+                None => self.shader_program(gpu, "gui"),
+            };
+            let Some(prog) = prog else { continue };
+            let Some(vs) = prog.vs.as_ref() else { continue };
+            let [a, rr, gg, bb] = r.color.map(|c| c.clamp(0.0, 255.0) as u32);
+            let col = (a << 24) | (rr << 16) | (gg << 8) | bb;
+            let (x0, y0) = (r.pos[0], r.pos[1]);
+            let (x1, y1) = (x0 + r.size[0], y0 + r.size[1]);
+            // (x, y, z, color, u, v): uv (0,0) at the top-left.
+            let [u0, v0, u1, v1] = r.uv;
+            let corners: [(f32, f32, f32, f32); 6] = [
+                (x0, y0, u0, v1),
+                (x1, y0, u1, v1),
+                (x1, y1, u1, v0),
+                (x0, y0, u0, v1),
+                (x1, y1, u1, v0),
+                (x0, y1, u0, v0),
+            ];
+            let start = self.pvb_data.len().next_multiple_of(16);
+            self.pvb_data.resize(start, 0);
+            for (x, y, u, v) in corners {
+                for f in [x, y, 0.0f32] {
+                    self.pvb_data.extend_from_slice(&f.to_le_bytes());
+                }
+                self.pvb_data.extend_from_slice(&col.to_le_bytes());
+                self.pvb_data.extend_from_slice(&u.to_le_bytes());
+                self.pvb_data.extend_from_slice(&v.to_le_bytes());
+            }
+            let mut attrs = Vec::new();
+            for (reg, sem, _, _, _) in &vs.reflect.inputs {
+                let (fmt, off) = match sem.as_str() {
+                    "POSITION" => (wgpu::VertexFormat::Float32x3, 0),
+                    "COLOR" => (wgpu::VertexFormat::Unorm8x4, 12),
+                    _ => (wgpu::VertexFormat::Float32x2, 16),
+                };
+                attrs.push(wgpu::VertexAttribute {
+                    format: fmt,
+                    offset: off,
+                    shader_location: *reg,
+                });
+            }
+            let at: &'static [wgpu::VertexAttribute] = Box::leak(attrs.into_boxed_slice());
+            let vertex = vec![Some(wgpu::VertexBufferLayout {
+                array_stride: 24,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: at,
+            })];
+            let key = PipeKey {
+                vertex,
+                colors: vec![self.back_format],
+                depth: None,
+                tess: false,
+                wireframe: false,
+                topology: wgpu::PrimitiveTopology::TriangleList,
+            };
+            let pipe = prog.pipeline(gpu, &key);
+            let look = |n: &str| -> Option<Vec<f32>> {
+                (n == "world_view_proj")
+                    .then(|| mat_bytes(&ortho).to_vec())
+                    .or_else(|| g.lookup(n))
+            };
+            let mut texs: HashMap<String, (wgpu::TextureView, bool)> = HashMap::new();
+            if let Some(m) = &r.material {
+                for (slot, t) in &m.textures {
+                    let srgb = prog
+                        .samplers
+                        .iter()
+                        .find(|s| s.0 == *slot)
+                        .is_some_and(|s| {
+                            s.1.iter()
+                                .any(|x| x.0 == crate::res::shaderlib::rs::SRGB && x.1 != 0)
+                        });
+                    if let Some(name) = texture_slot_name(*slot) {
+                        texs.insert(
+                            name.to_string(),
+                            (
+                                if srgb {
+                                    t.srgb.clone().unwrap_or_else(|| t.view.clone())
+                                } else {
+                                    t.view.clone()
+                                },
+                                srgb,
+                            ),
+                        );
+                    }
+                }
+            }
+            let vv = collect_lookup(&vs.shader.rdef.cbs, &look);
+            let Some(g0) =
+                self.stage_group_owned(gpu, &pipe.get_bind_group_layout(0), vs, &prog, &vv, &texs)
+            else {
+                continue;
+            };
+            let g1 = match &prog.ps {
+                Some(ps)
+                    if !ps.reflect.cbuffers.is_empty()
+                        || !ps.reflect.textures.is_empty()
+                        || !ps.reflect.samplers.is_empty() =>
+                {
+                    let pv = collect_lookup(&ps.shader.rdef.cbs, &look);
+                    self.stage_group_owned(
+                        gpu,
+                        &pipe.get_bind_group_layout(1),
+                        ps,
+                        &prog,
+                        &pv,
+                        &texs,
+                    )
+                }
+                _ => None,
+            };
+            prepared.push((pipe, g0, g1, start as u64));
+        }
+        if prepared.is_empty() {
+            return;
+        }
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("gui"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: back,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        for (pipe, g0, g1, off) in &prepared {
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, g0, &[]);
+            if let Some(g1) = g1 {
+                pass.set_bind_group(1, g1, &[]);
+            }
+            pass.set_vertex_buffer(0, self.pvb.slice(*off..*off + 144));
+            pass.draw(0..6, 0..1);
+        }
     }
 }
 
@@ -1154,15 +1869,29 @@ impl Renderer {
 /// textures are keyed by the hash of these).
 pub fn texture_slot_name(h: u32) -> Option<&'static str> {
     const NAMES: [&str; 15] = [
-        "diffuse_map", "normal_map", "material_map", "height_map", "self_illumination_map",
-        "first_blend_diffuse_map", "first_blend_normal_map", "first_blend_material_map",
-        "second_blend_diffuse_map", "second_blend_normal_map", "second_blend_material_map",
-        "detail_displacement_map", "detail_diffuse_map", "detail_normal_map", "detail_material_map",
+        "diffuse_map",
+        "normal_map",
+        "material_map",
+        "height_map",
+        "self_illumination_map",
+        "first_blend_diffuse_map",
+        "first_blend_normal_map",
+        "first_blend_material_map",
+        "second_blend_diffuse_map",
+        "second_blend_normal_map",
+        "second_blend_material_map",
+        "detail_displacement_map",
+        "detail_diffuse_map",
+        "detail_normal_map",
+        "detail_material_map",
     ];
     NAMES.iter().copied().find(|n| h32(n) == h)
 }
 
-fn collect_lookup(cbs: &[RdefCb], look: &dyn Fn(&str) -> Option<Vec<f32>>) -> HashMap<String, Vec<f32>> {
+fn collect_lookup(
+    cbs: &[RdefCb],
+    look: &dyn Fn(&str) -> Option<Vec<f32>>,
+) -> HashMap<String, Vec<f32>> {
     let mut out = HashMap::new();
     for cb in cbs {
         for v in &cb.vars {
@@ -1180,10 +1909,10 @@ fn collect_tex(
 ) -> HashMap<String, (wgpu::TextureView, bool)> {
     let mut out = HashMap::new();
     for b in &sh.rdef.binds {
-        if b.ty == 2 {
-            if let Some(t) = tex(&b.name) {
-                out.insert(b.name.clone(), t);
-            }
+        if b.ty == 2
+            && let Some(t) = tex(&b.name)
+        {
+            out.insert(b.name.clone(), t);
         }
     }
     out

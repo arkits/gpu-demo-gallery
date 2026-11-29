@@ -37,19 +37,34 @@ fn wformat(f: dds::Format, bc: bool) -> (wgpu::TextureFormat, Option<wgpu::Textu
 
 impl Gpu {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        let bc = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
-        Gpu { device, queue, bc, samplers: Default::default() }
+        let bc = device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        Gpu {
+            device,
+            queue,
+            bc,
+            samplers: Default::default(),
+        }
     }
 
     pub fn texture(&self, label: &str, d: &dds::Dds) -> Texture {
         let (format, srgb) = wformat(d.format, self.bc);
-        let decode = !self.bc && matches!(d.format, dds::Format::Bc1 | dds::Format::Bc3 | dds::Format::Bc5);
+        let decode = !self.bc
+            && matches!(
+                d.format,
+                dds::Format::Bc1 | dds::Format::Bc3 | dds::Format::Bc5
+            );
         // Compressed formats need whole blocks: skip mips smaller than 4 when the
         // top level isn't a multiple of 4 (never the case in this demo).
         let mips = d.mips;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
-            size: wgpu::Extent3d { width: d.width, height: d.height, depth_or_array_layers: d.faces },
+            size: wgpu::Extent3d {
+                width: d.width,
+                height: d.height,
+                depth_or_array_layers: d.faces,
+            },
             mip_level_count: mips,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -58,7 +73,11 @@ impl Gpu {
             view_formats: srgb.as_slice(),
         });
         for (face, mip, w, h, bytes) in d.levels() {
-            let (pw, ph) = if format.is_compressed() { (w.div_ceil(4) * 4, h.div_ceil(4) * 4) } else { (w, h) };
+            let (pw, ph) = if format.is_compressed() {
+                (w.div_ceil(4) * 4, h.div_ceil(4) * 4)
+            } else {
+                (w, h)
+            };
             let (data, bpr, rows);
             let owned;
             if decode {
@@ -77,11 +96,19 @@ impl Gpu {
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
                     mip_level: mip,
-                    origin: wgpu::Origin3d { x: 0, y: 0, z: face },
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: face,
+                    },
                     aspect: wgpu::TextureAspect::All,
                 },
                 data,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(rows) },
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bpr),
+                    rows_per_image: Some(rows),
+                },
                 wgpu::Extent3d {
                     width: if decode { w } else { pw },
                     height: if decode { h } else { ph },
@@ -89,12 +116,28 @@ impl Gpu {
                 },
             );
         }
-        let dim = if d.faces == 6 { wgpu::TextureViewDimension::Cube } else { wgpu::TextureViewDimension::D2 };
-        let view = texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dim), ..Default::default() });
-        let srgb = srgb.map(|f| {
-            texture.create_view(&wgpu::TextureViewDescriptor { format: Some(f), dimension: Some(dim), ..Default::default() })
+        let dim = if d.faces == 6 {
+            wgpu::TextureViewDimension::Cube
+        } else {
+            wgpu::TextureViewDimension::D2
+        };
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(dim),
+            ..Default::default()
         });
-        Texture { texture, view, srgb, size: [d.width, d.height] }
+        let srgb = srgb.map(|f| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(f),
+                dimension: Some(dim),
+                ..Default::default()
+            })
+        });
+        Texture {
+            texture,
+            view,
+            srgb,
+            size: [d.width, d.height],
+        }
     }
 
     /// A sampler for D3D11 sampler states (engine ids in `res::shaderlib::rs`).
@@ -117,8 +160,18 @@ impl Gpu {
         // D3D11_FILTER: bit 0 mip linear, bit 2 mag linear, bit 4 min linear,
         // 0x55 anisotropic, 0x80 comparison. Default: min/mag/mip linear.
         let filter = get(rs::FILTER).unwrap_or(0x15);
-        let lin = |b: u32| if filter & b != 0 || filter & 0x40 != 0 { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest };
-        let aniso = if filter & 0x40 != 0 { get(5).unwrap_or(16).clamp(1, 16) as u16 } else { 1 };
+        let lin = |b: u32| {
+            if filter & b != 0 || filter & 0x40 != 0 {
+                wgpu::FilterMode::Linear
+            } else {
+                wgpu::FilterMode::Nearest
+            }
+        };
+        let aniso = if filter & 0x40 != 0 {
+            get(5).unwrap_or(16).clamp(1, 16) as u16
+        } else {
+            1
+        };
         let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
             label: None,
             address_mode_u: addr(get(rs::ADDRESS_U)),
@@ -126,10 +179,18 @@ impl Gpu {
             address_mode_w: addr(get(rs::ADDRESS_W)),
             mag_filter: lin(4),
             min_filter: lin(0x10),
-            mipmap_filter: if filter & 1 != 0 || filter & 0x40 != 0 { wgpu::MipmapFilterMode::Linear } else { wgpu::MipmapFilterMode::Nearest },
+            mipmap_filter: if filter & 1 != 0 || filter & 0x40 != 0 {
+                wgpu::MipmapFilterMode::Linear
+            } else {
+                wgpu::MipmapFilterMode::Nearest
+            },
             lod_min_clamp: 0.0,
             lod_max_clamp: 32.0,
-            compare: if filter & 0x80 != 0 { Some(wgpu::CompareFunction::LessEqual) } else { None },
+            compare: if filter & 0x80 != 0 {
+                Some(wgpu::CompareFunction::LessEqual)
+            } else {
+                None
+            },
             anisotropy_clamp: aniso,
             border_color: Some(wgpu::SamplerBorderColor::TransparentBlack),
         });
@@ -147,13 +208,15 @@ fn decode_rgba(f: dds::Format, w: u32, h: u32, b: &[u8]) -> Vec<u8> {
     for by in 0..bh {
         for bx in 0..bw {
             let o = (by * bw + bx) * bb;
-            let Some(blk) = b.get(o..o + bb) else { continue };
+            let Some(blk) = b.get(o..o + bb) else {
+                continue;
+            };
             dds::decode_block(f, blk, &mut px);
             for y in 0..4 {
                 for x in 0..4 {
-                    let (X, Y) = (bx * 4 + x, by * 4 + y);
-                    if X < w as usize && Y < h as usize {
-                        let i = (Y * w as usize + X) * 4;
+                    let (px_x, px_y) = (bx * 4 + x, by * 4 + y);
+                    if px_x < w as usize && px_y < h as usize {
+                        let i = (px_y * w as usize + px_x) * 4;
                         out[i..i + 4].copy_from_slice(&px[y * 4 + x]);
                     }
                 }

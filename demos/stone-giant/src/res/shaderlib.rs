@@ -106,19 +106,34 @@ pub fn parse(d: &[u8]) -> Result<Library, String> {
     let templates = r.list(|r| {
         let name = r.u32();
         let size = r.u32();
-        let bindings = r.list(|r| Binding { name: r.u32(), kind: r.u32(), offset: r.u32() });
+        let bindings = r.list(|r| Binding {
+            name: r.u32(),
+            kind: r.u32(),
+            offset: r.u32(),
+        });
         let cbuffers = r.list(|r| CbLayout {
             vars: r.list(|r| {
                 let kind = r.u32();
                 r.u32();
-                CbVar { kind, name: r.u32(), offset: r.u32() }
+                CbVar {
+                    kind,
+                    name: r.u32(),
+                    offset: r.u32(),
+                }
             }),
             size: r.u32(),
             data_offset: r.u32(),
         });
         let layers = r.list(|r| r.u32());
         let e = r.u32();
-        Template { name, size, bindings, cbuffers, layers, e }
+        Template {
+            name,
+            size,
+            bindings,
+            cbuffers,
+            layers,
+            e,
+        }
     });
     let programs = r.list(|r| {
         r.list(|r| {
@@ -131,7 +146,11 @@ pub fn parse(d: &[u8]) -> Result<Library, String> {
                 t2: r.list(q4),
                 samplers: r.list(|r| [r.u32(), r.u32(), r.u32()]),
             });
-            Program { states: st, samplers, stages }
+            Program {
+                states: st,
+                samplers,
+                stages,
+            }
         })
     });
     let shaders = r.list(|r| Shader {
@@ -142,16 +161,31 @@ pub fn parse(d: &[u8]) -> Result<Library, String> {
                 r.list(|r| {
                     let template = r.u32();
                     let b = r.blob();
-                    let condition = if b.is_empty() { Value::Nil } else { sjson::parse(b) };
-                    ShaderPass { template, condition }
+                    let condition = if b.is_empty() {
+                        Value::Nil
+                    } else {
+                        sjson::parse(b)
+                    };
+                    ShaderPass {
+                        template,
+                        condition,
+                    }
                 }),
             )
         }),
     });
     if !r.done() {
-        return Err(format!("shader library parse ended at {} of {}", r.p, d.len()));
+        return Err(format!(
+            "shader library parse ended at {} of {}",
+            r.p,
+            d.len()
+        ));
     }
-    Ok(Library { templates, programs, shaders })
+    Ok(Library {
+        templates,
+        programs,
+        shaders,
+    })
 }
 
 /// Render state ids, from the string table parsed at 0x4b3870. Values are D3D11's.

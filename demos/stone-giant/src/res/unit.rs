@@ -149,7 +149,15 @@ fn mesh(r: &mut Rd) -> Mesh {
         tris: r.u32(),
     });
     let bounds = r.fs::<7>();
-    Mesh { vertices, vfmt, elements, ifmt, indices, batches, bounds }
+    Mesh {
+        vertices,
+        vfmt,
+        elements,
+        ifmt,
+        indices,
+        batches,
+        bounds,
+    }
 }
 
 fn shape(r: &mut Rd) -> Shape {
@@ -165,7 +173,14 @@ fn shape(r: &mut Rd) -> Shape {
         _ => 0,
     };
     let params = (0..n).map(|_| r.f32()).collect();
-    Shape { kind, a, b, pose, cooked, params }
+    Shape {
+        kind,
+        a,
+        b,
+        pose,
+        cooked,
+        params,
+    }
 }
 
 fn joint(r: &mut Rd) {
@@ -194,7 +209,10 @@ pub fn parse(d: &[u8]) -> Result<Unit, String> {
     }
     let mut u = Unit {
         meshes: r.list(mesh),
-        skins: r.list(|r| Skin { inv_bind: r.list(|r| r.mat4()), nodes: r.list(|r| r.u32()) }),
+        skins: r.list(|r| Skin {
+            inv_bind: r.list(|r| r.mat4()),
+            nodes: r.list(|r| r.u32()),
+        }),
         local: r.list(|r| r.mat4()),
         world: r.list(|r| r.mat4()),
         parents: r.list(|r| r.i32()),
@@ -222,7 +240,14 @@ pub fn parse(d: &[u8]) -> Result<Unit, String> {
         let name = r.u32();
         let node = r.u32();
         let [near, far, fov] = r.fs::<3>();
-        Camera { name, node, near, far, fov, kind: r.u32() }
+        Camera {
+            name,
+            node,
+            near,
+            far,
+            fov,
+            kind: r.u32(),
+        }
     });
     u.lights = r.list(|r| Light {
         name: r.u32(),
@@ -250,10 +275,14 @@ pub fn parse(d: &[u8]) -> Result<Unit, String> {
 
 impl Unit {
     pub fn instance_mesh(&self, i: &MeshInstance) -> Option<usize> {
-        (i.mesh_ref as usize).checked_sub(1).filter(|&m| m < self.meshes.len())
+        (i.mesh_ref as usize)
+            .checked_sub(1)
+            .filter(|&m| m < self.meshes.len())
     }
     pub fn instance_skin(&self, i: &MeshInstance) -> Option<usize> {
-        (i.skin_ref as usize).checked_sub(1 + self.meshes.len()).filter(|&s| s < self.skins.len())
+        (i.skin_ref as usize)
+            .checked_sub(1 + self.meshes.len())
+            .filter(|&s| s < self.skins.len())
     }
     pub fn node(&self, name: u32) -> Option<usize> {
         self.node_names.iter().position(|&n| n == name)

@@ -6,7 +6,9 @@ use stone_giant::res::shaderlib;
 use stone_giant::shader::{dxbc, wgsl};
 
 fn bundles() -> Option<Bundles> {
-    let dir = std::env::var_os("STONE_GIANT_DATA").map(PathBuf::from).unwrap_or_else(|| "data".into());
+    let dir = std::env::var_os("STONE_GIANT_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "data".into());
     let mut b = Bundles::default();
     for e in std::fs::read_dir(dir.join("bundle")).ok()? {
         let p = e.ok()?.path();
@@ -19,9 +21,12 @@ fn bundles() -> Option<Bundles> {
 
 fn validate(src: &str) -> Result<(), String> {
     let m = naga::front::wgsl::parse_str(src).map_err(|e| e.emit_to_string(src))?;
-    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
-        .validate(&m)
-        .map_err(|e| format!("{e:?}"))?;
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&m)
+    .map_err(|e| format!("{e:?}"))?;
     Ok(())
 }
 
@@ -37,8 +42,11 @@ fn translate_all() {
         let lib = shaderlib::parse(b.get(kind::shader_library(), name).unwrap()).unwrap();
         for (ti, progs) in lib.programs.iter().enumerate() {
             for p in progs {
-                let parsed: Vec<Option<dxbc::Shader>> =
-                    p.stages.iter().map(|s| (!s.code.is_empty()).then(|| dxbc::parse(&s.code).unwrap())).collect();
+                let parsed: Vec<Option<dxbc::Shader>> = p
+                    .stages
+                    .iter()
+                    .map(|s| (!s.code.is_empty()).then(|| dxbc::parse(&s.code).unwrap()))
+                    .collect();
                 let vs = parsed[0].as_ref();
                 let hs = parsed[2].as_ref();
                 let ds = parsed[1].as_ref();
@@ -55,7 +63,14 @@ fn translate_all() {
                 }
                 let mut jobs = Vec::new();
                 if let Some(vs) = vs {
-                    jobs.push((vs, if ds.is_some() { wgsl::Mode::VertexToBuffer } else { wgsl::Mode::Vertex }));
+                    jobs.push((
+                        vs,
+                        if ds.is_some() {
+                            wgsl::Mode::VertexToBuffer
+                        } else {
+                            wgsl::Mode::Vertex
+                        },
+                    ));
                 }
                 if let Some(hs) = hs {
                     jobs.push((hs, wgsl::Mode::Hull));
@@ -75,12 +90,21 @@ fn translate_all() {
                         Ok(out) => {
                             if let Err(e) = validate(&out.wgsl) {
                                 if failures.len() < 3 {
-                                    std::fs::write(format!("target/fail{}.wgsl", failures.len()), &out.wgsl).ok();
+                                    std::fs::write(
+                                        format!("target/fail{}.wgsl", failures.len()),
+                                        &out.wgsl,
+                                    )
+                                    .ok();
                                 }
-                                failures.push(format!("{name:016x}/{ti} {mode:?}: {}", e.lines().take(8).collect::<Vec<_>>().join("\n")));
+                                failures.push(format!(
+                                    "{name:016x}/{ti} {mode:?}: {}",
+                                    e.lines().take(8).collect::<Vec<_>>().join("\n")
+                                ));
                             }
                         }
-                        Err(e) => failures.push(format!("{name:016x}/{ti} {mode:?}: translate: {e}")),
+                        Err(e) => {
+                            failures.push(format!("{name:016x}/{ti} {mode:?}: translate: {e}"))
+                        }
                     }
                 }
             }

@@ -77,10 +77,16 @@ fn init_len(k: u32) -> usize {
     [3, 4, 6, 4, 8, 4, 2].get(k as usize).copied().unwrap_or(2)
 }
 fn sim_len(k: u32) -> usize {
-    [3, 3, 0x1a, 5, 6, 0x19, 6, 7, 7, 0x25, 8, 0x17, 0x16, 7, 8].get(k as usize).copied().unwrap_or(2)
+    [3, 3, 0x1a, 5, 6, 0x19, 6, 7, 7, 0x25, 8, 0x17, 0x16, 7, 8]
+        .get(k as usize)
+        .copied()
+        .unwrap_or(2)
 }
 fn writer_len(k: u32) -> usize {
-    [3, 4, 3, 0x1b, 0x42, 3, 3, 3, 7, 2, 7].get(k as usize).copied().unwrap_or(2)
+    [3, 4, 3, 0x1b, 0x42, 3, 3, 3, 7, 2, 7]
+        .get(k as usize)
+        .copied()
+        .unwrap_or(2)
 }
 /// State bytes a simulator keeps (493f60's state pointer).
 fn sim_state(k: u32) -> usize {
@@ -142,7 +148,9 @@ pub fn parse(d: &[u8]) -> Option<Effect> {
         let capacity = u(0);
         let nch = u(4).min(16);
         let bytes = u(8);
-        let sizes = (0..nch as usize).map(|i| d.get(c + 12 + i).copied().unwrap_or(0) as u32).collect();
+        let sizes = (0..nch as usize)
+            .map(|i| d.get(c + 12 + i).copied().unwrap_or(0) as u32)
+            .collect();
         let mut m = Rd::at(d, c + 0x1c);
         let matrix = m.mat4();
         let inits = ops(d, c + u(0x60) as usize, u(0x5c), init_len);
@@ -152,7 +160,9 @@ pub fn parse(d: &[u8]) -> Option<Effect> {
             let vb = vt + 4;
             let v = |o: usize| Rd::at(d, vb + o).u32();
             let nch = v(0x10).min(16);
-            let channels = (0..nch as usize).map(|i| (v(0x14 + 20 * i), v(0x18 + 20 * i), v(0x1c + 20 * i))).collect();
+            let channels = (0..nch as usize)
+                .map(|i| (v(0x14 + 20 * i), v(0x18 + 20 * i), v(0x1c + 20 * i)))
+                .collect();
             Visualizer {
                 material: v(4),
                 sort: d.get(vb + 0xc).copied().unwrap_or(0) != 0,
@@ -161,7 +171,15 @@ pub fn parse(d: &[u8]) -> Option<Effect> {
                 writers: ops(d, vb + v(0xe4) as usize, v(0xe0), writer_len),
             }
         });
-        clouds.push(CloudRes { capacity, sizes, bytes, matrix, inits, sims, vis });
+        clouds.push(CloudRes {
+            capacity,
+            sizes,
+            bytes,
+            matrix,
+            inits,
+            sims,
+            vis,
+        });
         let size = u(0x78) as usize;
         if size == 0 {
             break;
@@ -213,7 +231,8 @@ impl Cloud {
     }
     fn v(&self, ch: u32, i: usize) -> Vec4 {
         let o = self.off(ch) + i * 16;
-        let g = |k: usize| f32::from_le_bytes(self.data[o + 4 * k..o + 4 * k + 4].try_into().unwrap());
+        let g =
+            |k: usize| f32::from_le_bytes(self.data[o + 4 * k..o + 4 * k + 4].try_into().unwrap());
         Vec4::new(g(0), g(1), g(2), g(3))
     }
     fn set_v(&mut self, ch: u32, i: usize, v: Vec4) {
@@ -280,7 +299,16 @@ impl System {
                 }
             })
             .collect();
-        System { effect, name, t: 0.0, pose, velocity: Vec3::ZERO, spawning: true, clouds, rng: seed }
+        System {
+            effect,
+            name,
+            t: 0.0,
+            pose,
+            velocity: Vec3::ZERO,
+            spawning: true,
+            clouds,
+            rng: seed,
+        }
     }
 
     pub fn finished(&self) -> bool {
@@ -352,7 +380,11 @@ impl System {
                         let th = op.f(3) + rnd(rng) * (op.f(4) - op.f(3));
                         let r = c_rnd(rng);
                         let phi = r * 1.462_918_1e-9;
-                        let l = Vec3::new(phi.cos() * th.sin() * s, phi.sin() * th.sin() * s, th.cos() * s);
+                        let l = Vec3::new(
+                            phi.cos() * th.sin() * s,
+                            phi.sin() * th.sin() * s,
+                            th.cos() * s,
+                        );
                         let w = m.transform_vector3(l) + vel;
                         c.set_v(ch, i, w.extend(0.0));
                     }
@@ -364,7 +396,12 @@ impl System {
                         let r = rnd(rng) * (op.f(2) - op.f(1)) + op.f(1);
                         let th = c_rnd(rng) * 1.462_918_1e-9 - std::f32::consts::PI;
                         let phi = c_rnd(rng) * 1.462_918_1e-9;
-                        let p = centre + Vec3::new(phi.cos() * th.sin() * r, phi.sin() * th.sin() * r, th.cos() * r);
+                        let p = centre
+                            + Vec3::new(
+                                phi.cos() * th.sin() * r,
+                                phi.sin() * th.sin() * r,
+                                th.cos() * r,
+                            );
                         c.set_v(ch, i, p.extend(0.0));
                     }
                 }
@@ -380,7 +417,10 @@ impl System {
                 5 => {
                     for i in first..end {
                         let (a, b) = (op.u(1) as i32, op.u(2) as i32);
-                        let v = ((b - a + 1) as f64 * c_rnd(rng) as f64 * 2.328_306_436_538_696_3e-10 + a as f64).floor();
+                        let v =
+                            ((b - a + 1) as f64 * c_rnd(rng) as f64 * 2.328_306_436_538_696_3e-10
+                                + a as f64)
+                                .floor();
                         c.set_f(ch, i, v as f32);
                     }
                 }
@@ -437,7 +477,11 @@ impl System {
                     let over_system = op.u(0x18) & 0xff != 0;
                     let k_sys = op.curve(4).at(sys_t);
                     for i in 0..c.count as usize {
-                        let k = if over_system { k_sys } else { op.curve(4).at(c.f(op.u(2), i) / c.f(op.u(3), i)) };
+                        let k = if over_system {
+                            k_sys
+                        } else {
+                            op.curve(4).at(c.f(op.u(2), i) / c.f(op.u(3), i))
+                        };
                         let p = c.v(op.u(0), i) + c.v(op.u(1), i) * (k * dt);
                         c.set_v(op.u(0), i, p);
                     }
@@ -451,11 +495,16 @@ impl System {
                 }
                 4 => {
                     // advance_frame: frame += fps·dt, looping or clamping at the last.
-                    let (first, last, looping, fps) = (op.u(1), op.u(2), op.u(3) & 0xff != 0, op.f(4));
+                    let (first, last, looping, fps) =
+                        (op.u(1), op.u(2), op.u(3) & 0xff != 0, op.f(4));
                     for i in 0..c.count as usize {
                         let mut f = c.f(op.u(0), i) + fps * dt;
                         if (f.round_ties_even() as i64 as u32) > last {
-                            f = if looping { f - (last - first + 1) as f32 } else { last as f32 };
+                            f = if looping {
+                                f - (last - first + 1) as f32
+                            } else {
+                                last as f32
+                            };
                         }
                         c.set_f(op.u(0), i, f);
                     }
@@ -488,7 +537,12 @@ impl System {
                         if a > 1.0 {
                             let n = a.round_ties_even() as u32;
                             let p = c.v(op.u(0), i);
-                            events.push(Spawn { cloud: op.u(3), pos: p.truncate(), vel: p.truncate() * op.f(5), count: n });
+                            events.push(Spawn {
+                                cloud: op.u(3),
+                                pos: p.truncate(),
+                                vel: p.truncate() * op.f(5),
+                                count: n,
+                            });
                             c.set_f(acc, i, a - n as f32);
                         }
                     }
@@ -534,12 +588,18 @@ impl System {
                 }
                 11 => {
                     // rate_spawn: emit curve(system t)·rate per second.
-                    let acc = curve_at(&op.w[1..], sys_t) * op.f(0) * dt + f32::from_bits(c.state[s0 + 1]);
+                    let acc = curve_at(&op.w[1..], sys_t) * op.f(0) * dt
+                        + f32::from_bits(c.state[s0 + 1]);
                     c.state[s0 + 1] = acc.to_bits();
                     let n = (acc - c.state[s0] as f32).round_ties_even() as i64;
                     c.state[s0] = (c.state[s0] as i64 + n) as u32;
                     if n > 0 {
-                        events.push(Spawn { cloud: op.u(0x15), pos: m.w_axis.truncate(), vel: sys_vel, count: n as u32 });
+                        events.push(Spawn {
+                            cloud: op.u(0x15),
+                            pos: m.w_axis.truncate(),
+                            vel: sys_vel,
+                            count: n as u32,
+                        });
                     }
                 }
                 12 => {
@@ -551,7 +611,12 @@ impl System {
                         let bt = op.f(next as usize * 2);
                         if bt <= t && t != bt {
                             let n = op.u(next as usize * 2 + 1);
-                            events.push(Spawn { cloud: op.u(0x14), pos: m.w_axis.truncate(), vel: sys_vel, count: n });
+                            events.push(Spawn {
+                                cloud: op.u(0x14),
+                                pos: m.w_axis.truncate(),
+                                vel: sys_vel,
+                                count: n,
+                            });
                             c.state[s0] = next + 1;
                         }
                     }
@@ -566,13 +631,24 @@ impl System {
                         let mut cells = vec![(f32::MIN, Vec3::Z); (n * n) as usize];
                         for gy in 0..n {
                             for gx in 0..n {
-                                let p = Vec3::new(x0 + gx as f32 * cell, y0 + gy as f32 * cell, m.w_axis.z);
+                                let p = Vec3::new(
+                                    x0 + gx as f32 * cell,
+                                    y0 + gy as f32 * cell,
+                                    m.w_axis.z,
+                                );
                                 if let Some(h) = ground(p) {
                                     cells[(gy * n + gx) as usize] = h;
                                 }
                             }
                         }
-                        c.grid = Some(Grid { x0, y0, cell, n, cells, filled: true });
+                        c.grid = Some(Grid {
+                            x0,
+                            y0,
+                            cell,
+                            n,
+                            cells,
+                            filled: true,
+                        });
                     }
                     let g = c.grid.as_ref().unwrap();
                     let (fric, rest) = (op.f(2), 1.0 - op.f(3));
@@ -620,7 +696,9 @@ impl System {
     pub fn write_vertices(&mut self, view: &View, sys_t_override: Option<f32>) {
         let sys_t = sys_t_override.unwrap_or((self.t / self.effect.duration).clamp(0.0, 1.0));
         for c in &mut self.clouds {
-            let Some(vis) = c.res.vis.clone() else { continue };
+            let Some(vis) = c.res.vis.clone() else {
+                continue;
+            };
             let stride = vis.stride as usize;
             let n = c.count as usize;
             c.vertices.clear();
@@ -640,13 +718,15 @@ impl System {
                     1 => {
                         let d = op.u(1) as usize + 4 * op.u(2) as usize;
                         for i in 0..vn {
-                            c.vertices[i * stride + d..i * stride + d + 4].copy_from_slice(&op.u(0).to_le_bytes());
+                            c.vertices[i * stride + d..i * stride + d + 4]
+                                .copy_from_slice(&op.u(0).to_le_bytes());
                         }
                     }
                     2 => {
                         let d = op.u(1) as usize;
                         for i in 0..vn {
-                            c.vertices[i * stride + d..i * stride + d + 4].copy_from_slice(&op.u(0).to_le_bytes());
+                            c.vertices[i * stride + d..i * stride + d + 4]
+                                .copy_from_slice(&op.u(0).to_le_bytes());
                         }
                     }
                     3 => {
@@ -655,7 +735,11 @@ impl System {
                         let comp = op.u(0x19);
                         let ks = op.curve(4).at(sys_t);
                         for i in 0..vn {
-                            let k = if over_system { ks } else { op.curve(4).at(c.f(op.u(1), i) / c.f(op.u(2), i)) };
+                            let k = if over_system {
+                                ks
+                            } else {
+                                op.curve(4).at(c.f(op.u(1), i) / c.f(op.u(2), i))
+                            };
                             let v = c.f(op.u(0), i) * k;
                             if comp < 2 {
                                 put_f(&mut c.vertices, i * stride + d + 4 * comp as usize, v);
@@ -680,7 +764,8 @@ impl System {
                                 | ((col.x as i32 as u32 & 0xff) << 16)
                                 | ((col.y as i32 as u32 & 0xff) << 8)
                                 | (col.z as i32 as u32 & 0xff);
-                            c.vertices[i * stride + d..i * stride + d + 4].copy_from_slice(&px.to_le_bytes());
+                            c.vertices[i * stride + d..i * stride + d + 4]
+                                .copy_from_slice(&px.to_le_bytes());
                         }
                     }
                     5 => {
@@ -742,7 +827,8 @@ impl System {
                         let (s0, s1, l0, l1) = (op.f(2), op.f(3), op.f(4), op.f(5));
                         for i in 0..vn {
                             let sp = c.v(op.u(0), i).length();
-                            let k = ((sp - s0) * ((l1 - l0) / (s1 - s0)) + l0).clamp(l0.min(l1), l1.max(l0));
+                            let k = ((sp - s0) * ((l1 - l0) / (s1 - s0)) + l0)
+                                .clamp(l0.min(l1), l1.max(l0));
                             let o = i * stride + d;
                             let v = get_f(&c.vertices, o) * k;
                             put_f(&mut c.vertices, o, v);
@@ -757,14 +843,19 @@ impl System {
                 // Back to front along the camera's forward axis.
                 let mut keys: Vec<(f32, usize)> = (0..vn)
                     .map(|i| {
-                        let p = Vec3::new(get_f(&c.vertices, i * stride), get_f(&c.vertices, i * stride + 4), get_f(&c.vertices, i * stride + 8));
+                        let p = Vec3::new(
+                            get_f(&c.vertices, i * stride),
+                            get_f(&c.vertices, i * stride + 4),
+                            get_f(&c.vertices, i * stride + 8),
+                        );
                         ((p - view.camera_pos).dot(view.camera_forward), i)
                     })
                     .collect();
                 keys.sort_by(|a, b| b.0.total_cmp(&a.0));
                 let old = c.vertices.clone();
                 for (k, (_, i)) in keys.iter().enumerate() {
-                    c.vertices[k * stride..(k + 1) * stride].copy_from_slice(&old[i * stride..(i + 1) * stride]);
+                    c.vertices[k * stride..(k + 1) * stride]
+                        .copy_from_slice(&old[i * stride..(i + 1) * stride]);
                 }
             }
         }
@@ -785,7 +876,8 @@ fn put_f(b: &mut [u8], o: usize, v: f32) {
     }
 }
 fn get_f(b: &[u8], o: usize) -> f32 {
-    b.get(o..o + 4).map_or(0.0, |s| f32::from_le_bytes(s.try_into().unwrap()))
+    b.get(o..o + 4)
+        .map_or(0.0, |s| f32::from_le_bytes(s.try_into().unwrap()))
 }
 
 /// Raw LCG step as a float in [0, 2^32) (for the 2π/2^32 angle scale).
@@ -802,7 +894,11 @@ fn curve_at(w: &[u32], x: f32) -> f32 {
 fn hash2(a: u32, b: u32) -> Vec3 {
     let s1 = (a ^ b).wrapping_mul(0x19660d).wrapping_add(0x3c6e_f35f);
     let s2 = s1.wrapping_mul(0x19660d).wrapping_add(0x3c6e_f35f);
-    Vec3::new(s1 as f32 * 4.656_613e-10 - 1.0, s2 as f32 * 4.656_613e-10 - 1.0, 0.0)
+    Vec3::new(
+        s1 as f32 * 4.656_613e-10 - 1.0,
+        s2 as f32 * 4.656_613e-10 - 1.0,
+        0.0,
+    )
 }
 
 /// 0x4ae4d0: smoothstep value noise between integer lattice points.

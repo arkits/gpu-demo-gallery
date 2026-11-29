@@ -45,13 +45,21 @@ pub struct PipeKey {
 }
 
 fn module(gpu: &Gpu, label: &str, src: &str) -> wgpu::ShaderModule {
-    gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(src.into()),
-    })
+    gpu.device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        })
 }
 
-fn stage(gpu: &Gpu, name: &str, s: &Stage, sh: &Shader, mode: Mode, link: &Link) -> Result<StageCode, String> {
+fn stage(
+    gpu: &Gpu,
+    name: &str,
+    s: &Stage,
+    sh: &Shader,
+    mode: Mode,
+    link: &Link,
+) -> Result<StageCode, String> {
     let out = wgsl::translate(sh, mode, link)?;
     if std::env::var_os("STONE_GIANT_DUMP").is_some() {
         let _ = std::fs::create_dir_all("target/wgsl");
@@ -83,23 +91,49 @@ fn entries(s: Option<&StageCode>, vis: wgpu::ShaderStages) -> Vec<wgpu::BindGrou
         out.push(wgpu::BindGroupLayoutEntry {
             binding: wgsl::CB_BASE + slot,
             visibility: vis,
-            ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            ty: B::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
             count: None,
         });
     }
     for &(slot, ty) in &s.reflect.textures {
         let (sample_type, dim) = match ty {
-            "texture_3d<f32>" => (wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D3),
-            "texture_cube<f32>" => (wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::Cube),
-            "texture_2d_array<f32>" => (wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D2Array),
-            "texture_depth_2d" => (wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2),
-            "texture_depth_cube" => (wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::Cube),
-            _ => (wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D2),
+            "texture_3d<f32>" => (
+                wgpu::TextureSampleType::Float { filterable: true },
+                wgpu::TextureViewDimension::D3,
+            ),
+            "texture_cube<f32>" => (
+                wgpu::TextureSampleType::Float { filterable: true },
+                wgpu::TextureViewDimension::Cube,
+            ),
+            "texture_2d_array<f32>" => (
+                wgpu::TextureSampleType::Float { filterable: true },
+                wgpu::TextureViewDimension::D2Array,
+            ),
+            "texture_depth_2d" => (
+                wgpu::TextureSampleType::Depth,
+                wgpu::TextureViewDimension::D2,
+            ),
+            "texture_depth_cube" => (
+                wgpu::TextureSampleType::Depth,
+                wgpu::TextureViewDimension::Cube,
+            ),
+            _ => (
+                wgpu::TextureSampleType::Float { filterable: true },
+                wgpu::TextureViewDimension::D2,
+            ),
         };
         out.push(wgpu::BindGroupLayoutEntry {
             binding: wgsl::TEX_BASE + slot,
             visibility: vis,
-            ty: B::Texture { sample_type, view_dimension: dim, multisampled: false },
+            ty: B::Texture {
+                sample_type,
+                view_dimension: dim,
+                multisampled: false,
+            },
             count: None,
         });
     }
@@ -107,7 +141,11 @@ fn entries(s: Option<&StageCode>, vis: wgpu::ShaderStages) -> Vec<wgpu::BindGrou
         out.push(wgpu::BindGroupLayoutEntry {
             binding: wgsl::SAMP_BASE + slot,
             visibility: vis,
-            ty: B::Sampler(if cmp { wgpu::SamplerBindingType::Comparison } else { wgpu::SamplerBindingType::Filtering }),
+            ty: B::Sampler(if cmp {
+                wgpu::SamplerBindingType::Comparison
+            } else {
+                wgpu::SamplerBindingType::Filtering
+            }),
             count: None,
         });
     }
@@ -115,7 +153,11 @@ fn entries(s: Option<&StageCode>, vis: wgpu::ShaderStages) -> Vec<wgpu::BindGrou
         out.push(wgpu::BindGroupLayoutEntry {
             binding: wgsl::BUF_BASE + slot,
             visibility: vis,
-            ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+            ty: B::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
             count: None,
         });
     }
@@ -123,18 +165,30 @@ fn entries(s: Option<&StageCode>, vis: wgpu::ShaderStages) -> Vec<wgpu::BindGrou
         out.push(wgpu::BindGroupLayoutEntry {
             binding: wgsl::UAV_BASE + slot,
             visibility: vis,
-            ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None },
+            ty: B::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
             count: None,
         });
     }
     out
 }
 
-fn storage_entry(binding: u32, vis: wgpu::ShaderStages, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+fn storage_entry(
+    binding: u32,
+    vis: wgpu::ShaderStages,
+    read_only: bool,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: vis,
-        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None },
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
         count: None,
     }
 }
@@ -143,7 +197,11 @@ fn uniform_entry(binding: u32, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayout
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: vis,
-        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
         count: None,
     }
 }
@@ -151,24 +209,60 @@ fn uniform_entry(binding: u32, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayout
 fn pipeline_layout(gpu: &Gpu, groups: &[Vec<wgpu::BindGroupLayoutEntry>]) -> wgpu::PipelineLayout {
     let bgls: Vec<wgpu::BindGroupLayout> = groups
         .iter()
-        .map(|e| gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: e }))
+        .map(|e| {
+            gpu.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: None,
+                    entries: e,
+                })
+        })
         .collect();
     let refs: Vec<Option<&wgpu::BindGroupLayout>> = bgls.iter().map(Some).collect();
-    gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &refs, immediate_size: 0 })
+    gpu.device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &refs,
+            immediate_size: 0,
+        })
 }
 
 impl Program {
-    pub fn new(gpu: &Gpu, lib: &Library, ti: usize, label: &str) -> Result<Program, String> {
+    /// Program `k` of template `ti`: a template draws once per layer it lists,
+    /// each with its own program (the WIREFRAME shaders add a wireframe pass).
+    pub fn new(
+        gpu: &Gpu,
+        lib: &Library,
+        ti: usize,
+        k: usize,
+        label: &str,
+    ) -> Result<Program, String> {
         let t = &lib.templates[ti];
-        let p: &LibProgram = lib.programs[ti].first().ok_or("template without program")?;
+        let p: &LibProgram = lib.programs[ti].get(k).ok_or("template without program")?;
         let parsed: Vec<Option<Shader>> = p
             .stages
             .iter()
-            .map(|s| if s.code.is_empty() { Ok(None) } else { dxbc::parse(&s.code).map(Some) })
+            .map(|s| {
+                if s.code.is_empty() {
+                    Ok(None)
+                } else {
+                    dxbc::parse(&s.code).map(Some)
+                }
+            })
             .collect::<Result<_, _>>()?;
         // The library stores stages as VS, DS, HS, GS, PS, CS; index them by type.
-        let by = |t: dxbc::Prog| parsed.iter().position(|s| s.as_ref().is_some_and(|s| s.prog == t)).unwrap_or(usize::MAX);
-        let (i_vs, i_hs, i_ds, i_ps, i_cs) = (by(dxbc::Prog::Vs), by(dxbc::Prog::Hs), by(dxbc::Prog::Ds), by(dxbc::Prog::Ps), by(dxbc::Prog::Cs));
+        let by = |t: dxbc::Prog| {
+            parsed
+                .iter()
+                .position(|s| s.as_ref().is_some_and(|s| s.prog == t))
+                .unwrap_or(usize::MAX)
+        };
+        let (i_vs, i_hs, i_ds, i_ps, i_cs) = (
+            by(dxbc::Prog::Vs),
+            by(dxbc::Prog::Hs),
+            by(dxbc::Prog::Ds),
+            by(dxbc::Prog::Ps),
+            by(dxbc::Prog::Cs),
+        );
         let get = |i: usize| parsed.get(i).and_then(|s| s.as_ref());
         let mut link = Link::default();
         if let Some(ps) = get(i_ps) {
@@ -188,7 +282,11 @@ impl Program {
             }
         };
         let vs = if tess { None } else { mk(i_vs, Mode::Vertex)? };
-        let vs_buf = if tess { mk(i_vs, Mode::VertexToBuffer)? } else { None };
+        let vs_buf = if tess {
+            mk(i_vs, Mode::VertexToBuffer)?
+        } else {
+            None
+        };
         let hs = mk(i_hs, Mode::Hull)?;
         let ds = mk(i_ds, Mode::Domain)?;
         let ps = mk(i_ps, Mode::Fragment)?;
@@ -197,35 +295,64 @@ impl Program {
         let f = wgpu::ShaderStages::FRAGMENT;
         let c = wgpu::ShaderStages::COMPUTE;
         let layouts = Layouts {
-            raster: vs.as_ref().map(|_| pipeline_layout(gpu, &[entries(vs.as_ref(), v), entries(ps.as_ref(), f)])),
+            raster: vs
+                .as_ref()
+                .map(|_| pipeline_layout(gpu, &[entries(vs.as_ref(), v), entries(ps.as_ref(), f)])),
             raster_tess: ds.as_ref().map(|_| {
                 pipeline_layout(
                     gpu,
                     &[
                         entries(ds.as_ref(), v),
                         entries(ps.as_ref(), f),
-                        vec![storage_entry(0, v, true), storage_entry(1, v, true), storage_entry(2, v, true), storage_entry(3, v, true)],
+                        vec![
+                            storage_entry(0, v, true),
+                            storage_entry(1, v, true),
+                            storage_entry(2, v, true),
+                            storage_entry(3, v, true),
+                        ],
                     ],
                 )
             }),
             vs_buf: vs_buf.as_ref().map(|_| {
                 pipeline_layout(
                     gpu,
-                    &[entries(vs_buf.as_ref(), c), vec![], vec![storage_entry(0, c, false), storage_entry(1, c, true), uniform_entry(2, c)]],
+                    &[
+                        entries(vs_buf.as_ref(), c),
+                        vec![],
+                        vec![
+                            storage_entry(0, c, false),
+                            storage_entry(1, c, true),
+                            uniform_entry(2, c),
+                        ],
+                    ],
                 )
             }),
             hs: hs.as_ref().map(|_| {
                 pipeline_layout(
                     gpu,
-                    &[entries(hs.as_ref(), c), vec![], vec![storage_entry(0, c, true), storage_entry(1, c, true), storage_entry(2, c, false), uniform_entry(3, c)]],
+                    &[
+                        entries(hs.as_ref(), c),
+                        vec![],
+                        vec![
+                            storage_entry(0, c, true),
+                            storage_entry(1, c, true),
+                            storage_entry(2, c, false),
+                            uniform_entry(3, c),
+                        ],
+                    ],
                 )
             }),
-            cs: cs.as_ref().map(|_| pipeline_layout(gpu, &[entries(cs.as_ref(), c)])),
+            cs: cs
+                .as_ref()
+                .map(|_| pipeline_layout(gpu, &[entries(cs.as_ref(), c)])),
         };
         Ok(Program {
             layouts,
             name: t.name,
-            layers: t.layers.clone(),
+            layers: t
+                .layers
+                .get(k)
+                .map_or_else(|| t.layers.clone(), |l| vec![*l]),
             states: p.states.clone(),
             samplers: p.samplers.clone(),
             vs,
@@ -253,7 +380,12 @@ impl Program {
         if let Some(p) = self.pipelines.borrow().get(key) {
             return p.clone();
         }
-        let vs = if key.tess { self.ds.as_ref() } else { self.vs.as_ref() }.expect("vertex stage");
+        let vs = if key.tess {
+            self.ds.as_ref()
+        } else {
+            self.vs.as_ref()
+        }
+        .expect("vertex stage");
         let st = |id| self.state(id);
         let blend_factor = |v: Option<u32>| -> wgpu::BlendFactor {
             use wgpu::BlendFactor as B;
@@ -320,13 +452,24 @@ impl Program {
                     wgpu::BlendFactor::OneMinusDst => wgpu::BlendFactor::OneMinusDstAlpha,
                     x => x,
                 };
-                let alpha = wgpu::BlendComponent { src_factor: fix(alpha.src_factor), dst_factor: fix(alpha.dst_factor), ..alpha };
+                let alpha = wgpu::BlendComponent {
+                    src_factor: fix(alpha.src_factor),
+                    dst_factor: fix(alpha.dst_factor),
+                    ..alpha
+                };
                 let mask = st(rs::WRITE_MASK + i).unwrap_or(15);
-                let writes = self.ps.as_ref().is_none_or(|ps| ps.reflect.targets.contains(&(i as u32)) || independent == false);
+                let writes = self
+                    .ps
+                    .as_ref()
+                    .is_none_or(|ps| ps.reflect.targets.contains(&{ i }) || !independent);
                 Some(wgpu::ColorTargetState {
                     format,
                     blend: enable.then_some(wgpu::BlendState { color, alpha }),
-                    write_mask: if writes { wgpu::ColorWrites::from_bits_truncate(mask) } else { wgpu::ColorWrites::empty() },
+                    write_mask: if writes {
+                        wgpu::ColorWrites::from_bits_truncate(mask)
+                    } else {
+                        wgpu::ColorWrites::empty()
+                    },
                 })
             })
             .collect();
@@ -362,7 +505,11 @@ impl Program {
             wgpu::DepthStencilState {
                 format,
                 depth_write_enabled: Some(z && st(rs::Z_WRITE_ENABLE).unwrap_or(1) != 0),
-                depth_compare: Some(if z { cmp(st(rs::Z_FUNC)) } else { wgpu::CompareFunction::Always }),
+                depth_compare: Some(if z {
+                    cmp(st(rs::Z_FUNC))
+                } else {
+                    wgpu::CompareFunction::Always
+                }),
                 stencil: if stencil {
                     wgpu::StencilState {
                         front: wgpu::StencilFaceState {
@@ -397,7 +544,11 @@ impl Program {
         };
         let front_ccw = st(rs::FRONT_CCW).unwrap_or(0) != 0;
         let wire = key.wireframe || st(rs::FILL_MODE) == Some(2);
-        let layout = if key.tess { self.layouts.raster_tess.as_ref() } else { self.layouts.raster.as_ref() };
+        let layout = if key.tess {
+            self.layouts.raster_tess.as_ref()
+        } else {
+            self.layouts.raster.as_ref()
+        };
         let desc = wgpu::RenderPipelineDescriptor {
             label: None,
             layout,
@@ -408,17 +559,22 @@ impl Program {
                 buffers: &key.vertex,
             },
             primitive: wgpu::PrimitiveState {
-                topology: if wire && gpu.device.features().contains(wgpu::Features::POLYGON_MODE_LINE) {
-                    key.topology
-                } else {
-                    key.topology
-                },
+                topology: key.topology,
                 strip_index_format: None,
                 // D3D measures winding in y-down screen space, WebGPU in y-up NDC.
-                front_face: if front_ccw { wgpu::FrontFace::Cw } else { wgpu::FrontFace::Ccw },
+                front_face: if front_ccw {
+                    wgpu::FrontFace::Cw
+                } else {
+                    wgpu::FrontFace::Ccw
+                },
                 cull_mode: cull,
                 unclipped_depth: false,
-                polygon_mode: if wire && gpu.device.features().contains(wgpu::Features::POLYGON_MODE_LINE) {
+                polygon_mode: if wire
+                    && gpu
+                        .device
+                        .features()
+                        .contains(wgpu::Features::POLYGON_MODE_LINE)
+                {
                     wgpu::PolygonMode::Line
                 } else {
                     wgpu::PolygonMode::Fill
@@ -456,14 +612,16 @@ impl Program {
             1 => self.layouts.hs.as_ref(),
             _ => self.layouts.cs.as_ref(),
         };
-        let p = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: None,
-            layout,
-            module: &s.module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let p = gpu
+            .device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: None,
+                layout,
+                module: &s.module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
         self.computes.borrow_mut().insert(which, p.clone());
         Some(p)
     }
@@ -474,7 +632,7 @@ impl Program {
 pub struct Programs {
     pub libs: Vec<Library>,
     /// (lib, template) → compiled program
-    cache: std::cell::RefCell<HashMap<(usize, usize), std::rc::Rc<Program>>>,
+    cache: std::cell::RefCell<HashMap<(usize, usize, usize), std::rc::Rc<Program>>>,
     pub index: HashMap<u32, (usize, usize)>,
 }
 
@@ -486,21 +644,31 @@ impl Programs {
                 index.entry(s.name).or_insert((li, si));
             }
         }
-        Programs { libs, cache: Default::default(), index }
+        Programs {
+            libs,
+            cache: Default::default(),
+            index,
+        }
     }
 
     /// The pass templates of a shader in a context, after picking the first one
     /// whose condition holds (render caps: feature_level DX11_0).
     pub fn passes(&self, gpu: &Gpu, shader: u32, context: u32) -> Vec<std::rc::Rc<Program>> {
-        let Some(&(li, si)) = self.index.get(&shader) else { return Vec::new() };
+        let Some(&(li, si)) = self.index.get(&shader) else {
+            return Vec::new();
+        };
         let lib = &self.libs[li];
         let s = &lib.shaders[si];
-        let Some((_, passes)) = s.contexts.iter().find(|c| c.0 == context) else { return Vec::new() };
+        let Some((_, passes)) = s.contexts.iter().find(|c| c.0 == context) else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         // A context lists alternatives; the first whose condition holds is used.
-        if let Some(p) = passes.iter().find(|p| condition_holds(&p.condition)) {
-            if let Some(ti) = lib.templates.iter().position(|t| t.name == p.template) {
-                if let Some(prog) = self.program(gpu, li, ti) {
+        if let Some(p) = passes.iter().find(|p| condition_holds(&p.condition))
+            && let Some(ti) = lib.templates.iter().position(|t| t.name == p.template)
+        {
+            for k in 0..self.libs[li].programs[ti].len() {
+                if let Some(prog) = self.program_k(gpu, li, ti, k) {
                     out.push(prog);
                 }
             }
@@ -509,14 +677,24 @@ impl Programs {
     }
 
     pub fn program(&self, gpu: &Gpu, li: usize, ti: usize) -> Option<std::rc::Rc<Program>> {
-        if let Some(p) = self.cache.borrow().get(&(li, ti)) {
+        self.program_k(gpu, li, ti, 0)
+    }
+
+    pub fn program_k(
+        &self,
+        gpu: &Gpu,
+        li: usize,
+        ti: usize,
+        k: usize,
+    ) -> Option<std::rc::Rc<Program>> {
+        if let Some(p) = self.cache.borrow().get(&(li, ti, k)) {
             return Some(p.clone());
         }
-        let label = format!("{li}_{ti}");
-        match Program::new(gpu, &self.libs[li], ti, &label) {
+        let label = format!("{li}_{ti}_{k}");
+        match Program::new(gpu, &self.libs[li], ti, k, &label) {
             Ok(p) => {
                 let p = std::rc::Rc::new(p);
-                self.cache.borrow_mut().insert((li, ti), p.clone());
+                self.cache.borrow_mut().insert((li, ti, k), p.clone());
                 Some(p)
             }
             Err(e) => {

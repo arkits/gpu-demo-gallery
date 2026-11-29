@@ -15,7 +15,10 @@ pub enum Value {
 }
 
 fn cstr(d: &[u8], off: usize) -> String {
-    let end = d[off.min(d.len())..].iter().position(|&b| b == 0).map_or(d.len(), |e| off + e);
+    let end = d[off.min(d.len())..]
+        .iter()
+        .position(|&b| b == 0)
+        .map_or(d.len(), |e| off + e);
     String::from_utf8_lossy(&d[off.min(end)..end]).into_owned()
 }
 

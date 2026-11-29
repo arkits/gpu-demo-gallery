@@ -11,20 +11,48 @@ use super::reader::Rd;
 
 pub mod kind {
     use crate::res::hash::h64;
-    pub fn lua() -> u64 { h64("lua") }
-    pub fn texture() -> u64 { h64("texture") }
-    pub fn unit() -> u64 { h64("unit") }
-    pub fn material() -> u64 { h64("material") }
-    pub fn shader_library() -> u64 { h64("shader_library") }
-    pub fn config() -> u64 { h64("config") }
-    pub fn package() -> u64 { h64("package") }
-    pub fn font() -> u64 { h64("font") }
-    pub fn animation() -> u64 { h64("animation") }
-    pub fn bones() -> u64 { h64("bones") }
-    pub fn state_machine() -> u64 { h64("state_machine") }
-    pub fn particles() -> u64 { h64("particles") }
-    pub fn wav() -> u64 { h64("wav") }
-    pub fn physics_properties() -> u64 { h64("physics_properties") }
+    pub fn lua() -> u64 {
+        h64("lua")
+    }
+    pub fn texture() -> u64 {
+        h64("texture")
+    }
+    pub fn unit() -> u64 {
+        h64("unit")
+    }
+    pub fn material() -> u64 {
+        h64("material")
+    }
+    pub fn shader_library() -> u64 {
+        h64("shader_library")
+    }
+    pub fn config() -> u64 {
+        h64("config")
+    }
+    pub fn package() -> u64 {
+        h64("package")
+    }
+    pub fn font() -> u64 {
+        h64("font")
+    }
+    pub fn animation() -> u64 {
+        h64("animation")
+    }
+    pub fn bones() -> u64 {
+        h64("bones")
+    }
+    pub fn state_machine() -> u64 {
+        h64("state_machine")
+    }
+    pub fn particles() -> u64 {
+        h64("particles")
+    }
+    pub fn wav() -> u64 {
+        h64("wav")
+    }
+    pub fn physics_properties() -> u64 {
+        h64("physics_properties")
+    }
     /// The cinematic camera's animation ("units/cinematic_camera/cinematic_camera_dof").
     pub const CAMERA_ANIMATION: u64 = 0x2a8f_7ca4_2287_a45f;
 }
@@ -64,7 +92,14 @@ impl Bundles {
                 let off = r.p;
                 r.p += size;
                 if lang == 0 {
-                    found.push(((t, name), Entry { file, off, len: size }));
+                    found.push((
+                        (t, name),
+                        Entry {
+                            file,
+                            off,
+                            len: size,
+                        },
+                    ));
                 }
             }
             if r.p > data.len() {
@@ -88,9 +123,25 @@ impl Bundles {
     }
 
     pub fn names_of(&self, kind: u64) -> Vec<u64> {
-        let mut v: Vec<u64> = self.index.keys().filter(|k| k.0 == kind).map(|k| k.1).collect();
+        let mut v: Vec<u64> = self
+            .index
+            .keys()
+            .filter(|k| k.0 == kind)
+            .map(|k| k.1)
+            .collect();
         v.sort_unstable();
         v
+    }
+
+    /// Every (type, name) held.
+    pub fn keys(&self) -> Vec<(u64, u64)> {
+        let mut v: Vec<(u64, u64)> = self.index.keys().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
     }
 
     pub fn len(&self) -> usize {

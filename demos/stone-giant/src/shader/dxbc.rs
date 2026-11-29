@@ -304,7 +304,12 @@ fn operand(t: &[u32], p: &mut usize) -> Result<Operand, String> {
             0 => o.mask = ((w >> 4) & 0xf) as u8,
             1 => {
                 let s = (w >> 4) & 0xff;
-                o.swz = [(s & 3) as u8, (s >> 2 & 3) as u8, (s >> 4 & 3) as u8, (s >> 6 & 3) as u8];
+                o.swz = [
+                    (s & 3) as u8,
+                    (s >> 2 & 3) as u8,
+                    (s >> 4 & 3) as u8,
+                    (s >> 6 & 3) as u8,
+                ];
             }
             _ => {
                 let c = ((w >> 4) & 3) as u8;
@@ -345,7 +350,11 @@ fn operand(t: &[u32], p: &mut usize) -> Result<Operand, String> {
         } else if r == 1 || r == 4 {
             return Err("64-bit index".into());
         }
-        let rel = if r >= 2 { Some(Box::new(operand(t, p)?)) } else { None };
+        let rel = if r >= 2 {
+            Some(Box::new(operand(t, p)?))
+        } else {
+            None
+        };
         o.idx.push(Index { imm, rel });
     }
     Ok(o)
@@ -484,7 +493,13 @@ fn rdef(d: &[u8]) -> Rdef {
             let _ns = r.u32();
             let slot = r.u32();
             let count = r.u32();
-            RdefBind { name, ty, dim, slot, count }
+            RdefBind {
+                name,
+                ty,
+                dim,
+                slot,
+                count,
+            }
         })
         .collect();
     let stride = if major >= 5 { 40 } else { 24 };
@@ -499,7 +514,11 @@ fn rdef(d: &[u8]) -> Rdef {
                 .map(|j| {
                     let mut r = Rd::at(d, vo + stride * j);
                     let name = cstr(d, r.u32() as usize);
-                    RdefVar { name, offset: r.u32(), size: r.u32() }
+                    RdefVar {
+                        name,
+                        offset: r.u32(),
+                        size: r.u32(),
+                    }
                 })
                 .collect();
             RdefCb { name, size, vars }
@@ -515,7 +534,8 @@ pub fn parse(blob: &[u8]) -> Result<Shader, String> {
     let mut r = Rd::at(blob, 28);
     let n = r.u32() as usize;
     let mut code = None;
-    let (mut isgn, mut osgn, mut pcsg, mut rd) = (Vec::new(), Vec::new(), Vec::new(), Rdef::default());
+    let (mut isgn, mut osgn, mut pcsg, mut rd) =
+        (Vec::new(), Vec::new(), Vec::new(), Rdef::default());
     for i in 0..n {
         let o = Rd::at(blob, 32 + 4 * i).u32() as usize;
         let tag = blob.get(o..o + 4).ok_or("chunk")?;
@@ -532,7 +552,17 @@ pub fn parse(blob: &[u8]) -> Result<Shader, String> {
         }
     }
     let code = code.ok_or("no code")?;
-    let t: Vec<u32> = code.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+    let t: Vec<u32> = code
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
     let (prog, ins) = tokens(&t)?;
-    Ok(Shader { prog, ins, isgn, osgn, pcsg, rdef: rd })
+    Ok(Shader {
+        prog,
+        ins,
+        isgn,
+        osgn,
+        pcsg,
+        rdef: rd,
+    })
 }

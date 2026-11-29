@@ -112,8 +112,7 @@ enum Ty {
     U,
 }
 
-impl Ty {
-}
+impl Ty {}
 
 const C: [char; 4] = ['x', 'y', 'z', 'w'];
 
@@ -131,14 +130,16 @@ fn interp_of(mode: u32) -> &'static str {
     }
 }
 
-
 fn mask_comps(m: u8) -> Vec<usize> {
     (0..4).filter(|i| m >> i & 1 != 0).collect()
 }
 
 fn lit_f(bits: u32) -> String {
     let f = f32::from_bits(bits);
-    if f.is_finite() && (f == f.trunc() && f.abs() < 16_777_216.0) && !(f == 0.0 && f.is_sign_negative()) {
+    if f.is_finite()
+        && (f == f.trunc() && f.abs() < 16_777_216.0)
+        && !(f == 0.0 && f.is_sign_negative())
+    {
         format!("{f:.1}")
     } else {
         format!("bitcast<f32>({bits:#x}u)")
@@ -188,7 +189,11 @@ impl<'a> Ctx<'a> {
             None => format!("{}", ix.imm),
             Some(r) => {
                 let e = self.src(r, Ty::I);
-                if ix.imm == 0 { format!("({e}).x") } else { format!("(({e}).x + {})", ix.imm as i32) }
+                if ix.imm == 0 {
+                    format!("({e}).x")
+                } else {
+                    format!("(({e}).x + {})", ix.imm as i32)
+                }
             }
         }
     }
@@ -239,7 +244,9 @@ impl<'a> Ctx<'a> {
             ot::INPUT_THREAD_ID => "bitcast<vec4<f32>>(vec4<u32>(vThreadID, 0u))".into(),
             ot::INPUT_THREAD_GROUP_ID => "bitcast<vec4<f32>>(vec4<u32>(vGroupID, 0u))".into(),
             ot::INPUT_THREAD_ID_IN_GROUP => "bitcast<vec4<f32>>(vec4<u32>(vLocalID, 0u))".into(),
-            ot::INPUT_THREAD_ID_IN_GROUP_FLATTENED => "bitcast<vec4<f32>>(vec4<u32>(vLocalIndex))".into(),
+            ot::INPUT_THREAD_ID_IN_GROUP_FLATTENED => {
+                "bitcast<vec4<f32>>(vec4<u32>(vLocalIndex))".into()
+            }
             t => {
                 self.fail(format!("source operand type {t}"));
                 "vec4<f32>(0.0)".into()
@@ -252,17 +259,38 @@ impl<'a> Ctx<'a> {
             return ".xxxx".into();
         }
         let s: String = o.swz.iter().map(|&c| C[c as usize]).collect();
-        if s == "xyzw" { String::new() } else { format!(".{s}") }
+        if s == "xyzw" {
+            String::new()
+        } else {
+            format!(".{s}")
+        }
     }
 
     /// Source operand as a vec4 of the given type, with modifiers.
     fn src(&mut self, o: &Operand, ty: Ty) -> String {
         if o.ty == ot::IMM32 {
-            let v: Vec<u32> = (0..4).map(|i| o.imm[if o.ncomp == 1 { 0 } else { o.swz[i] as usize }]).collect();
+            let v: Vec<u32> = (0..4)
+                .map(|i| o.imm[if o.ncomp == 1 { 0 } else { o.swz[i] as usize }])
+                .collect();
             let e = match ty {
-                Ty::F => format!("vec4<f32>({})", v.iter().map(|&b| lit_f(b)).collect::<Vec<_>>().join(", ")),
-                Ty::I => format!("vec4<i32>({})", v.iter().map(|&b| format!("{}", b as i32)).collect::<Vec<_>>().join(", ")),
-                Ty::U => format!("vec4<u32>({})", v.iter().map(|&b| format!("{b:#x}u")).collect::<Vec<_>>().join(", ")),
+                Ty::F => format!(
+                    "vec4<f32>({})",
+                    v.iter().map(|&b| lit_f(b)).collect::<Vec<_>>().join(", ")
+                ),
+                Ty::I => format!(
+                    "vec4<i32>({})",
+                    v.iter()
+                        .map(|&b| format!("{}", b as i32))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                Ty::U => format!(
+                    "vec4<u32>({})",
+                    v.iter()
+                        .map(|&b| format!("{b:#x}u"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             };
             return self.modify(e, o, ty);
         }
@@ -357,7 +385,10 @@ impl<'a> Ctx<'a> {
         } else if n == 2 {
             format!(", vec2<i32>({}, {})", ins.offs[0], ins.offs[1])
         } else {
-            format!(", vec3<i32>({}, {}, {})", ins.offs[0], ins.offs[1], ins.offs[2])
+            format!(
+                ", vec3<i32>({}, {}, {})",
+                ins.offs[0], ins.offs[1], ins.offs[2]
+            )
         }
     }
 
@@ -384,7 +415,12 @@ impl<'a> Ctx<'a> {
         let cmp = |s: &mut Self, ty: Ty, opr: &str| {
             let a = s.src(&o[1], ty);
             let b = s.src(&o[2], ty);
-            s.store(&o[0], format!("select(vec4<u32>(0u), vec4<u32>(0xffffffffu), {a} {opr} {b})"), Ty::U, false);
+            s.store(
+                &o[0],
+                format!("select(vec4<u32>(0u), vec4<u32>(0xffffffffu), {a} {opr} {b})"),
+                Ty::U,
+                false,
+            );
         };
         match ins.op {
             op::ADD => f2(self, &|a, b| format!("({a} + {b})")),
@@ -403,7 +439,12 @@ impl<'a> Ctx<'a> {
                 let sw = &"xyzw"[..n];
                 let a = self.src(&o[1], Ty::F);
                 let b = self.src(&o[2], Ty::F);
-                self.store(&o[0], format!("vec4<f32>(dot(({a}).{sw}, ({b}).{sw}))"), Ty::F, ins.sat);
+                self.store(
+                    &o[0],
+                    format!("vec4<f32>(dot(({a}).{sw}, ({b}).{sw}))"),
+                    Ty::F,
+                    ins.sat,
+                );
             }
             op::MOV => f1(self, &|a| a),
             op::FRC => f1(self, &|a| format!("fract({a})")),
@@ -487,17 +528,32 @@ impl<'a> Ctx<'a> {
             op::ISHL => {
                 let a = self.src(&o[1], Ty::I);
                 let b = self.src(&o[2], Ty::U);
-                self.store(&o[0], format!("({a} << ({b} & vec4<u32>(31u)))"), Ty::I, false);
+                self.store(
+                    &o[0],
+                    format!("({a} << ({b} & vec4<u32>(31u)))"),
+                    Ty::I,
+                    false,
+                );
             }
             op::ISHR => {
                 let a = self.src(&o[1], Ty::I);
                 let b = self.src(&o[2], Ty::U);
-                self.store(&o[0], format!("({a} >> ({b} & vec4<u32>(31u)))"), Ty::I, false);
+                self.store(
+                    &o[0],
+                    format!("({a} >> ({b} & vec4<u32>(31u)))"),
+                    Ty::I,
+                    false,
+                );
             }
             op::USHR => {
                 let a = self.src(&o[1], Ty::U);
                 let b = self.src(&o[2], Ty::U);
-                self.store(&o[0], format!("({a} >> ({b} & vec4<u32>(31u)))"), Ty::U, false);
+                self.store(
+                    &o[0],
+                    format!("({a} >> ({b} & vec4<u32>(31u)))"),
+                    Ty::U,
+                    false,
+                );
             }
             op::ITOF => {
                 let a = self.src(&o[1], Ty::I);
@@ -519,7 +575,12 @@ impl<'a> Ctx<'a> {
                 let c = self.src(&o[1], Ty::U);
                 let a = self.src(&o[2], Ty::F);
                 let b = self.src(&o[3], Ty::F);
-                self.store(&o[0], format!("select({b}, {a}, {c} != vec4<u32>(0u))"), Ty::F, ins.sat);
+                self.store(
+                    &o[0],
+                    format!("select({b}, {a}, {c} != vec4<u32>(0u))"),
+                    Ty::F,
+                    ins.sat,
+                );
             }
             op::IF => {
                 let c = self.cond(&o[0], ins.nz);
@@ -559,7 +620,12 @@ impl<'a> Ctx<'a> {
                 self.line(&format!("if {c} {{ discard; }}"));
             }
             op::NOP | op::CUSTOMDATA => {}
-            op::SAMPLE | op::SAMPLE_L | op::SAMPLE_B | op::SAMPLE_D | op::SAMPLE_C | op::SAMPLE_C_LZ => {
+            op::SAMPLE
+            | op::SAMPLE_L
+            | op::SAMPLE_B
+            | op::SAMPLE_D
+            | op::SAMPLE_C
+            | op::SAMPLE_C_LZ => {
                 let slot = o[2].reg();
                 let samp = o[3].reg();
                 let (_, sw) = self.tex_coord(slot);
@@ -585,7 +651,9 @@ impl<'a> Ctx<'a> {
                     op::SAMPLE_D => {
                         let dx = self.src(&o[4], Ty::F);
                         let dy = self.src(&o[5], Ty::F);
-                        format!("textureSampleGrad(t{slot}, s{samp}, {cexpr}, ({dx}).{sw}, ({dy}).{sw}{off})")
+                        format!(
+                            "textureSampleGrad(t{slot}, s{samp}, {cexpr}, ({dx}).{sw}, ({dy}).{sw}{off})"
+                        )
                     }
                     _ => {
                         let r = self.src(&o[4], Ty::F);
@@ -593,9 +661,17 @@ impl<'a> Ctx<'a> {
                             self.comparison_samplers.push(samp);
                         }
                         if let Some(t) = self.textures.get_mut(&slot) {
-                            t.0 = if t.1 == 6 { "texture_depth_cube" } else { "texture_depth_2d" };
+                            t.0 = if t.1 == 6 {
+                                "texture_depth_cube"
+                            } else {
+                                "texture_depth_2d"
+                            };
                         }
-                        let f = if ins.op == op::SAMPLE_C { "textureSampleCompare" } else { "textureSampleCompareLevel" };
+                        let f = if ins.op == op::SAMPLE_C {
+                            "textureSampleCompare"
+                        } else {
+                            "textureSampleCompareLevel"
+                        };
                         format!("vec4<f32>({f}(t{slot}, s{samp}, {cexpr}, ({r}).x{off}))")
                     }
                 };
@@ -610,7 +686,10 @@ impl<'a> Ctx<'a> {
                 let off = if ins.offs == [0; 3] {
                     String::new()
                 } else {
-                    format!(" + vec4<i32>({}, {}, {}, 0)", ins.offs[0], ins.offs[1], ins.offs[2])
+                    format!(
+                        " + vec4<i32>({}, {}, {}, 0)",
+                        ins.offs[0], ins.offs[1], ins.offs[2]
+                    )
                 };
                 let e = format!("textureLoad(t{slot}, (({c}){off}).{sw}, ({c}).w)");
                 self.store(&o[0], format!("({e}){rs}"), Ty::F, false);
@@ -620,9 +699,13 @@ impl<'a> Ctx<'a> {
                 let lod = self.src(&o[1], Ty::U);
                 let (ty, _) = self.tex_coord(slot);
                 let dims = match ty {
-                    "texture_3d<f32>" => format!("vec3<u32>(textureDimensions(t{slot}, ({lod}).x))"),
+                    "texture_3d<f32>" => {
+                        format!("vec3<u32>(textureDimensions(t{slot}, ({lod}).x))")
+                    }
                     "texture_2d_array<f32>" => {
-                        format!("vec3<u32>(textureDimensions(t{slot}, ({lod}).x), textureNumLayers(t{slot}))")
+                        format!(
+                            "vec3<u32>(textureDimensions(t{slot}, ({lod}).x), textureNumLayers(t{slot}))"
+                        )
                     }
                     _ => format!("vec3<u32>(textureDimensions(t{slot}, ({lod}).x), 0u)"),
                 };
@@ -632,7 +715,12 @@ impl<'a> Ctx<'a> {
                     2 => self.store(&o[0], format!("({u}){rs}"), Ty::U, false),
                     1 => {
                         let f = format!("vec4<f32>({u})");
-                        self.store(&o[0], format!("vec4<f32>(vec3<f32>(1.0) / ({f}).xyz, ({f}).w){rs}"), Ty::F, false)
+                        self.store(
+                            &o[0],
+                            format!("vec4<f32>(vec3<f32>(1.0) / ({f}).xyz, ({f}).w){rs}"),
+                            Ty::F,
+                            false,
+                        )
                     }
                     _ => self.store(&o[0], format!("vec4<f32>({u}){rs}"), Ty::F, false),
                 }
@@ -642,9 +730,18 @@ impl<'a> Ctx<'a> {
                 let off = self.src(&o[2], Ty::U);
                 let r = &o[3];
                 let (name, stride) = match r.ty {
-                    ot::UAV => (format!("u{}", r.reg()), self.uav_stride.get(&r.reg()).copied().unwrap_or(4)),
-                    ot::TGSM => (format!("g{}", r.reg()), self.tgsm.get(&r.reg()).map_or(4, |t| t.0)),
-                    _ => (format!("t{}", r.reg()), self.structured.get(&r.reg()).copied().unwrap_or(4)),
+                    ot::UAV => (
+                        format!("u{}", r.reg()),
+                        self.uav_stride.get(&r.reg()).copied().unwrap_or(4),
+                    ),
+                    ot::TGSM => (
+                        format!("g{}", r.reg()),
+                        self.tgsm.get(&r.reg()).map_or(4, |t| t.0),
+                    ),
+                    _ => (
+                        format!("t{}", r.reg()),
+                        self.structured.get(&r.reg()).copied().unwrap_or(4),
+                    ),
                 };
                 let field = if r.ty == ot::TGSM { "" } else { ".d" };
                 self.line(&format!(
@@ -662,10 +759,20 @@ impl<'a> Ctx<'a> {
                 let off = self.src(&o[2], Ty::U);
                 let v = self.src(&o[3], Ty::U);
                 let (name, stride, field) = match d.ty {
-                    ot::TGSM => (format!("g{}", d.reg()), self.tgsm.get(&d.reg()).map_or(4, |t| t.0), ""),
-                    _ => (format!("u{}", d.reg()), self.uav_stride.get(&d.reg()).copied().unwrap_or(4), ".d"),
+                    ot::TGSM => (
+                        format!("g{}", d.reg()),
+                        self.tgsm.get(&d.reg()).map_or(4, |t| t.0),
+                        "",
+                    ),
+                    _ => (
+                        format!("u{}", d.reg()),
+                        self.uav_stride.get(&d.reg()).copied().unwrap_or(4),
+                        ".d",
+                    ),
                 };
-                self.line(&format!("{{ let a = (({idx}).x * {stride}u + ({off}).x) / 4u; let w = {v};"));
+                self.line(&format!(
+                    "{{ let a = (({idx}).x * {stride}u + ({off}).x) / 4u; let w = {v};"
+                ));
                 for (k, c) in mask_comps(d.mask).into_iter().enumerate() {
                     self.line(&format!("  {name}{field}[a + {k}u] = w.{};", C[c]));
                 }
@@ -685,7 +792,7 @@ impl<'a> Ctx<'a> {
     }
 }
 
-fn sig_find<'s>(sig: &'s [SigElem], reg: u32, comp: usize) -> Option<&'s SigElem> {
+fn sig_find(sig: &[SigElem], reg: u32, comp: usize) -> Option<&SigElem> {
     sig.iter().find(|e| e.reg == reg && e.mask >> comp & 1 != 0)
 }
 
@@ -712,7 +819,11 @@ pub fn fragment_varyings(ps: &Shader) -> Vec<Varying> {
         .iter()
         .filter(|e| e.sv == 0)
         .filter(|e| interp.contains_key(&e.reg))
-        .map(|e| Varying { name: e.name.to_ascii_uppercase(), index: e.index, interp: interp_of(interp[&e.reg]) })
+        .map(|e| Varying {
+            name: e.name.to_ascii_uppercase(),
+            index: e.index,
+            interp: interp_of(interp[&e.reg]),
+        })
         .collect();
     v.sort();
     v.dedup();
@@ -725,7 +836,14 @@ pub fn cp_layout(vs: &Shader) -> CpLayout {
     let elems = vs
         .osgn
         .iter()
-        .map(|e| (e.name.to_ascii_uppercase(), e.index, e.reg, e.mask.trailing_zeros()))
+        .map(|e| {
+            (
+                e.name.to_ascii_uppercase(),
+                e.index,
+                e.reg,
+                e.mask.trailing_zeros(),
+            )
+        })
         .collect();
     CpLayout { elems, regs }
 }
@@ -735,7 +853,14 @@ pub fn pc_layout(hs: &Shader) -> PcLayout {
     let elems = hs
         .pcsg
         .iter()
-        .map(|e| (e.name.to_ascii_uppercase(), e.index, e.reg, e.mask.trailing_zeros()))
+        .map(|e| {
+            (
+                e.name.to_ascii_uppercase(),
+                e.index,
+                e.reg,
+                e.mask.trailing_zeros(),
+            )
+        })
         .collect();
     PcLayout { elems, regs }
 }
@@ -790,27 +915,47 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             }
             op::DCL_SAMPLER => samplers.push(ins.ops[0].reg()),
             op::DCL_RESOURCE => {
-                cx.textures.insert(ins.ops[0].reg(), (tex_type(ins.ctrl & 0x1f), ins.ctrl & 0x1f));
+                cx.textures.insert(
+                    ins.ops[0].reg(),
+                    (tex_type(ins.ctrl & 0x1f), ins.ctrl & 0x1f),
+                );
             }
             op::DCL_RESOURCE_STRUCTURED => {
-                cx.structured.insert(ins.ops[0].reg(), ins.extra.first().copied().unwrap_or(4));
+                cx.structured
+                    .insert(ins.ops[0].reg(), ins.extra.first().copied().unwrap_or(4));
             }
             op::DCL_UAV_STRUCTURED => {
-                cx.uav_stride.insert(ins.ops[0].reg(), ins.extra.first().copied().unwrap_or(4));
+                cx.uav_stride
+                    .insert(ins.ops[0].reg(), ins.extra.first().copied().unwrap_or(4));
             }
             op::DCL_TGSM_STRUCTURED => {
-                cx.tgsm.insert(ins.ops[0].reg(), (ins.extra[0], ins.extra[1]));
+                cx.tgsm
+                    .insert(ins.ops[0].reg(), (ins.extra[0], ins.extra[1]));
             }
             op::DCL_THREAD_GROUP => rf.workgroup = [ins.extra[0], ins.extra[1], ins.extra[2]],
-            op::DCL_INPUT | op::DCL_INPUT_PS | op::DCL_INPUT_SGV | op::DCL_INPUT_SIV | op::DCL_INPUT_PS_SGV
+            op::DCL_INPUT
+            | op::DCL_INPUT_PS
+            | op::DCL_INPUT_SGV
+            | op::DCL_INPUT_SIV
+            | op::DCL_INPUT_PS_SGV
             | op::DCL_INPUT_PS_SIV => {
                 let o = &ins.ops[0];
                 if o.ty == ot::INPUT && o.idx.len() == 1 {
                     *cx.inputs.entry(o.reg()).or_insert(0) |= o.mask;
-                    if matches!(ins.op, op::DCL_INPUT_SGV | op::DCL_INPUT_SIV | op::DCL_INPUT_PS_SGV | op::DCL_INPUT_PS_SIV) {
-                        cx.sv_inputs.insert(o.reg(), ins.extra.first().copied().unwrap_or(0));
+                    if matches!(
+                        ins.op,
+                        op::DCL_INPUT_SGV
+                            | op::DCL_INPUT_SIV
+                            | op::DCL_INPUT_PS_SGV
+                            | op::DCL_INPUT_PS_SIV
+                    ) {
+                        cx.sv_inputs
+                            .insert(o.reg(), ins.extra.first().copied().unwrap_or(0));
                     }
-                    if matches!(ins.op, op::DCL_INPUT_PS | op::DCL_INPUT_PS_SIV | op::DCL_INPUT_PS_SGV) {
+                    if matches!(
+                        ins.op,
+                        op::DCL_INPUT_PS | op::DCL_INPUT_PS_SIV | op::DCL_INPUT_PS_SGV
+                    ) {
                         cx.ps_interp.insert(o.reg(), ins.ctrl & 0xf);
                     }
                 }
@@ -828,7 +973,13 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                 return Err("hull shader with control point or join phase".into());
             }
             op::CUSTOMDATA if !ins.icb.is_empty() => cx.icb = ins.icb.clone(),
-            o if o < op::DCL_RESOURCE || (o > op::DCL_GLOBAL_FLAGS && !(op::HS_DECLS..=op::HS_JOIN_PHASE).contains(&o) && !(op::DCL_INPUT_CONTROL_POINT_COUNT..=op::DCL_RESOURCE_STRUCTURED).contains(&o) && !(143..=146).contains(&o)) => {
+            o if o < op::DCL_RESOURCE
+                || (o > op::DCL_GLOBAL_FLAGS
+                    && !(op::HS_DECLS..=op::HS_JOIN_PHASE).contains(&o)
+                    && !(op::DCL_INPUT_CONTROL_POINT_COUNT..=op::DCL_RESOURCE_STRUCTURED)
+                        .contains(&o)
+                    && !(143..=146).contains(&o)) =>
+            {
                 body.push(ins.clone())
             }
             _ => {}
@@ -846,10 +997,13 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         return Err(e);
     }
     let mut code = std::mem::take(&mut cx.out);
-    if let (Ok(filter), Ok(expr)) = (std::env::var("STONE_GIANT_PSTEST"), std::env::var("STONE_GIANT_PSEXPR")) {
-        if mode == Mode::Fragment && sh.rdef.cbs.iter().any(|c| c.name == filter) {
-            code = code.replace("return;", &format!("o0 = {expr}; return;"));
-        }
+    if let (Ok(filter), Ok(expr)) = (
+        std::env::var("STONE_GIANT_PSTEST"),
+        std::env::var("STONE_GIANT_PSEXPR"),
+    ) && mode == Mode::Fragment
+        && sh.rdef.cbs.iter().any(|c| c.name == filter)
+    {
+        code = code.replace("return;", &format!("o0 = {expr}; return;"));
     }
 
     let g = group(mode);
@@ -858,11 +1012,21 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
     for (&slot, &size) in &cbs {
         let n = size.max(1);
         writeln!(w, "struct Cb{slot} {{ v: array<vec4<f32>, {n}> }}").unwrap();
-        writeln!(w, "@group({g}) @binding({}) var<uniform> cb{slot}: Cb{slot};", CB_BASE + slot).unwrap();
+        writeln!(
+            w,
+            "@group({g}) @binding({}) var<uniform> cb{slot}: Cb{slot};",
+            CB_BASE + slot
+        )
+        .unwrap();
         rf.cbuffers.push((slot, n));
     }
     for (&slot, &(ty, _)) in &cx.textures {
-        writeln!(w, "@group({g}) @binding({}) var t{slot}: {ty};", TEX_BASE + slot).unwrap();
+        writeln!(
+            w,
+            "@group({g}) @binding({}) var t{slot}: {ty};",
+            TEX_BASE + slot
+        )
+        .unwrap();
         rf.textures.push((slot, ty));
     }
     for &s in &samplers {
@@ -873,28 +1037,55 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
     }
     for (&slot, &stride) in &cx.structured {
         writeln!(w, "struct Buf{slot} {{ d: array<u32> }}").unwrap();
-        writeln!(w, "@group({g}) @binding({}) var<storage, read> t{slot}: Buf{slot};", BUF_BASE + slot).unwrap();
+        writeln!(
+            w,
+            "@group({g}) @binding({}) var<storage, read> t{slot}: Buf{slot};",
+            BUF_BASE + slot
+        )
+        .unwrap();
         rf.buffers.push((slot, stride));
     }
     for (&slot, &stride) in &cx.uav_stride {
         writeln!(w, "struct Uav{slot} {{ d: array<u32> }}").unwrap();
-        writeln!(w, "@group({g}) @binding({}) var<storage, read_write> u{slot}: Uav{slot};", UAV_BASE + slot).unwrap();
+        writeln!(
+            w,
+            "@group({g}) @binding({}) var<storage, read_write> u{slot}: Uav{slot};",
+            UAV_BASE + slot
+        )
+        .unwrap();
         rf.uavs.push((slot, stride));
     }
     for (&slot, &(stride, count)) in &cx.tgsm {
-        writeln!(w, "var<workgroup> g{slot}: array<u32, {}>;", (stride * count / 4).max(1)).unwrap();
+        writeln!(
+            w,
+            "var<workgroup> g{slot}: array<u32, {}>;",
+            (stride * count / 4).max(1)
+        )
+        .unwrap();
     }
     if !cx.icb.is_empty() {
         let n = cx.icb.len() / 4;
         let vals: Vec<String> = cx
             .icb
             .chunks(4)
-            .map(|c| format!("vec4<u32>({:#x}u, {:#x}u, {:#x}u, {:#x}u)", c[0], c[1], c[2], c[3]))
+            .map(|c| {
+                format!(
+                    "vec4<u32>({:#x}u, {:#x}u, {:#x}u, {:#x}u)",
+                    c[0], c[1], c[2], c[3]
+                )
+            })
             .collect();
         writeln!(w, "const icb = array<vec4<u32>, {n}>({});", vals.join(", ")).unwrap();
     }
     let max_in = cx.inputs.keys().max().map_or(0, |m| m + 1);
-    let max_out = cx.outputs.keys().max().map_or(0, |m| m + 1).max(sh.osgn.iter().filter(|e| e.name.to_ascii_uppercase() != "SV_DEPTH").map(|e| e.reg + 1).max().unwrap_or(0));
+    let max_out = cx.outputs.keys().max().map_or(0, |m| m + 1).max(
+        sh.osgn
+            .iter()
+            .filter(|e| !e.name.eq_ignore_ascii_case("SV_DEPTH"))
+            .map(|e| e.reg + 1)
+            .max()
+            .unwrap_or(0),
+    );
     for r in 0..max_in {
         writeln!(w, "var<private> v{r}: vec4<f32>;").unwrap();
     }
@@ -906,7 +1097,11 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
     }
     w.push_str("var<private> vDomain: vec4<f32>;\nvar<private> vPrim: u32;\n");
     w.push_str("var<private> vThreadID: vec3<u32>;\nvar<private> vGroupID: vec3<u32>;\nvar<private> vLocalID: vec3<u32>;\nvar<private> vLocalIndex: u32;\n");
-    if body.iter().any(|i| i.ops.iter().any(|o| o.ty == ot::INPUT && o.idx.first().is_some_and(|x| x.rel.is_some()))) {
+    if body.iter().any(|i| {
+        i.ops
+            .iter()
+            .any(|o| o.ty == ot::INPUT && o.idx.first().is_some_and(|x| x.rel.is_some()))
+    }) {
         return Err("relative input indexing".into());
     }
 
@@ -917,8 +1112,16 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             let cp = &link.cp;
             let stride = cp.regs.max(1);
             w.push_str("struct Words { d: array<u32> }\nstruct Vec4s { d: array<vec4<f32>> }\n");
-            writeln!(w, "@group({tg}) @binding(0) var<storage, read> vsout: Vec4s;").unwrap();
-            writeln!(w, "@group({tg}) @binding(1) var<storage, read> patch_index: Words;").unwrap();
+            writeln!(
+                w,
+                "@group({tg}) @binding(0) var<storage, read> vsout: Vec4s;"
+            )
+            .unwrap();
+            writeln!(
+                w,
+                "@group({tg}) @binding(1) var<storage, read> patch_index: Words;"
+            )
+            .unwrap();
             w.push_str("var<private> patch_id: u32;\nvar<private> patch_base: u32;\n");
             // cp(i, reg): this stage's input control-point register, from the VS outputs.
             w.push_str("fn cp(i: u32, reg: u32) -> vec4<f32> {\n  let vtx = patch_index.d[patch_base + i];\n  var r = vec4<f32>(0.0);\n");
@@ -928,7 +1131,9 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                 let k = key(e);
                 if let Some(src) = cp.elems.iter().find(|s| s.0 == k.0 && s.1 == k.1) {
                     for (n, c) in mask_comps(e.mask).into_iter().enumerate() {
-                        regs.entry(e.reg).or_default().push((c, src.2, src.3 + n as u32));
+                        regs.entry(e.reg)
+                            .or_default()
+                            .push((c, src.2, src.3 + n as u32));
                     }
                 }
             }
@@ -936,23 +1141,44 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             for (reg, comps) in &regs {
                 write!(w, "    case {reg}u: {{").unwrap();
                 for (c, sreg, sc) in comps {
-                    write!(w, " r.{} = vsout.d[vtx * {stride}u + {sreg}u].{};", C[*c], C[*sc as usize]).unwrap();
+                    write!(
+                        w,
+                        " r.{} = vsout.d[vtx * {stride}u + {sreg}u].{};",
+                        C[*c], C[*sc as usize]
+                    )
+                    .unwrap();
                 }
                 w.push_str(" }\n");
             }
             w.push_str("    default: {}\n  }\n  return r;\n}\n");
             if mode == Mode::Hull {
                 let pcs = link.pc.regs.max(1);
-                writeln!(w, "@group({tg}) @binding(2) var<storage, read_write> patch_out: Vec4s;").unwrap();
-                writeln!(w, "struct HsParams {{ patches: u32, first: u32, pad0: u32, pad1: u32 }}").unwrap();
+                writeln!(
+                    w,
+                    "@group({tg}) @binding(2) var<storage, read_write> patch_out: Vec4s;"
+                )
+                .unwrap();
+                writeln!(
+                    w,
+                    "struct HsParams {{ patches: u32, first: u32, pad0: u32, pad1: u32 }}"
+                )
+                .unwrap();
                 writeln!(w, "@group({tg}) @binding(3) var<uniform> hs: HsParams;").unwrap();
                 writeln!(w, "const PC_REGS: u32 = {pcs}u;").unwrap();
             } else {
                 let pcs = link.pc.regs.max(1);
-                writeln!(w, "@group({tg}) @binding(2) var<storage, read> patch_in: Vec4s;").unwrap();
+                writeln!(
+                    w,
+                    "@group({tg}) @binding(2) var<storage, read> patch_in: Vec4s;"
+                )
+                .unwrap();
                 writeln!(w, "struct Domain {{ pid: u32, u: f32, v: f32, pad: u32 }}").unwrap();
                 writeln!(w, "struct Domains {{ d: array<Domain> }}").unwrap();
-                writeln!(w, "@group({tg}) @binding(3) var<storage, read> domain: Domains;").unwrap();
+                writeln!(
+                    w,
+                    "@group({tg}) @binding(3) var<storage, read> domain: Domains;"
+                )
+                .unwrap();
                 writeln!(w, "const PC_REGS: u32 = {pcs}u;").unwrap();
                 // pc(reg): this DS's patch-constant register, from the HS outputs.
                 w.push_str("var<private> pc_local: u32;\nfn pc(reg: u32) -> vec4<f32> {\n  var r = vec4<f32>(0.0);\n  switch reg {\n");
@@ -961,14 +1187,21 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                     let k = key(e);
                     if let Some(src) = link.pc.elems.iter().find(|s| s.0 == k.0 && s.1 == k.1) {
                         for (n, c) in mask_comps(e.mask).into_iter().enumerate() {
-                            regs.entry(e.reg).or_default().push((c, src.2, src.3 + n as u32));
+                            regs.entry(e.reg)
+                                .or_default()
+                                .push((c, src.2, src.3 + n as u32));
                         }
                     }
                 }
                 for (reg, comps) in &regs {
                     write!(w, "    case {reg}u: {{").unwrap();
                     for (c, sreg, sc) in comps {
-                        write!(w, " r.{} = patch_in.d[pc_local * PC_REGS + {sreg}u].{};", C[*c], C[*sc as usize]).unwrap();
+                        write!(
+                            w,
+                            " r.{} = patch_in.d[pc_local * PC_REGS + {sreg}u].{};",
+                            C[*c], C[*sc as usize]
+                        )
+                        .unwrap();
                     }
                     w.push_str(" }\n");
                 }
@@ -977,8 +1210,16 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         }
         Mode::VertexToBuffer => {
             w.push_str("struct Words { d: array<u32> }\nstruct Vec4s { d: array<vec4<f32>> }\n");
-            writeln!(w, "@group({tg}) @binding(0) var<storage, read_write> vsout: Vec4s;").unwrap();
-            writeln!(w, "@group({tg}) @binding(1) var<storage, read> vertices: Words;").unwrap();
+            writeln!(
+                w,
+                "@group({tg}) @binding(0) var<storage, read_write> vsout: Vec4s;"
+            )
+            .unwrap();
+            writeln!(
+                w,
+                "@group({tg}) @binding(1) var<storage, read> vertices: Words;"
+            )
+            .unwrap();
             // Fetch table: per input register (byte offset, format, present, pad).
             writeln!(w, "struct Fetch {{ stride: u32, count: u32, out_regs: u32, pad: u32, regs: array<vec4<u32>, 16> }}").unwrap();
             writeln!(w, "@group({tg}) @binding(2) var<uniform> fetch: Fetch;").unwrap();
@@ -1034,12 +1275,15 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                     };
                     writeln!(w, "  @location({reg}) a{reg}: {ty},").unwrap();
                     if let Some(e) = e {
-                        rf.inputs.push((reg, e.name.to_ascii_uppercase(), e.index, ct, mask));
+                        rf.inputs
+                            .push((reg, e.name.to_ascii_uppercase(), e.index, ct, mask));
                     }
                 }
-                w.push_str("  @builtin(vertex_index) vid: u32,\n  @builtin(instance_index) iid: u32,\n}\n");
+                w.push_str(
+                    "  @builtin(vertex_index) vid: u32,\n  @builtin(instance_index) iid: u32,\n}\n",
+                );
                 w.push_str("@vertex\nfn main(i: VIn) -> VOut {\n");
-                for (&reg, _) in &cx.inputs {
+                for &reg in cx.inputs.keys() {
                     if let Some(&sv) = cx.sv_inputs.get(&reg) {
                         let v = if sv == 6 { "i.vid" } else { "i.iid" };
                         writeln!(w, "  v{reg} = bitcast<vec4<f32>>(vec4<u32>({v}));").unwrap();
@@ -1066,9 +1310,15 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                 }
             }
             for (l, v) in link.varyings.iter().enumerate() {
-                if let Some(e) = outs.iter().find(|e| e.sv == 0 && key(e) == (v.name.clone(), v.index)) {
+                if let Some(e) = outs
+                    .iter()
+                    .find(|e| e.sv == 0 && key(e) == (v.name.clone(), v.index))
+                {
                     let comps = mask_comps(e.mask);
-                    let mut parts: Vec<String> = comps.iter().map(|&c| format!("o{}.{}", e.reg, C[c])).collect();
+                    let mut parts: Vec<String> = comps
+                        .iter()
+                        .map(|&c| format!("o{}.{}", e.reg, C[c]))
+                        .collect();
                     while parts.len() < 4 {
                         parts.push("0.0".into());
                     }
@@ -1083,14 +1333,20 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             let stride = link.cp.regs.max(1);
             w.push_str("@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n");
             w.push_str("  let vtx = gid.x;\n  if vtx >= fetch.count { return; }\n");
-            for (&reg, _) in &cx.inputs {
+            for &reg in cx.inputs.keys() {
                 if let Some(&sv) = cx.sv_inputs.get(&reg) {
                     let v = if sv == 6 { "vtx" } else { "0u" };
                     writeln!(w, "  v{reg} = bitcast<vec4<f32>>(vec4<u32>({v}));").unwrap();
                 } else {
                     writeln!(w, "  v{reg} = fetch_attr(vtx, {reg}u);").unwrap();
                     if let Some(e) = sig_find(&sh.isgn, reg, 0) {
-                        rf.inputs.push((reg, e.name.to_ascii_uppercase(), e.index, e.ctype, cx.inputs[&reg]));
+                        rf.inputs.push((
+                            reg,
+                            e.name.to_ascii_uppercase(),
+                            e.index,
+                            e.ctype,
+                            cx.inputs[&reg],
+                        ));
                     }
                 }
             }
@@ -1118,7 +1374,7 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             w.push_str("struct FIn {\n");
             let mut pos_reg = None;
             let mut face_reg = None;
-            for (&reg, _) in &cx.inputs {
+            for &reg in cx.inputs.keys() {
                 if let Some(&sv) = cx.sv_inputs.get(&reg) {
                     match sv {
                         1 => pos_reg = Some(reg),
@@ -1127,9 +1383,9 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                     }
                 }
             }
-            if pos_reg.is_some() || true {
-                w.push_str("  @builtin(position) pos: vec4<f32>,\n");
-            }
+            // Always declared: the input struct must not be empty.
+            let _ = pos_reg;
+            w.push_str("  @builtin(position) pos: vec4<f32>,\n");
             if face_reg.is_some() {
                 w.push_str("  @builtin(front_facing) face: bool,\n");
             }
@@ -1155,10 +1411,18 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                 writeln!(w, "  v{r} = vec4<f32>(i.pos.xyz, 1.0 / i.pos.w);").unwrap();
             }
             if let Some(r) = face_reg {
-                writeln!(w, "  v{r} = bitcast<vec4<f32>>(vec4<u32>(select(0u, 0xffffffffu, i.face)));").unwrap();
+                writeln!(
+                    w,
+                    "  v{r} = bitcast<vec4<f32>>(vec4<u32>(select(0u, 0xffffffffu, i.face)));"
+                )
+                .unwrap();
             }
             for (l, v) in link.varyings.iter().enumerate() {
-                for e in sh.isgn.iter().filter(|e| e.sv == 0 && key(e) == (v.name.clone(), v.index)) {
+                for e in sh
+                    .isgn
+                    .iter()
+                    .filter(|e| e.sv == 0 && key(e) == (v.name.clone(), v.index))
+                {
                     for (n, c) in mask_comps(e.mask).into_iter().enumerate() {
                         if cx.inputs.contains_key(&e.reg) {
                             writeln!(w, "  v{}.{} = i.l{l}.{};", e.reg, C[c], C[n]).unwrap();
@@ -1183,13 +1447,23 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         }
         Mode::Compute => {
             let [x, y, z] = rf.workgroup;
-            writeln!(w, "@compute @workgroup_size({}, {}, {})", x.max(1), y.max(1), z.max(1)).unwrap();
+            writeln!(
+                w,
+                "@compute @workgroup_size({}, {}, {})",
+                x.max(1),
+                y.max(1),
+                z.max(1)
+            )
+            .unwrap();
             w.push_str("fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) lix: u32) {\n");
             w.push_str("  vThreadID = gid;\n  vGroupID = wid;\n  vLocalID = lid;\n  vLocalIndex = lix;\n  body();\n}\n");
         }
     }
     let _ = (cx.mode, cx.link, cx.sh);
-    Ok(Output { wgsl: w, reflect: rf })
+    Ok(Output {
+        wgsl: w,
+        reflect: rf,
+    })
 }
 
 /// Vertex fetch for the VS run as compute: decodes one attribute from the raw

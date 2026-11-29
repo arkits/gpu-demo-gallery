@@ -9,7 +9,11 @@ use crate::res::reader::Rd;
 const PACK: f32 = 1.525_925_5e-5 * 20.0;
 
 fn unpack_pos(a: u16, b: u16, c: u16) -> Vec3 {
-    Vec3::new(a as f32 * 1.525_925_5e-5 * 20.0 - 10.0, b as f32 * PACK - 10.0, c as f32 * PACK - 10.0)
+    Vec3::new(
+        a as f32 * 1.525_925_5e-5 * 20.0 - 10.0,
+        b as f32 * PACK - 10.0,
+        c as f32 * PACK - 10.0,
+    )
 }
 
 /// 0x10001a10: smallest-three quaternion, 10 bits each, largest index in bits 0-1.
@@ -52,14 +56,21 @@ impl Animation {
         }
         let bones = r.u32();
         let length = r.f32();
-        Some(Animation { data: d.to_vec(), bones, length })
+        Some(Animation {
+            data: d.to_vec(),
+            bones,
+            length,
+        })
     }
 }
 
 /// Catmull-Rom Hermite of 0x10002300 / 0x10002520 (component-wise).
 fn hermite<T>(p0: T, p1: T, p2: T, p3: T, t1: f32, t2: f32, t: f32) -> T
 where
-    T: Copy + std::ops::Sub<Output = T> + std::ops::Mul<f32, Output = T> + std::ops::Add<Output = T>,
+    T: Copy
+        + std::ops::Sub<Output = T>
+        + std::ops::Mul<f32, Output = T>
+        + std::ops::Add<Output = T>,
 {
     let s = (t - t1) / (t2 - t1);
     let s2 = s * s;
@@ -75,7 +86,10 @@ where
 
 fn eval<T>(k: &[Key<T>; 4], t: f32) -> T
 where
-    T: Copy + std::ops::Sub<Output = T> + std::ops::Mul<f32, Output = T> + std::ops::Add<Output = T>,
+    T: Copy
+        + std::ops::Sub<Output = T>
+        + std::ops::Mul<f32, Output = T>
+        + std::ops::Add<Output = T>,
 {
     if k[3].t <= t {
         return k[3].v;
@@ -99,7 +113,13 @@ pub struct Stream {
 
 impl Stream {
     pub fn new(a: &Animation) -> Stream {
-        let mut s = Stream { bones: vec![Bone::default(); a.bones as usize], pos: 10, sync: 10, t: 0.0, ended: false };
+        let mut s = Stream {
+            bones: vec![Bone::default(); a.bones as usize],
+            pos: 10,
+            sync: 10,
+            t: 0.0,
+            ended: false,
+        };
         s.pos = s.read_sync(a);
         s
     }
@@ -145,7 +165,9 @@ impl Stream {
                     let w1 = r.u16();
                     let bone = (w0 >> 4 & 0x3ff) as usize;
                     let kt = ((((w0 as u32) << 16) | w1 as u32) & 0xfffff) as f32 * 0.001;
-                    let Some(b) = self.bones.get_mut(bone) else { return };
+                    let Some(b) = self.bones.get_mut(bone) else {
+                        return;
+                    };
                     if t < b.pos[2].t {
                         return;
                     }
@@ -158,7 +180,9 @@ impl Stream {
                     let w1 = r.u16();
                     let bone = (w0 >> 4 & 0x3ff) as usize;
                     let kt = ((((w0 as u32) << 16) | w1 as u32) & 0xfffff) as f32 * 0.001;
-                    let Some(b) = self.bones.get_mut(bone) else { return };
+                    let Some(b) = self.bones.get_mut(bone) else {
+                        return;
+                    };
                     if t < b.rot[2].t {
                         return;
                     }
@@ -185,7 +209,9 @@ impl Stream {
                 4 => {
                     let bone = r.u16() as usize;
                     let kt = r.f32();
-                    let Some(b) = self.bones.get_mut(bone) else { return };
+                    let Some(b) = self.bones.get_mut(bone) else {
+                        return;
+                    };
                     if t < b.pos[2].t {
                         return;
                     }
@@ -197,7 +223,9 @@ impl Stream {
                 5 => {
                     let bone = r.u16() as usize;
                     let kt = r.f32();
-                    let Some(b) = self.bones.get_mut(bone) else { return };
+                    let Some(b) = self.bones.get_mut(bone) else {
+                        return;
+                    };
                     if t < b.rot[2].t {
                         return;
                     }
@@ -260,9 +288,16 @@ pub fn parse_state_machine(d: &[u8]) -> Option<StateMachine> {
             transitions: r.list(|r| (r.u32(), r.u32(), r.f32())),
             markers: r.list(|r| (r.f32(), r.u32(), r.u32())),
         });
-        StateMachine { states, initial: r.u32() }
+        StateMachine {
+            states,
+            initial: r.u32(),
+        }
     });
-    if layers.is_empty() { None } else { Some(layers.remove(0)) }
+    if layers.is_empty() {
+        None
+    } else {
+        Some(layers.remove(0))
+    }
 }
 
 /// Local transform of an animated node (no scale; rotation then translation).
@@ -288,18 +323,37 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(sm: StateMachine, anims: Vec<Option<std::rc::Rc<Animation>>>, nodes: Vec<Option<usize>>) -> Player {
+    pub fn new(
+        sm: StateMachine,
+        anims: Vec<Option<std::rc::Rc<Animation>>>,
+        nodes: Vec<Option<usize>>,
+    ) -> Player {
         let state = sm.initial as usize;
-        let mut p = Player { sm, anims, nodes, state, stream: None, t: 0.0, fade: None, fired: Vec::new() };
+        let mut p = Player {
+            sm,
+            anims,
+            nodes,
+            state,
+            stream: None,
+            t: 0.0,
+            fade: None,
+            fired: Vec::new(),
+        };
         p.enter(state, 0.0);
         p
     }
 
     fn current_pose(&self) -> Vec<(Vec3, Quat)> {
-        let Some(s) = &self.stream else { return Vec::new() };
+        let Some(s) = &self.stream else {
+            return Vec::new();
+        };
         let mut out: Vec<(Vec3, Quat)> = (0..s.bone_count()).map(|b| s.pose(b)).collect();
         if let Some((old, blend, el)) = &self.fade {
-            let w = if *blend > 0.0 { (el / blend).min(1.0) } else { 1.0 };
+            let w = if *blend > 0.0 {
+                (el / blend).min(1.0)
+            } else {
+                1.0
+            };
             for (i, o) in out.iter_mut().enumerate() {
                 if let Some(prev) = old.get(i) {
                     o.0 = prev.0.lerp(o.0, w);
@@ -319,18 +373,30 @@ impl Player {
         }
         self.state = state;
         self.t = 0.0;
-        self.stream = self.anims.get(state).and_then(|a| a.as_ref()).map(|a| Stream::new(a));
+        self.stream = self
+            .anims
+            .get(state)
+            .and_then(|a| a.as_ref())
+            .map(|a| Stream::new(a));
         if let Some(s) = &mut self.stream {
             s.advance(self.anims[state].as_ref().unwrap(), 0.0);
         }
         // Markers at time 0 fire on entry.
-        let markers: Vec<u32> = self.sm.states.get(state).map_or(Vec::new(), |s| s.markers.iter().filter(|m| m.0 <= 0.0).map(|m| m.1).collect());
+        let markers: Vec<u32> = self.sm.states.get(state).map_or(Vec::new(), |s| {
+            s.markers
+                .iter()
+                .filter(|m| m.0 <= 0.0)
+                .map(|m| m.1)
+                .collect()
+        });
         self.fired.extend(markers);
     }
 
     /// Unit.animation_event: takes the state's transition for `event`.
     pub fn event(&mut self, event: u32) -> bool {
-        let Some(st) = self.sm.states.get(self.state) else { return false };
+        let Some(st) = self.sm.states.get(self.state) else {
+            return false;
+        };
         if let Some(&(_, target, blend)) = st.transitions.iter().find(|t| t.0 == event) {
             self.enter(target as usize, blend);
             true
@@ -340,7 +406,9 @@ impl Player {
     }
 
     pub fn update(&mut self, dt: f32) {
-        let Some(anim) = self.anims.get(self.state).and_then(|a| a.clone()) else { return };
+        let Some(anim) = self.anims.get(self.state).and_then(|a| a.clone()) else {
+            return;
+        };
         let st = self.sm.states[self.state].clone();
         let t0 = self.t;
         let mut t1 = t0 + dt;
@@ -380,7 +448,9 @@ impl Player {
     /// the unit's pose.
     pub fn apply(&self, local: &mut [Mat4], root: Mat4) {
         for (ch, (p, q)) in self.current_pose().into_iter().enumerate() {
-            let Some(Some(n)) = self.nodes.get(ch) else { continue };
+            let Some(Some(n)) = self.nodes.get(ch) else {
+                continue;
+            };
             let m = local_tr(p, q);
             if *n == 0 {
                 // The root channel is root motion (see the loop handling of

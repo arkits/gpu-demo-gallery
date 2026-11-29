@@ -2,3 +2,4 @@
 pub mod frame;
 pub mod program;
 pub mod tess;
+pub mod wireframe;

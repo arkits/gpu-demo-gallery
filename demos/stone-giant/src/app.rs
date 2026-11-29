@@ -11,14 +11,26 @@ use crate::res::bundle::{Bundles, kind};
 use crate::res::{shaderlib, sjson, unit};
 use crate::scene::{Instance, Resources};
 
-pub fn load_renderer(gpu: &Gpu, res: &mut Resources, back: wgpu::TextureFormat) -> Result<Renderer, String> {
+pub fn load_renderer(
+    gpu: &Gpu,
+    res: &mut Resources,
+    back: wgpu::TextureFormat,
+) -> Result<Renderer, String> {
     let b = &res.bundles;
     let mut libs = Vec::new();
-    for n in ["core/rendering/default_shaders", "core/rendering/deferred_shading", "base"] {
-        let d = b.get_named(kind::shader_library(), n).ok_or(format!("shader library {n} missing"))?;
+    for n in [
+        "core/rendering/default_shaders",
+        "core/rendering/deferred_shading",
+        "base",
+    ] {
+        let d = b
+            .get_named(kind::shader_library(), n)
+            .ok_or(format!("shader library {n} missing"))?;
         libs.push(shaderlib::parse(d)?);
     }
-    let cfg = b.get_named(kind::config(), "core/rendering/renderer").ok_or("render config missing")?;
+    let cfg = b
+        .get_named(kind::config(), "core/rendering/renderer")
+        .ok_or("render config missing")?;
     let config = sjson::parse(cfg);
     let mut r = Renderer::new(gpu, config, Programs::new(libs), back);
     r.env = res.materials(gpu, "core/rendering/default_environment");
@@ -61,7 +73,11 @@ pub fn unit_lights(i: &Instance) -> Vec<Light> {
         .lights
         .iter()
         .map(|l: &unit::Light| {
-            let pose = i.world.get(l.node as usize).copied().unwrap_or(Mat4::IDENTITY);
+            let pose = i
+                .world
+                .get(l.node as usize)
+                .copied()
+                .unwrap_or(Mat4::IDENTITY);
             Light {
                 position: pose.w_axis.truncate(),
                 color: Vec3::new(l.v[0], l.v[1], l.v[2]),
@@ -78,19 +94,48 @@ pub fn unit_lights(i: &Instance) -> Vec<Light> {
 
 pub fn bundles_from_dir(dir: &std::path::Path) -> Result<Bundles, String> {
     let mut b = Bundles::default();
-    let rd = std::fs::read_dir(dir.join("bundle")).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let rd =
+        std::fs::read_dir(dir.join("bundle")).map_err(|e| format!("{}: {e}", dir.display()))?;
     for e in rd.flatten() {
         let p = e.path();
-        if p.extension().is_none() {
-            if let Ok(d) = std::fs::read(&p) {
-                b.add(d);
-            }
+        if p.extension().is_none()
+            && let Ok(d) = std::fs::read(&p)
+        {
+            b.add(d);
         }
     }
-    if b.len() == 0 {
+    if b.is_empty() {
         return Err("no bundles".into());
     }
     Ok(b)
+}
+
+/// Bundles from packs made by `examples/pack.rs` (each one a bundle of its own,
+/// plain or compressed with xz).
+pub fn bundles_from_packs(packs: &[Vec<u8>]) -> Result<Bundles, String> {
+    let mut b = Bundles::default();
+    for p in packs {
+        add_pack(&mut b, p)?;
+    }
+    Ok(b)
+}
+
+pub fn add_pack(b: &mut Bundles, p: &[u8]) -> Result<(), String> {
+    let data = if p.starts_with(b"\xfd7zXZ\0") {
+        use std::io::Read;
+        let mut raw = Vec::new();
+        lzma_rust2::XzReader::new(p, false)
+            .read_to_end(&mut raw)
+            .map_err(|e| e.to_string())?;
+        raw
+    } else {
+        p.to_vec()
+    };
+    if b.add(data) {
+        Ok(())
+    } else {
+        Err("not a Stone Giant pack".into())
+    }
 }
 
 pub type Shared<T> = Rc<std::cell::RefCell<T>>;
