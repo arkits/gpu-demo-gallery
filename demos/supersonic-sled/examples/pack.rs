@@ -36,7 +36,11 @@ fn main() {
     };
     let _demo = Demo::new(&fs, d, q, fmt, (640, 360));
     let mut names: Vec<String> = fs.seen.lock().unwrap().iter().cloned().collect();
-    for extra in supersonic_sled::app::EXTRA_FILES {
+    for extra in supersonic_sled::app::EXTRA_FILES
+        .iter()
+        .copied()
+        .chain(supersonic_sled::app::sound_files())
+    {
         if dfs.read(extra).is_some() && !names.iter().any(|n| n == extra) {
             names.push(extra.to_string());
         }

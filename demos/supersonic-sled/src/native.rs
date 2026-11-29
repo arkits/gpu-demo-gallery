@@ -21,11 +21,66 @@ pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
     adapter.features() & want
 }
 
+/// rodio playback of `Demo::audio`: a sink per loop, a fresh sink per one-shot.
+struct Sound {
+    _out: rodio::OutputStream,
+    loops: Vec<Option<rodio::Sink>>,
+    shots: Vec<rodio::Sink>,
+}
+
+impl Sound {
+    fn open(demo: &Demo) -> Option<Sound> {
+        use rodio::Source;
+        let out = rodio::OutputStreamBuilder::open_default_stream().ok()?;
+        let mut loops = Vec::new();
+        for (i, d) in crate::audio::SOUNDS.iter().enumerate() {
+            let sink = match (&demo.sounds[i], d.looped) {
+                (Some(bytes), true) => {
+                    let src = rodio::Decoder::new(std::io::Cursor::new(bytes.clone())).ok()?;
+                    let sink = rodio::Sink::connect_new(out.mixer());
+                    sink.set_volume(0.0);
+                    sink.append(src.repeat_infinite());
+                    Some(sink)
+                }
+                _ => None,
+            };
+            loops.push(sink);
+        }
+        Some(Sound {
+            _out: out,
+            loops,
+            shots: Vec::new(),
+        })
+    }
+
+    fn apply(&mut self, demo: &Demo) {
+        let o = &demo.audio.out;
+        for (i, s) in self.loops.iter().enumerate() {
+            if let Some(s) = s {
+                s.set_volume(o.gain[i]);
+                s.set_speed(o.rate[i]);
+            }
+        }
+        self.shots.retain(|s| !s.empty());
+        for &(i, g) in &o.start {
+            if let Some(bytes) = &demo.sounds[i] {
+                if let Ok(src) = rodio::Decoder::new(std::io::Cursor::new(bytes.clone())) {
+                    let sink = rodio::Sink::connect_new(self._out.mixer());
+                    sink.set_volume(g);
+                    sink.append(src);
+                    self.shots.push(sink);
+                }
+            }
+        }
+    }
+}
+
 struct Gfx {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     demo: Demo,
+    sound: Option<Sound>,
 }
 
 struct App {
@@ -93,11 +148,13 @@ impl ApplicationHandler for App {
         let fs = DirFs::new(&self.data);
         let demo = Demo::new(&fs, device, queue, format, (config.width, config.height));
         window.request_redraw();
+        let sound = Sound::open(&demo);
         self.gfx = Some(Gfx {
             window,
             surface,
             config,
             demo,
+            sound,
         });
         self.last = Instant::now();
     }
@@ -142,6 +199,9 @@ impl ApplicationHandler for App {
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                         let view = frame.texture.create_view(&Default::default());
                         g.demo.frame(dt, &view, (g.config.width, g.config.height));
+                        if let Some(s) = &mut g.sound {
+                            s.apply(&g.demo);
+                        }
                         g.demo.r.queue.present(frame);
                     }
                     _ => g.surface.configure(&g.demo.r.device, &g.config),

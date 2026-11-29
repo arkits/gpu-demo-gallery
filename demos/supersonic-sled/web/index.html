@@ -27,7 +27,7 @@
   <h1>Supersonic Sled</h1>
   <button id="play" class="primary" hidden>Start</button>
   <p>The Mile High Mesa test track. You are at the controls of the rocket sled “Thelma Lou”: go easy on the throttle.</p>
-  <p><kbd>↑</kbd> thrust · <kbd>↓</kbd> brake · <kbd>←</kbd> <kbd>→</kbd> cameras · <kbd>Enter</kbd> reset · <kbd>Space</kbd> pause · <kbd>F</kbd> full screen</p>
+  <p><kbd>↑</kbd> thrust · <kbd>↓</kbd> brake · <kbd>←</kbd> <kbd>→</kbd> cameras · <kbd>Enter</kbd> reset · <kbd>Space</kbd> pause · <kbd>M</kbd> sound · <kbd>F</kbd> full screen</p>
   <p>NVIDIA's “Supersonic Sled” demo for the GeForce GTX 480, 2010. Needs a browser with WebGPU.</p>
   <progress id="progress" hidden></progress>
   <p id="status" role="status">Loading…</p>
@@ -43,6 +43,48 @@
   const scale = () => window.devicePixelRatio || 1;
   const size = () => [Math.round(canvas.clientWidth * scale()), Math.round(canvas.clientHeight * scale())];
   let files = null, player = null;
+
+  // The sled's sounds: the player mixes, the page plays (WebAudio).
+  const sound = {
+    async open() {
+      try {
+        const ctx = this.ctx = new AudioContext();
+        this.buffers = [];
+        this.loops = [];
+        for (let i = 0; i < player.sound_count(); i++) {
+          const data = player.sound_data(i);
+          const buffer = data.length ? await ctx.decodeAudioData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)).catch(() => null) : null;
+          this.buffers.push(buffer);
+          if (buffer && player.sound_looped(i)) {
+            const gain = new GainNode(ctx, { gain: 0 });
+            const src = new AudioBufferSourceNode(ctx, { buffer, loop: true });
+            src.connect(gain).connect(ctx.destination);
+            src.start();
+            this.loops[i] = { gain, src };
+          }
+        }
+        document.addEventListener("visibilitychange", () => document.hidden ? ctx.suspend() : ctx.resume());
+      } catch (e) { console.warn("no sound", e); }
+    },
+    update() {
+      if (!this.ctx || !this.buffers) return;
+      const g = player.sound_gains(), r = player.sound_rates(), s = player.sound_starts();
+      const now = this.ctx.currentTime;
+      this.loops.forEach((l, i) => {
+        if (!l) return;
+        l.gain.gain.setTargetAtTime(g[i], now, 0.03);
+        l.src.playbackRate.setTargetAtTime(r[i], now, 0.03);
+      });
+      for (let k = 0; k + 1 < s.length; k += 2) {
+        const b = this.buffers[s[k]];
+        if (!b) continue;
+        const gain = new GainNode(this.ctx, { gain: s[k + 1] });
+        const src = new AudioBufferSourceNode(this.ctx, { buffer: b });
+        src.connect(gain).connect(this.ctx.destination);
+        src.start();
+      }
+    },
+  };
 
   async function start() {
     if (player) return;
@@ -60,6 +102,7 @@
     }
     $("start").hidden = true;
     canvas.focus();
+    sound.open();
     let last = size().join();
     const tick = (t) => {
       const [w, h] = size();
@@ -69,6 +112,7 @@
         player.resize(w, h);
       }
       player.frame(t / 1000);
+      sound.update();
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);

@@ -2,6 +2,7 @@
 
 pub mod anim;
 pub mod app;
+pub mod audio;
 pub mod bc;
 pub mod camera;
 pub mod image;

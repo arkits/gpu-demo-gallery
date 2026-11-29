@@ -25,6 +25,7 @@ naga = { version = "30.0.2", features = ["wgsl-in"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 png = "0.18"
 pollster = "1"
+rodio = { version = "0.21", default-features = false, features = ["playback", "wav"] }
 winit = "0.30"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

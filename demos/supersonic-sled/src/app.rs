@@ -23,6 +23,11 @@ pub enum Key {
 /// Files read after start-up (sounds, menus) that the content pack must carry.
 pub const EXTRA_FILES: &[&str] = &[];
 
+/// Sound files are read at start-up through the same file access.
+pub fn sound_files() -> impl Iterator<Item = &'static str> {
+    crate::audio::SOUNDS.iter().map(|d| d.file)
+}
+
 pub struct Demo {
     pub scene: Scene,
     pub sliders: Sliders,
@@ -42,6 +47,10 @@ pub struct Demo {
     pub pilot: crate::anim::Pilot,
     pub arrays: HashMap<String, Vec<f32>>,
     launch_time: f64,
+    pub audio: crate::audio::Mixer,
+    /// Sound file contents by `audio::SOUNDS` index.
+    pub sounds: Vec<Option<Vec<u8>>>,
+    cam_pos: Vec3,
 }
 
 /// Shadow rigs (`0x424290`): joint and radius the sun's shadow map is fitted to.
@@ -126,6 +135,7 @@ impl Demo {
                 p("g_terrainParams/displaceOffset").unwrap_or(-877.0),
             );
         }
+        let sliders_for_audio = sliders.clone();
         let clips: HashMap<String, crate::nmb::Animation> = scene
             .animations
             .iter()
@@ -150,6 +160,9 @@ impl Demo {
             pilot: crate::anim::Pilot::new(),
             arrays: HashMap::new(),
             launch_time: 0.0,
+            audio: crate::audio::Mixer::new(&sliders_for_audio),
+            sounds: sound_files().map(|f| fs.read(f)).collect(),
+            cam_pos: Vec3::ZERO,
         };
         demo.clips = clips;
         demo
@@ -173,10 +186,14 @@ impl Demo {
             Key::Right => self.cams.cycle(1),
             Key::Left => self.cams.cycle(-1),
             Key::Space => self.paused = !self.paused,
+            Key::Char('m') => self.audio.muted = !self.audio.muted,
             Key::Enter => {
                 self.sim.reset();
                 self.launch_time = 0.0;
                 self.pilot = crate::anim::Pilot::new();
+                self.audio.reset();
+                self.engine_on = 0.0;
+                self.time = 0.0;
                 if self.cams.sequence.is_some() {
                     self.cams.auto();
                 }
@@ -253,6 +270,7 @@ impl Demo {
         if let Some(i) = self.h.get("MainCamShape") {
             self.h.xf[i].override_world = Some(self.cams.nav.matrix());
         }
+        self.cam_pos = self.cams.nav.matrix().w_axis.truncate();
         // The sun's shadow camera looks along the light (ShadowLight's orientation).
         let light = self.h.world("ShadowLight");
         let (_, lr, _) = light.to_scale_rotation_translation();

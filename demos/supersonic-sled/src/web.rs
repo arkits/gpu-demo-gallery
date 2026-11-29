@@ -123,6 +123,42 @@ impl WebPlayer {
         self.demo.r.queue.present(frame);
     }
 
+    pub fn sound_count(&self) -> usize {
+        crate::audio::SOUNDS.len()
+    }
+    /// A sound file (WAV) to decode, or an empty array.
+    pub fn sound_data(&self, i: usize) -> Vec<u8> {
+        self.demo
+            .sounds
+            .get(i)
+            .cloned()
+            .flatten()
+            .unwrap_or_default()
+    }
+    pub fn sound_looped(&self, i: usize) -> bool {
+        crate::audio::SOUNDS
+            .get(i)
+            .map(|d| d.looped)
+            .unwrap_or(false)
+    }
+    /// Per sound: loop gain this frame.
+    pub fn sound_gains(&self) -> Vec<f32> {
+        self.demo.audio.out.gain.clone()
+    }
+    pub fn sound_rates(&self) -> Vec<f32> {
+        self.demo.audio.out.rate.clone()
+    }
+    /// One-shots started this frame: index, gain, index, gain…
+    pub fn sound_starts(&self) -> Vec<f32> {
+        self.demo
+            .audio
+            .out
+            .start
+            .iter()
+            .flat_map(|&(i, g)| [i as f32, g])
+            .collect()
+    }
+
     /// A key by its DOM `KeyboardEvent.key`; returns whether the demo used it.
     pub fn key(&mut self, name: &str, down: bool) -> bool {
         match key_of(name) {
