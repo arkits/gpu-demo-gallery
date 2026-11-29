@@ -57,7 +57,13 @@ pub struct IndexNode {
 pub struct Mesh {
     pub name: String,
     pub arrays: Vec<Array>,
-    pub groups: Vec<Vec<IndexNode>>,
+    pub groups: Vec<IndexGroup>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct IndexGroup {
+    pub name: String,
+    pub nodes: Vec<IndexNode>,
 }
 
 impl Mesh {
@@ -234,7 +240,7 @@ impl R<'_> {
                             return Err(Error(format!("index group type {t:#x}")));
                         }
                         let mut g = Vec::new();
-                        r.fields(|r, id| {
+                        let gname = r.fields(|r, id| {
                             if id != 0 {
                                 return Err(Error("index group field".into()));
                             }
@@ -265,7 +271,10 @@ impl R<'_> {
                             }
                             Ok(())
                         })?;
-                        m.groups.push(g);
+                        m.groups.push(IndexGroup {
+                            name: gname,
+                            nodes: g,
+                        });
                     }
                 }
                 2 | 3 => {

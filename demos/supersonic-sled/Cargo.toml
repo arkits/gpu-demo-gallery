@@ -12,9 +12,12 @@ crate-type = ["cdylib", "rlib"]
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.34.3"
 flate2 = "1"
+log = "0.4"
 wgpu = "30.0.2"
 
 [dev-dependencies]
+png = "0.18"
+half = "2"
 naga = { version = "30.0.2", features = ["wgsl-in"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

@@ -442,6 +442,10 @@ impl Ctx {
         let off = off
             .filter(|_| i.offsets != Some([0, 0, 0]))
             .unwrap_or_default();
+        if i.name == "ld_ms" && info.dim != TexDim::D2Ms {
+            let c = self.src(addr, T::I, &[0, 1])?;
+            return Ok((format!("textureLoad({tn}, {c}, 0)"), info.depth));
+        }
         if i.name == "ld_ms" {
             let c = self.src(addr, T::I, &[0, 1])?;
             let si = self.src(&i.ops[3], T::I, &[0])?;
@@ -818,7 +822,16 @@ impl Ctx {
             }
             "sample_info" => {
                 let c = Self::dcomps(&o[0]);
-                let e = format!("textureNumSamples(tex{})", o[1].reg());
+                let ms = self
+                    .tex
+                    .get(&o[1].reg())
+                    .map(|t| t.dim == TexDim::D2Ms)
+                    .unwrap_or(false);
+                let e = if ms {
+                    format!("textureNumSamples(tex{})", o[1].reg())
+                } else {
+                    "1u".to_string()
+                };
                 if i.ctrl & 1 != 0 {
                     self.store(&o[0], T::U, e, 1, false)?;
                 } else {
@@ -894,6 +907,7 @@ fn tex_type(info: &TexInfo) -> String {
     if info.depth {
         return match info.dim {
             TexDim::D2 => "texture_depth_2d".into(),
+            TexDim::D2Ms => "texture_depth_multisampled_2d".into(),
             TexDim::D2Array => "texture_depth_2d_array".into(),
             TexDim::Cube => "texture_depth_cube".into(),
             _ => "texture_depth_2d".into(),
@@ -913,6 +927,27 @@ fn tex_type(info: &TexInfo) -> String {
 
 /// Translate one vertex or pixel shader. `group` is the bind group its resources use.
 pub fn translate(sh: &Shader, link: &Link, group: u32) -> Result<Translated, Error> {
+    translate_opts(sh, link, group, &Default::default())
+}
+
+/// As `translate`, with the texture slots bound to depth-format textures.
+pub fn translate_opts(
+    sh: &Shader,
+    link: &Link,
+    group: u32,
+    depth_slots: &std::collections::HashSet<u32>,
+) -> Result<Translated, Error> {
+    translate_full(sh, link, group, depth_slots, false)
+}
+
+/// `single_sample`: multisampled resources are bound as ordinary textures (sample 0).
+pub fn translate_full(
+    sh: &Shader,
+    link: &Link,
+    group: u32,
+    depth_slots: &std::collections::HashSet<u32>,
+    single_sample: bool,
+) -> Result<Translated, Error> {
     if !matches!(sh.prog, Prog::Vs | Prog::Ps) {
         return bail(format!("{:?} shaders are translated by hand", sh.prog));
     }
@@ -945,16 +980,25 @@ pub fn translate(sh: &Shader, link: &Link, group: u32) -> Result<Translated, Err
                     4 => SampleKind::Uint,
                     _ => SampleKind::Float,
                 };
+                let mut dim = res_dim(i.ctrl & 0x1f)?;
+                if dim == TexDim::D2Ms && single_sample {
+                    dim = TexDim::D2;
+                }
                 tex.insert(
                     i.ops[0].reg(),
                     TexInfo {
-                        dim: res_dim(i.ctrl & 0x1f)?,
+                        dim,
                         kind,
                         depth: false,
                     },
                 );
             }
             _ => {}
+        }
+    }
+    for s in depth_slots {
+        if let Some(t) = tex.get_mut(s) {
+            t.depth = true;
         }
     }
     // Textures read with a comparison become depth textures.
