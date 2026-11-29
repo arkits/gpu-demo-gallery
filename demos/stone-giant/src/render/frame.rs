@@ -266,7 +266,7 @@ impl Renderer {
                     s.nodes
                         .iter()
                         .zip(&s.inv_bind)
-                        .map(|(&n, ib)| inst.world.get(n as usize).copied().unwrap_or(Mat4::IDENTITY) * *ib)
+                        .map(|(&n, ib)| world.inverse() * inst.world.get(n as usize).copied().unwrap_or(Mat4::IDENTITY) * *ib)
                         .collect::<Vec<_>>()
                 });
                 let c = Vec3::from_slice(&mesh.bounds[0..3]).lerp(Vec3::from_slice(&mesh.bounds[3..6]), 0.5);

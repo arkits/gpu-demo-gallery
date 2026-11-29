@@ -29,6 +29,9 @@ pub struct MaterialRes {
 
 pub struct UnitRes {
     pub name: String,
+    pub state_machine: Option<crate::anim::StateMachine>,
+    pub anims: Vec<Option<Rc<crate::anim::Animation>>>,
+    pub bone_nodes: Vec<Option<usize>>,
     pub unit: Unit,
     pub meshes: Vec<GpuMesh>,
     /// Material per (mesh, batch), resolved from the unit's material resource.
@@ -212,7 +215,24 @@ impl Resources {
             .iter()
             .map(|m| m.batches.iter().map(|b| mats.iter().find(|x| x.mat.name == h32(&b.material)).cloned()).collect())
             .collect();
-        let r = Rc::new(UnitRes { name: name.to_string(), unit: u, meshes, batch_materials });
+        let state_machine = (!u.state_machine.is_empty())
+            .then(|| self.bundles.get_named(kind::state_machine(), &u.state_machine).and_then(crate::anim::parse_state_machine))
+            .flatten();
+        let anims = state_machine.as_ref().map_or(Vec::new(), |sm| {
+            sm.states
+                .iter()
+                .map(|s| self.bundles.get_named(kind::animation(), &s.animation).and_then(crate::anim::Animation::parse).map(Rc::new))
+                .collect()
+        });
+        let bone_nodes = self
+            .bundles
+            .get_named(kind::bones(), &u.bones)
+            .map(crate::anim::parse_bones)
+            .unwrap_or_default()
+            .iter()
+            .map(|b| u.node(h32(b)))
+            .collect();
+        let r = Rc::new(UnitRes { name: name.to_string(), state_machine, anims, bone_nodes, unit: u, meshes, batch_materials });
         self.units.insert(h, r.clone());
         Some(r)
     }
@@ -227,6 +247,9 @@ fn pad4(b: &[u8]) -> Vec<u8> {
 /// A unit in a world.
 pub struct Instance {
     pub res: Rc<UnitRes>,
+    /// The unit's pose (spawn position, or set by script on node 0).
+    pub pose: Mat4,
+    pub player: Option<crate::anim::Player>,
     pub local: Vec<Mat4>,
     pub world: Vec<Mat4>,
     /// Visibility of each mesh instance (groups toggle sets of them).
@@ -240,13 +263,25 @@ impl Instance {
         if local.is_empty() {
             local.push(Mat4::IDENTITY);
         }
+        let base0 = local[0];
         // Spawning sets the root node's pose.
-        local[0] = pose * local[0];
+        local[0] = pose * base0;
         let n = local.len();
         let visible = vec![true; res.unit.instances.len()];
-        let mut i = Instance { res, local, world: vec![Mat4::IDENTITY; n], visible, alive: true };
+        let mut i = Instance { player: None, pose, res, local, world: vec![Mat4::IDENTITY; n], visible, alive: true };
         i.update_world();
         i
+    }
+
+    /// Advances the animation and rebuilds the node transforms.
+    pub fn animate(&mut self, dt: f32) {
+        if let Some(p) = &mut self.player {
+            p.update(dt);
+            p.apply(&mut self.local, self.pose);
+        } else {
+            self.local[0] = self.pose * self.res.unit.local.first().copied().unwrap_or(Mat4::IDENTITY);
+        }
+        self.update_world();
     }
 
     pub fn update_world(&mut self) {
@@ -254,6 +289,13 @@ impl Instance {
         for i in 0..self.local.len() {
             let p = parents.get(i).copied().unwrap_or(-1);
             self.world[i] = if p >= 0 && (p as usize) < i { self.world[p as usize] * self.local[i] } else { self.local[i] };
+        }
+    }
+
+    /// Starts the unit's state machine, if it has one.
+    pub fn start_animation(&mut self) {
+        if let Some(sm) = self.res.state_machine.clone() {
+            self.player = Some(crate::anim::Player::new(sm, self.res.anims.clone(), self.res.bone_nodes.clone()));
         }
     }
 

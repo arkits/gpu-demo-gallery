@@ -37,6 +37,21 @@ fn main() {
             insts.push(i);
         }
     }
+    if only.is_none() {
+        if let Some(mut g) = app::spawn(&gpu, &mut res, "units/giant/giant", Mat4::IDENTITY) {
+            g.start_animation();
+            if let Some(p) = &mut g.player {
+                p.event(stone_giant::res::hash::h32("idle"));
+            }
+            let t: f32 = std::env::var("STONE_GIANT_T").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0);
+            let mut el = 0.0;
+            while el < t {
+                g.animate(1.0 / 60.0);
+                el += 1.0 / 60.0;
+            }
+            insts.push(g);
+        }
+    }
     let cave = &insts[0];
     let cam = cave.node("idle_camera_start").map(|n| cave.world[n]).unwrap_or(Mat4::IDENTITY);
     let mut lights = Vec::new();
