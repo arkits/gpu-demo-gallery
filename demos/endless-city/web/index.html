@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Endless City · GPU Demo Gallery</title>
+<meta name="description" content="Fly through NVIDIA’s 2010 procedural tessellation demo in this Rust and WebGPU port.">
+<style>
+  :root { color-scheme: dark; --ink:#e0eee9; --dim:#9fb4b2; --accent:#83e4cc; --base:#0b131b; }
+  * { box-sizing:border-box }
+  html, body { height:100%; margin:0; overflow:hidden; background:var(--base); color:var(--ink) }
+  body { font: 14px/1.5 "Avenir Next", "Trebuchet MS", sans-serif }
+  canvas { display:block; width:100%; height:100%; outline:none; touch-action:none }
+  .rail { position:absolute; inset:auto 0 0; display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap;
+    gap:10px 24px; padding:23px 26px 18px; background:linear-gradient(transparent, #071017e8); pointer-events:none }
+  .title { font: 500 22px/1 "Avenir Next Condensed", "Arial Narrow", sans-serif; letter-spacing:.075em; text-transform:uppercase }
+  .subtitle { color:var(--dim); font-size:11px; letter-spacing:.12em; text-transform:uppercase }
+  .tools { display:flex; flex-wrap:wrap; align-items:center; gap:7px; pointer-events:auto }
+  button, select { color:var(--ink); background:#122129e8; border:1px solid #4a6469; border-radius:3px; font:inherit; padding:5px 10px }
+  button { cursor:pointer }
+  button:hover, select:hover, button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+  .panel { position:absolute; right:26px; bottom:73px; width:min(335px, calc(100% - 36px));
+    background:#0b171ff5; border-top:2px solid var(--accent); box-shadow:0 15px 60px #0007; padding:17px 18px }
+  h1, h2 { margin:0 }
+  h2 { font-weight:600; font-size:16px }
+  dl { display:grid; grid-template-columns:1fr auto; gap:7px 12px; margin:12px 0 0 }
+  dt { color:var(--dim) } dd { margin:0; text-align:right }
+  kbd { font:12px/1.3 ui-monospace, monospace; color:var(--accent) }
+  .loading { position:absolute; inset:0; display:grid; place-content:center; padding:24px; background:radial-gradient(ellipse at 40% 55%, #17343a, var(--base) 70%); }
+  .loading h1 { font:600 clamp(32px, 8vw, 84px)/1 "Avenir Next Condensed", "Arial Narrow", sans-serif; letter-spacing:.08em; text-transform:uppercase }
+  .loading p { margin:.9rem 0 0; color:var(--accent); max-width:45ch }
+  @media (max-width:630px) { .rail { padding:16px 14px } .panel { right:14px; bottom:102px } .tools { gap:5px } button, select { padding:4px 7px } }
+  [hidden] { display:none !important }
+</style>
+<script type="module" src="./player.js"></script>
+</head>
+<body>
+<canvas aria-label="Endless City 3D view" tabindex="0"></canvas>
+<div class="loading" id="loading">
+  <h1>Endless City</h1>
+  <p id="status" role="status">Loading the city…</p>
+</div>
+<div class="rail" id="rail" hidden>
+  <div><div class="title">Endless City</div><div class="subtitle">NVIDIA · GeForce GTX 580 · 2010</div></div>
+  <div class="tools">
+    <select id="navigation" aria-label="Navigation mode">
+      <option value="F3">Autopilot</option><option value="F2" selected>Flight</option><option value="F1">Orbit</option>
+    </select>
+    <button id="day" type="button" aria-pressed="false">Daylight</button>
+    <button id="sound" type="button" aria-pressed="false">Sound</button>
+    <button id="fullscreen" type="button" aria-pressed="false">Full screen</button>
+    <button id="help" type="button" aria-expanded="false" aria-controls="controls">Controls</button>
+  </div>
+</div>
+<section class="panel" id="controls" aria-label="Controls" hidden>
+  <h2>Controls</h2>
+  <dl>
+    <dt>Orbit, flight, autopilot</dt><dd><kbd>F1 / F2 / F3</kbd></dd>
+    <dt>Look or orbit</dt><dd>Click and drag</dd>
+    <dt>Move in flight</dt><dd><kbd>W A S D</kbd></dd>
+    <dt>Ascend or descend</dt><dd><kbd>Space / X</kbd></dd>
+    <dt>Standard, split, white</dt><dd><kbd>1 / 2 / 3</kbd></dd>
+    <dt>Wireframe</dt><dd><kbd>6</kbd></dd>
+    <dt>Tessellation off or on</dt><dd><kbd>7 / 9</kbd></dd>
+    <dt>Headlight, daylight</dt><dd><kbd>H / J</kbd></dd>
+    <dt>Reset rendering</dt><dd><kbd>0</kbd></dd>
+  </dl>
+</section>
+</body>
+</html>

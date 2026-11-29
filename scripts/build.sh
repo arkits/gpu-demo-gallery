@@ -84,6 +84,7 @@ shot radeons-ark 40 ''
 shot matrox-g400 63 ''
 # Cascades: PRESET FRAMES.
 shot cascades 'sunset moss multistream' 900
+shot endless-city 0
 # Sushi ports: CHAPTER SECONDS.
 shot chimp 1 20
 shot crowd 1 20
