@@ -93,6 +93,10 @@ fn main() {
                 px.push((c[0].max(c[1]).max(c[2]), x, y, c));
             }
         }
+        // the top fifth (sky in most shots): brightest and mean
+        let sky: Vec<f32> = px.iter().filter(|p| p.2 < sh / 5).map(|p| p.0).collect();
+        let smax = sky.iter().cloned().fold(0.0f32, f32::max);
+        eprintln!("top fifth: max {smax} mean {}", sky.iter().sum::<f32>() / sky.len() as f32);
         px.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
         let nan = px.iter().filter(|p| p.0.is_nan()).count();
         eprintln!("nan pixels {nan}; brightest:");

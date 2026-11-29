@@ -894,6 +894,9 @@ impl Renderer {
             } else {
                 self.material_program(mat, vf, "TBasePassVSFNoLightMapPolicy", Some("TBasePassPSFNoLightMapPolicy"))
             };
+            if std::env::var_os("APOLLO_DRAW_DEBUG").is_some() {
+                eprintln!("draw {} mat {} prog {}", self.draws[d].mesh.mesh.name, self.gpu_materials[mat].instance.path, prog.is_some());
+            }
             let Some(prog) = prog else {
                 continue;
             };

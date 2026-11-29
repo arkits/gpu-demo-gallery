@@ -64,9 +64,12 @@ Not ported yet, so frames differ from the original:
 - The interface and everything the Blueprints drive: illumination modes, the Neil
   Armstrong toggle, the inspection camera and highlight shots, the easter egg level.
   The Blueprints are Kismet bytecode; the port does not yet run it.
-- The sky sphere's stars.
 - The easter egg's aliens and monolith stay hidden, as their Blueprints' BeginPlay
   leaves them until the egg is found.
+
+The sky sphere draws its stars (the Stars_lat_long cube map times 0.0015, emissive),
+which at the lunar surface's exposure stay below one 8-bit step: the sky is black, as
+in the Apollo photographs.
 
 The level's post-process volume sets the light propagation volume's intensity, the
 screen-space reflection intensity and the depth of field scale to 0, so the original
