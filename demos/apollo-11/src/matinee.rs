@@ -199,6 +199,8 @@ pub struct Shot {
     pub actor: Option<usize>,
     pub fade: f32,
     pub fov: Option<f32>,
+    /// index of the director cut in effect (a change is a camera cut)
+    pub cut: usize,
 }
 
 impl Matinee {
@@ -269,13 +271,14 @@ impl Matinee {
 
     /// Director state at time `t`.
     pub fn shot(&self, t: f32) -> Option<Shot> {
-        let cut = self.cuts.iter().rev().find(|c| c.time <= t).or(self.cuts.first())?;
+        let ci = self.cuts.iter().rposition(|c| c.time <= t).unwrap_or(0);
+        let cut = self.cuts.get(ci)?;
         let g = self.groups.iter().find(|g| g.name.eq_ignore_ascii_case(&cut.group))?;
         let pos = g.pos.eval(t, Vec3::ZERO);
         let e = g.euler.eval(t, Vec3::ZERO);
         // Euler track holds (roll, pitch, yaw) in degrees: FRotator::MakeFromEuler.
         let rotation = rotator_quat([e.y, e.z, e.x]);
         let fov = g.floats.iter().find(|f| f.0.ends_with("FieldOfView")).map(|f| f.1.eval(t, 90.0));
-        Some(Shot { location: pos, rotation, actor: g.actor, fade: self.fade.eval(t, 0.0), fov })
+        Some(Shot { location: pos, rotation, actor: g.actor, fade: self.fade.eval(t, 0.0), fov, cut: ci })
     }
 }

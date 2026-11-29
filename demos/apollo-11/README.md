@@ -17,6 +17,10 @@ follows `FDeferredShadingSceneRenderer::Render` for this content: G-buffer base 
 cascaded shadow maps for the sun with the engine's split, texel-snapping and depth-bias
 rules, the deferred light pass, the colour-grading LUT blend and the tonemapper with
 the level's post-process volumes (film curve, vignette, grain, the lunar LUT).
+Temporal AA (two jittered samples, camera-motion reprojection), the histogram eye
+adaptation and the five-stage bloom run as the executable sets them up, with their
+constants (Gaussian kernels, TAA filter weights, camera motion, exposure parameters)
+computed the same way.
 Tessellated materials (the lander's foil, the suits) run their hull and domain
 shaders too: WebGPU has no tessellation stage, so the vertex and hull shaders run as
 compute passes and D3D11's fixed-function tessellator is reimplemented in a compute
@@ -44,8 +48,7 @@ Not ported yet, so frames differ from the original:
 
 - VXGI (the bounce light that is the demo's subject), and the light propagation
   volumes the device profile also turns on. The scene is lit by the sun alone.
-- Bloom, temporal anti-aliasing, screen-space reflections, eye adaptation (exposure is
-  fixed), depth of field, lens flares, chromatic fringe.
+- Screen-space reflections, depth of field, lens flares, chromatic fringe.
 - The interface and everything the Blueprints drive: illumination modes, the Neil
   Armstrong toggle, the inspection camera and highlight shots, the easter egg level.
   The Blueprints are Kismet bytecode; the port does not yet run it.

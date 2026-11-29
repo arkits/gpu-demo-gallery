@@ -73,6 +73,29 @@ functions and tables in `Lunar.exe` (64-bit), as its decompilation labels them. 
    (`FilmPostSetConstants`, 0x1056b50), grain and vignette and writes gamma-encoded
    colour.
 
+## Post processing before the tonemapper
+
+AddPostProcessingPasses (0x103cee0) with this content's settings:
+
+1. Temporal AA (0x1038aa0, pass 0x105f250): FPostProcessTonemapVS with
+   FPostProcessTemporalAAPS10. Two jitter positions, (-0.5, 0) and (0, +0.5) pixels
+   (r.TemporalAASamples 2), added to the projection. Filter weights for the 3x3
+   neighbourhood are exp(-2.29 |d|^2) around the half jitter, normalized, plus
+   low-pass weights at a quarter of the distance. CameraMotion holds the coefficients
+   of the camera velocity (from the current and previous view-projection) the shader
+   evaluates per pixel from its depth. History resets on camera cuts.
+2. SceneColorHalfRes: downsample (quality 1).
+3. Eye adaptation: FPostProcessHistogramCS (32x32 texels per group, a 64-bin log2
+   histogram per group, from HistogramLogMin/Max), the reduce pass (second row carries
+   last frame's exposure), FPostProcessEyeAdaptationPS into a 1x1 target, adapting at
+   AutoExposureSpeedUp/Down between the brightness limits; the level overrides none
+   but AutoExposureBias.
+4. Bloom (0x1036a30): BloomSetup (threshold on exposure-scaled luminance), four
+   further half downsamples, then five separable Gaussian stages (Bloom5Size on the
+   smallest to Bloom1Size on the setup output), each adding the previous, tints scaled
+   by 1/5. The radius is axis size x BloomSize x 0.02 texels, at most 32 bilinear
+   samples; past r.FastBlurThreshold (7) the horizontal pass runs at half width.
+
 ## Tessellation
 
 Materials with displacement are cooked with tessellated shaders only (the plain

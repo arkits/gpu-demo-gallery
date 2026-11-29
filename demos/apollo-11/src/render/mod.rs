@@ -8,6 +8,7 @@ pub mod lighting;
 pub mod post;
 pub mod program;
 pub mod shadows;
+pub mod taa;
 pub mod tess;
 pub mod bloom;
 pub mod ublayout;

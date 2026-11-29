@@ -54,6 +54,9 @@ pub struct Frame {
     pub r: Renderer,
     pub globals: std::rc::Rc<GlobalShaders>,
     pub bloom: super::bloom::Bloom,
+    pub taa: super::taa::Taa,
+    /// set by the caller when the camera cut this frame (TAA history reset)
+    pub camera_cut: bool,
     last_time: Option<f32>,
     pub dummies: Dummies,
     rect: wgpu::Buffer,
@@ -124,6 +127,8 @@ impl Frame {
                 b
             },
             last_time: None,
+            taa: super::taa::Taa::new(g, &globals)?,
+            camera_cut: true,
             targets: Targets::new(g, w, h),
             lt: LightTargets::new(g, w, h),
             st: ShadowTargets::new(g, shadow_res),
@@ -155,7 +160,8 @@ impl Frame {
     pub fn render(&mut self, cam: &Camera, time: f32, fade: f32, out: &wgpu::TextureView, out_format: wgpu::TextureFormat, origin: [u32; 2]) {
         let (w, h) = (self.targets.width, self.targets.height);
         let sun_dir = self.sun.as_ref().map_or(Vec3::Z, |s| s.direction);
-        let p = ViewParams {
+        let jitter = if std::env::var_os("APOLLO_NO_TAA").is_some() { [0.0, 0.0] } else { self.taa.next_jitter() };
+        let mut p = ViewParams {
             width: w,
             height: h,
             buffer_width: w,
@@ -168,6 +174,9 @@ impl Frame {
             sun_color: Vec4::ONE,
             temporal_jitter: [0.0, 0.0],
         };
+        // unjittered view-projection for the TAA reprojection
+        let view_proj = view::matrices(cam, &p).world_to_clip;
+        p.temporal_jitter = super::taa::Taa::clip_offset(jitter, w, h);
         let (vub, vm) = view::view_uniforms(cam, &p, None);
         self.r.gpu.queue.write_buffer(&self.view_buf, 0, &vub);
         let mut enc = self.r.gpu.device.create_command_encoder(&Default::default());
@@ -215,7 +224,14 @@ impl Frame {
             self.post.combine_luts(&self.r.gpu, &mut enc, &self.dummies, self.lut_view.as_ref(), self.lut_weight, Vec4::ONE, Vec4::from(overlay), &mut missing);
             self.lut_key = key;
         }
-        let scv = self.targets.scene_color.create_view(&Default::default());
+        let mut scv = self.targets.scene_color.create_view(&Default::default());
+        if std::env::var_os("APOLLO_NO_TAA").is_none() {
+            // TemporalAA reads last frame's exposure (it runs before eye adaptation)
+            let eye = self.bloom.eye_view();
+            let depth = self.lt.scene_depth.create_view(&Default::default());
+            scv = self.taa.run(&self.r.gpu, &mut enc, &self.dummies, &scv, &depth, &eye, jitter, view_proj, self.camera_cut, (w, h), &mut missing);
+        }
+        self.camera_cut = false;
         // the world's delta time (FSceneViewFamily::DeltaWorldTime)
         let dt = self.last_time.map_or(0.0, |l| (time - l).clamp(0.0, 0.1));
         self.last_time = Some(time);

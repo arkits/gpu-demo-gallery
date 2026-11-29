@@ -17,6 +17,8 @@ pub struct Demo {
     pub matinee: Option<Matinee>,
     pub time: f32,
     pub paused: bool,
+    /// (loop count, director cut) of the last frame, for camera cuts
+    last_cut: Option<(u32, usize)>,
     /// output size; the view is letterboxed to the camera's aspect ratio
     pub window: (u32, u32),
 }
@@ -33,7 +35,7 @@ impl Demo {
             .position(|o| o.class == "MatineeActor" && o.bool("bPlayOnLevelLoad") == Some(true))
             .and_then(|i| Matinee::load(&world, i));
         assets.drop_cache();
-        Ok(Demo { assets, world, frame, matinee, time: 0.0, paused: false, window })
+        Ok(Demo { assets, world, frame, matinee, time: 0.0, paused: false, window, last_cut: None })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -69,6 +71,14 @@ impl Demo {
 
     pub fn render(&mut self, out: &wgpu::TextureView, format: wgpu::TextureFormat) {
         let (cam, fade) = self.camera();
+        if let Some(m) = &self.matinee {
+            let lp = (self.time / m.length) as u32;
+            let cut = m.shot(self.time % m.length).map(|s| s.cut).unwrap_or(0);
+            if self.last_cut != Some((lp, cut)) {
+                self.frame.camera_cut = true;
+            }
+            self.last_cut = Some((lp, cut));
+        }
         let t = self.time;
         let r = view_rect(self.window);
         self.frame.render(&cam, t, fade, out, format, [r[0], r[1]]);
