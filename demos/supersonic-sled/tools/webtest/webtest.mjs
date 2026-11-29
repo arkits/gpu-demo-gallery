@@ -30,6 +30,14 @@ await page.keyboard.press("ArrowRight");
 await page.keyboard.down("ArrowUp");
 await page.waitForTimeout(8000);
 await page.screenshot({ path: `${out}/run.png` });
+// RUN_SECS=24: keep going through the shack (≈13 s) and bridge (≈20 s) breaking.
+const more = Number(process.env.RUN_SECS || 0) * 1000 - 8000;
+if (more > 0) {
+  await page.waitForTimeout(Math.max(0, more - 10000));
+  const g = await frames(10000);
+  check(g.fps > 5, `breaking: ${g.fps.toFixed(0)} fps, worst ${g.worst.toFixed(0)} ms`);
+  await page.screenshot({ path: `${out}/late.png` });
+}
 await page.keyboard.up("ArrowUp");
 await browser.close();
 if (problems.length) { console.log(problems.length, "problems"); process.exit(1); }
