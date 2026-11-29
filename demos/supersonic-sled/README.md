@@ -40,17 +40,20 @@ including the supersample and composite passes, the sun's shadow map with the de
 four shadow rigs, colour correction from the sliders, the sky, the heightfield terrain
 (drawn without tessellation), the sled's physics (thrust ramp, drag, brakes, the skids held
 to the track), the pilot's body and face clips and the clip state machine, the cameras and
-their speed-triggered cuts, the jet flame cones, the spline thrust fire, brake sparks and
-the sounds.
+their speed-triggered cuts, the jet flame cones, the spline thrust fire, brake sparks, the
+thrust smoke with the CUDA stable-fluids grid it rides on (on the CPU here) and the sounds.
+The shipped `args.txt` asks for no sled-dust particles, so like the original there is
+no sled dust. The original could not be run here for comparison (it needs a CUDA GPU and
+renders black under CrossOver), so the smoke follows the decompiled code unchecked.
 
 Not ported yet, so different from the original:
 
 - Hull/domain shader tessellation of the terrain; the untessellated mesh is drawn.
-- The thrust smoke, sled dust and the other emitter particles except brake sparks; the
-  low-resolution particle path.
+- The emitter particles other than brake sparks and the thrust smoke (impact, debris,
+  steam, booster, eject, bridge/shack/arch dust, explosion); the low-resolution particle
+  path (off in the shipped `args.txt`).
 - Destruction: the shack, arch, bridge and crates do not break (PhysX fracture and the
   CUDA debris kernel), and the explosion, eject, boosters and ragdoll.
-- The CUDA fluid dust (stable fluids with an FFT).
 - Foliage instancing (grass, bushes, large cacti).
 - The on-screen interface (speedometer, timer, buttons) and the attract-mode autoplay
   presets.

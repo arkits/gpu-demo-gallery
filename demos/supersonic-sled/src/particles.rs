@@ -283,13 +283,11 @@ impl Particles {
         engine: Mat4,
         thrust: f32,
         world: &dyn Fn(&str) -> Option<Mat4>,
-        eye: Vec3,
     ) {
         self.update_fire(dt, engine, thrust);
         for k in 0..self.emitters.len() {
             self.update_emitter(k, dt, t, world);
         }
-        self.gather(eye);
     }
 
     /// `0x51cba0`: spawn `dt * Output` particles (stochastic rounding) on random curves
@@ -424,29 +422,44 @@ impl Particles {
 
     /// Fill the per-particle buffers (`particlePos` pos+size, `particleVel`,
     /// `particleRnd`, `particleVar` style/dist/age/life), farthest first.
-    fn gather(&mut self, eye: Vec3) {
-        let mut all: Vec<(f32, P)> = Vec::new();
+    /// `extra`: records from other systems (the CUDA smoke and dust), already in buffer
+    /// form, with their squared distance to the eye.
+    pub fn gather(&mut self, eye: Vec3, extra: &[(f32, [Vec4; 4])]) {
+        let mut all: Vec<(f32, [Vec4; 4])> = extra.to_vec();
+        let rec = |d: f32, p: &P| {
+            (
+                d,
+                [
+                    p.pos.extend(p.size),
+                    p.vel.extend(0.0),
+                    p.rnd,
+                    Vec4::new(p.style as f32, d.sqrt(), p.age, p.life),
+                ],
+            )
+        };
         for p in &self.fire {
-            all.push(((p.pos - eye).length_squared(), *p));
+            all.push(rec((p.pos - eye).length_squared(), p));
         }
         for e in &self.emitters {
             for p in &e.slots {
                 if p.life > 0.0 {
-                    all.push(((p.pos - eye).length_squared(), *p));
+                    all.push(rec((p.pos - eye).length_squared(), p));
                 }
             }
         }
-        all.truncate(CAPACITY);
         all.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        if all.len() > CAPACITY {
+            all.drain(..all.len() - CAPACITY);
+        }
         self.pos.clear();
         self.vel.clear();
         self.rnd.clear();
         self.var.clear();
-        for (d, p) in all {
-            self.pos.push([p.pos.x, p.pos.y, p.pos.z, p.size]);
-            self.vel.push([p.vel.x, p.vel.y, p.vel.z, 0.0]);
-            self.rnd.push(p.rnd.into());
-            self.var.push([p.style as f32, d.sqrt(), p.age, p.life]);
+        for (_, r) in all {
+            self.pos.push(r[0].into());
+            self.vel.push(r[1].into());
+            self.rnd.push(r[2].into());
+            self.var.push(r[3].into());
         }
     }
 

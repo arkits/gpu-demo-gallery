@@ -52,6 +52,8 @@ pub struct Demo {
     pub sounds: Vec<Option<Vec<u8>>>,
     cam_pos: Vec3,
     pub particles: crate::particles::Particles,
+    /// The CUDA smoke and dust (`0x4637f0`).
+    pub smoke: crate::fluid::Smoke,
 }
 
 /// Shadow rigs (`0x424290`): joint and radius the sun's shadow map is fitted to.
@@ -164,6 +166,12 @@ impl Demo {
             audio: crate::audio::Mixer::new(&sliders_for_audio),
             sounds: sound_files().map(|f| fs.read(f)).collect(),
             cam_pos: Vec3::ZERO,
+            smoke: crate::fluid::Smoke::new(
+                &sliders_for_audio,
+                (0, 0),
+                glam::Vec2::ONE,
+                glam::Vec2::ONE,
+            ),
             particles: crate::particles::Particles::new(
                 &sliders_for_audio,
                 &fs.read("models/curves_thruster_fire.txt")
@@ -172,7 +180,32 @@ impl Demo {
             ),
         };
         demo.clips = clips;
+        demo.smoke = demo.new_smoke();
         demo
+    }
+
+    /// Smoke and dust with the life of styles 1 and 2 (`0x519360`: the emitter's `Life`).
+    fn new_smoke(&self) -> crate::fluid::Smoke {
+        let st = &self.particles.styles;
+        let count = |i: usize| {
+            self.scene
+                .args
+                .nums(i)
+                .first()
+                .copied()
+                .unwrap_or(0.0)
+                .max(0.0) as usize
+        };
+        use crate::scene::arg;
+        crate::fluid::Smoke::new(
+            &self.sliders,
+            (
+                count(arg::THRUST_SMOKE_PARTICLES),
+                count(arg::SLED_DUST_PARTICLES),
+            ),
+            st[1].life.truncate().truncate(),
+            st[2].life.truncate().truncate(),
+        )
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -200,6 +233,7 @@ impl Demo {
                 self.pilot = crate::anim::Pilot::new();
                 self.audio.reset();
                 self.particles.reset();
+                self.smoke = self.new_smoke();
                 self.engine_on = 0.0;
                 self.time = 0.0;
                 if self.cams.sequence.is_some() {
@@ -250,7 +284,26 @@ impl Demo {
             })
         };
         self.particles
-            .update(dt, self.time, engine, self.engine_on, &world, self.cam_pos);
+            .update(dt, self.time, engine, self.engine_on, &world);
+        // Smoke and dust: the sled is one rigid body here, so the engine, chassis and cone
+        // actors share its velocity.
+        let vel = self.sim.sled_velocity();
+        let sled = crate::fluid::SledState {
+            thrust: self.sim.sled.thrust,
+            thrusting: self.held.contains(&Key::Up),
+            since_reset: self.time as f32,
+            engine_pos: engine.w_axis.truncate(),
+            engine_vel: vel,
+            chassis_pos: self.h.world("s_p:sled:Chasis").w_axis.truncate(),
+            chassis_vel: vel,
+            cone: self.h.world("s_p:sled:engine_cone"),
+        };
+        let st = &self.particles.styles;
+        let sizes = (st[1].size.x, st[2].size.x);
+        self.smoke.update(dt, &sled, self.cam_pos, sizes);
+        let mut recs = Vec::new();
+        self.smoke.records(&mut recs);
+        self.particles.gather(self.cam_pos, &recs);
         if let Ok(st) = std::env::var("PTEST") {
             let c = self.h.world("s_p:sled:Chasis").w_axis;
             let p = &mut self.particles;

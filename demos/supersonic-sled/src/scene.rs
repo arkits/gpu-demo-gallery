@@ -89,6 +89,8 @@ pub mod arg {
     pub const SLIDERS: usize = 6;
     pub const AUDIO: usize = 7;
     pub const MAX_DRAWN_PARTICLES: usize = 8;
+    pub const THRUST_SMOKE_PARTICLES: usize = 9;
+    pub const SLED_DUST_PARTICLES: usize = 11;
     pub const HEIGHTFIELDS_X: usize = 33;
     pub const HEIGHTFIELD_RES: usize = 34;
     pub const SLED_MODEL: usize = 35;

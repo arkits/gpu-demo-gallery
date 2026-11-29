@@ -80,6 +80,20 @@ the demo's files, as used by this port. `[I]` marks what is inferred rather than
   `models/curves_thruster_fire.txt`, moved along their curve by age / life in the sled's
   frame. Brake sparks: four emitters on the skids (style 11), on while braking
   (`0x526d00`). Eject smoke: emitters at `s_p:SeatThrustPosL/R` (`0x52afa0`).
+- Thrust smoke (`0x440840`, `0x4637f0`): a `Fluid2DSystem` (`0x4dd150`) of
+  `numThrustSmokeParticles` (512) with a style-1 emitter supplying its size and life
+  (`0x519360`), on a 128 × 128 stable-fluids grid (`0x4da730`, kernels in
+  `_rea/sled/ptx/1.ptx`: advect, cuFFT diffuse/project, fixed dt 0.09) centred
+  `Fluid_dataParams/offset` behind the chassis and shifted as it moves
+  (`fluid_offsetVelocities_k`). The engine cone pushes the air back each frame (eight
+  radius-1 splats, `0x4d9a60`); first thrust seeds 100 random splats (`0x4da5e0`). Past
+  z = 200 m or 450 m/s the grid stops and particles fall under `smokeGravity`
+  (`fluid_updateParticlesNoFluid_k`). Births need the sled reset more than 1.893 s ago
+  (idle "off smoke") or thrust. Sled dust is the same with style 2, fixed velocities and
+  `numSledDustParticles`, which `args.txt` sets to 0.
+- Mesh sizes for skinning and blend shapes come from `MiscParam meshNumVerts`
+  (`0x5cf0c0` case 0xc: n, 2n, 3n, 4n); with 0 the skin matrix triples and the pilot
+  hazes out away from the origin.
 - `Particles.vsh` draws `_meshQuad` instanced, reading position/size, velocity, random
   and style/distance/age/life buffers by instance id.
 
