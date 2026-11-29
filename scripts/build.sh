@@ -94,6 +94,8 @@ shot design-garage 'Scene 2'
 # Stone Giant: SECONDS (the idle view after the loading screens).
 shot stone-giant 30
 shot gsync-pendulum 2.75
+# Apollo 11: SECONDS into the opening camera sequence.
+shot apollo-11 17
 # Sushi ports: CHAPTER SECONDS.
 shot chimp 1 20
 shot crowd 1 20
