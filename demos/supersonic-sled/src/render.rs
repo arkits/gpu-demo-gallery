@@ -2318,6 +2318,43 @@ impl Renderer {
     // ---------------------------------------------------------------- frame
 
     /// Overwrite the start of a mesh stream (run-time data such as particles).
+    /// A buffer the application fills, bound wherever a `BufferParam` names this
+    /// geometry and channel (the debris systems create theirs in code, `0x4c6270`).
+    /// Call before `build`.
+    pub fn add_stream(&mut self, geometry: &str, channel: &str, bytes: u64) {
+        let mi = match self.mesh_index.get(geometry) {
+            Some(&(mi, _)) => mi,
+            None => {
+                let mi = self.meshes.len();
+                self.meshes.push(GpuMesh {
+                    streams: HashMap::new(),
+                    groups: Vec::new(),
+                    group_names: Vec::new(),
+                    num_verts: 0,
+                });
+                self.mesh_index.insert(geometry.to_string(), (mi, 0));
+                mi
+            }
+        };
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(channel),
+            size: bytes.max(16),
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let format = wgpu::VertexFormat::Float32x4;
+        self.meshes[mi].streams.insert(
+            channel.to_string(),
+            Stream {
+                buf,
+                format,
+                stride: format.size(),
+            },
+        );
+    }
+
     pub fn write_stream(&self, geometry: &str, channel: &str, data: &[u8]) {
         let Some(&(mi, _)) = self.mesh_index.get(geometry) else {
             return;

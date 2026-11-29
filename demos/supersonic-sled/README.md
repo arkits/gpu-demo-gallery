@@ -46,7 +46,9 @@ thrust smoke with the CUDA stable-fluids grid it rides on (on the CPU here) and 
 boosters and replay tabs, laid out and scaled as the original's NVGUI does), and the
 breakable scenery: above 600 m/s the shack, the bridge, its rubble and track sections
 come apart behind the sled, the canyon wall drops rocks, and above 750 m/s the rock arch
-can fall, each with its dust, following the controller's triggers and pushes.
+can fall, each with its dust and its thousands of CUDA debris chips (bouncing off the
+terrain height texture, on the CPU here), following the controller's triggers and
+pushes.
 The shipped `args.txt` asks for no sled-dust particles, so like the original there is
 no sled dust. The original could not be run here for comparison (it needs a CUDA GPU and
 renders black under CrossOver), so the smoke follows the decompiled code unchecked.
@@ -57,9 +59,12 @@ Not ported yet, so different from the original:
 - The emitter particles other than brake sparks, the thrust smoke and the bridge, shack
   and arch dust (impact, debris, steam, booster, eject, explosion); the low-resolution
   particle path (off in the shipped `args.txt`).
-- The CUDA debris (the small chips thrown out by the shack, arch, bridge and crates), the
-  crates and barrels, the bridge demolition charge (the "!" button), the explosion,
-  eject, boosters and ragdoll. The sled cannot fall through a broken bridge.
+- The crates and barrels (and their debris), the debris dust (off in the shipped
+  `args.txt`), the bridge demolition charge (the "!" button), the explosion, eject,
+  boosters and ragdoll. The sled cannot fall through a broken bridge.
+- The arch: its pieces are set loose as in the original, but rapier holds the stack of
+  boxes up better than PhysX 2.8 with one solver iteration, so it only sags. How far the
+  original's arch falls could not be checked.
 - Foliage instancing (grass, bushes, large cacti).
 - Parts of the on-screen interface: the top menu bar, the replay and booster/eject
   buttons (drawn but inert), the debris, tessellation and replay sliders, the

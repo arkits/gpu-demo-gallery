@@ -79,6 +79,25 @@ the demo's files, as used by this port. `[I]` marks what is inferred rather than
 - Dust emitters are `NVParticleEmitter`s (`0x514240`) of styles 8–10 at the piece, from
   pools of `args.txt` size (emitters, particles each), at most that many alive per style
   (`0x515160`). Reset (`0x4a37d0`) disables every piece and clears the events.
+- Debris chips (`DebrisSystem`, `0x4c6270`; kernels in `_rea/sled/ptx/2.ptx`): one system
+  each for the bridge (`args.txt` 10000 chips; 50 × the eight track sections as 6 × 1 × 24
+  boxes, then every rubble piece; centre (0, 0, 6578)), the arch (5000; the arch pieces as
+  4 m boxes; centre (0, 0, 3700)) and the shack (5000; its pieces as 1 m boxes; centre
+  (35, 0, 2590)), counts rounded down to 64. `<name>_debrisParams` sliders (`0x438540`):
+  gravity (g, speed cap, damping, bounce mode), velocity, scale and reset variability,
+  updateVariability (the track berm: half width, height), collisionParams (restitution,
+  settle speed, bounce speed, ground offset), cullDistTime. Reset (`0x4cfa20`) puts every
+  chip in its emitter's box with velocity noise; the first shack piece to go resets the
+  shack chips with the sled's velocity as the emitters' second velocity and starts them
+  (`0x4cf6c0`, `0x4cbe10`); the arch event and the bridge just start theirs (the bridge
+  with time −1, which turns its time limit off). Each frame (`0x4d34e0`) a system past
+  its time, or farther than the cull distance from the camera, drops every chip to the
+  ground (`DebrisDrop_k`); otherwise `DebrisUpdate_k` moves them, bounces them off the
+  height texture's normal (`g_groundTexRef`, linear, 1485 · d^(1/2.2) − 1298.1) and
+  builds each chip's 3 × 4 matrix from 29 base and 31 post random rotations (`0x4cb7e0`).
+  The shapes are drawn instanced from the matrix rows; reset hides them, start shows them.
+- PhysX solver iterations are per actor and an island uses its largest; the arch, shack
+  and rubble pieces have 1.
 - The bridge demolition (`+0x4c4`, from the "!" button and hotkeys): seven blasts 0.1 s
   apart push bridge pieces from a random element, then everything is enabled
   (`0x497300`, `0x4ad250`); skids over a fallen track section or past z = 11852.5 leave

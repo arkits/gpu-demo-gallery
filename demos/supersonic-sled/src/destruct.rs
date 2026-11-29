@@ -100,6 +100,10 @@ pub struct State {
     pub events: Vec<(Piece, Vec3)>,
     /// The bridge started to go this frame (the collapse sound, `0x506a30`).
     pub bridge_fall: bool,
+    /// A shack piece went this frame (the shack debris starts unless running, `0x4a7770`).
+    pub shack_hit: bool,
+    /// The arch event started this frame (its debris starts, `0x4a7610`).
+    pub arch_fall: bool,
 }
 
 fn list(w: &World, p: Piece) -> Vec<usize> {
@@ -113,6 +117,8 @@ pub fn update(w: &mut World, dt: f32) {
     let Some(ci) = w.sled.chassis else { return };
     w.destruct.events.clear();
     w.destruct.bridge_fall = false;
+    w.destruct.shack_hit = false;
+    w.destruct.arch_fall = false;
     w.destruct.time += dt as f64;
     let sled = w.position(ci);
     let z = sled.z;
@@ -125,6 +131,7 @@ pub fn update(w: &mut World, dt: f32) {
         if 1.0 - p < w.rand_range(0.0, 1.0) {
             // `0x4a7610`: arch dust and debris start here.
             w.destruct.arch_started = true;
+            w.destruct.arch_fall = true;
             w.destruct.arch_start = now;
             for i in list(w, Piece::Arch) {
                 let at = w.position(i) - Vec3::Y * 2.0;
@@ -254,6 +261,7 @@ pub fn update(w: &mut World, dt: f32) {
             if w.rand_range(0.0, 1.0) > 0.3 {
                 w.destruct.events.push((Piece::Shack, p));
             }
+            w.destruct.shack_hit = true;
         }
     }
     for i in list(w, Piece::Splinter) {

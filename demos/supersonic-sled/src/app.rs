@@ -65,6 +65,7 @@ pub struct Demo {
     pub particles: crate::particles::Particles,
     /// The CUDA smoke and dust (`0x4637f0`).
     pub smoke: crate::fluid::Smoke,
+    pub debris: crate::debris::Debris,
     /// The on-screen interface.
     pub gui: Option<crate::gui::Gui>,
     /// Run clock (`sled + 0x4f8`): starts past z = 0.5, stops at the finish line.
@@ -106,6 +107,27 @@ impl Demo {
         // The pilot rides in the seat (`0x4adf80`).
         h.reparent("DudeGroup", "s_p:sled:seat");
         let mut r = Renderer::new(device, queue, format, size);
+        let ground_img = fs
+            .read("textures/terrain/unifiedmainstrip.dds")
+            .and_then(|b| crate::image::dds(&b).ok());
+        let ground = ground_img
+            .as_ref()
+            .filter(|i| i.fmt == crate::image::Fmt::R32f)
+            .map(|i| crate::debris::Ground {
+                w: i.width as usize,
+                h: i.height as usize,
+                data: bytemuck::cast_slice(&i.data[0]).to_vec(),
+            });
+        let debris = crate::debris::Debris::new(&scene, &h, &sliders, ground);
+        for (_, s) in &debris.systems {
+            for k in 0..3 {
+                r.add_stream(
+                    &s.geometry,
+                    &format!("instanceMatricesRow{k}"),
+                    s.count() as u64 * 16,
+                );
+            }
+        }
         r.build(fs, &scene, &h, false);
         let mut cams = CameraManager::default();
         if let Some(b) = fs.read("bin/camerapresets.txt") {
@@ -145,11 +167,9 @@ impl Demo {
                 }
             });
         }
+        hidden.extend(debris.hidden.iter().cloned());
         let mut sim = crate::sim::World::new(&scene, &h, &sliders);
-        if let Some(img) = fs
-            .read("textures/terrain/unifiedmainstrip.dds")
-            .and_then(|b| crate::image::dds(&b).ok())
-        {
+        if let Some(img) = ground_img {
             let p = |k: &str| sliders.values.get(k).map(|v| v[0]);
             sim.terrain_from(
                 &img,
@@ -172,6 +192,7 @@ impl Demo {
             time: 0.0,
             paused: false,
             hidden,
+            debris,
             floats,
             sim,
             prev_cams: HashMap::new(),
@@ -216,6 +237,56 @@ impl Demo {
     }
 
     /// Smoke and dust with the life of styles 1 and 2 (`0x519360`: the emitter's `Life`).
+    /// The debris systems: started by the breaking scenery (`0x4a7770`: the first shack
+    /// piece resets the shack chips with the sled's velocity and starts them; the arch
+    /// event and the bridge start theirs), stepped (`0x4d33d0`), and drawn instanced.
+    fn update_debris(&mut self, dt: f32) {
+        use crate::debris::Which;
+        let d = &self.sim.destruct;
+        let (shack, arch, bridge) = (d.shack_hit, d.arch_fall, d.bridge_fall);
+        let now = self.time;
+        if shack {
+            let v = self.sim.sled_velocity();
+            if let Some(s) = self.debris.get(Which::Shack) {
+                if !s.active {
+                    s.set_v1(v);
+                    s.reset();
+                    s.start(now);
+                }
+            }
+        }
+        if arch {
+            if let Some(s) = self.debris.get(Which::Arch) {
+                s.start(now);
+            }
+        }
+        if bridge {
+            if let Some(s) = self.debris.get(Which::Bridge) {
+                s.start(-1.0);
+            }
+        }
+        if dt > 0.0 {
+            self.debris.update(dt, now, self.cam_pos);
+        }
+        for (_, s) in &self.debris.systems {
+            if s.active {
+                self.hidden.remove(&s.shape);
+                for (k, rows) in s.rows.iter().enumerate() {
+                    self.r.write_stream(
+                        &s.geometry,
+                        &format!("instanceMatricesRow{k}"),
+                        bytemuck::cast_slice(rows),
+                    );
+                }
+                self.r
+                    .instance_counts
+                    .insert(s.shape.clone(), s.count() as u32);
+            } else {
+                self.hidden.insert(s.shape.clone());
+            }
+        }
+    }
+
     fn new_smoke(&self) -> crate::fluid::Smoke {
         let st = &self.particles.styles;
         let count = |i: usize| {
@@ -260,6 +331,7 @@ impl Demo {
             Key::Char('m') => self.audio.muted = !self.audio.muted,
             Key::Enter => {
                 self.sim.reset();
+                self.debris.reset();
                 self.launch_time = 0.0;
                 self.pilot = crate::anim::Pilot::new();
                 self.audio.reset();
@@ -480,6 +552,7 @@ impl Demo {
             brake: self.held.contains(&Key::Down),
         };
         self.sim.step(dt as f32, &input, &mut self.h);
+        self.update_debris(dt as f32);
         for s in RUBBLE_SHAPES {
             if self.sim.destruct.bridge_broken {
                 self.hidden.remove(s);

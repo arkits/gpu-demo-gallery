@@ -117,6 +117,20 @@ fn main() {
                 demo.key(Key::Enter, false);
             }
         }
+        // ARCH=t: start the arch event at t (it needs > 750 m/s otherwise).
+        if let Some(a) = std::env::var("ARCH")
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+        {
+            if (t - a).abs() < dt / 2.0 {
+                let d = &mut demo.sim.destruct;
+                d.arch_started = true;
+                d.arch_start = d.time;
+                if let Some(s) = demo.debris.get(supersonic_sled::debris::Which::Arch) {
+                    s.start(demo.time);
+                }
+            }
+        }
         if let Ok(c) = std::env::var("CAM") {
             let v: Vec<f32> = c.split(',').filter_map(|x| x.parse().ok()).collect();
             let follow = demo.h.world("s_p:sled:Chasis").w_axis.truncate();

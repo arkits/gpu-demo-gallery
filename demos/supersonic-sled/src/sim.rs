@@ -126,7 +126,8 @@ impl World {
             pipeline: PhysicsPipeline::new(),
             params: IntegrationParameters {
                 dt: STEP,
-                num_solver_iterations: 8,
+                // Per body below: islands take their bodies' largest count, as PhysX does.
+                num_solver_iterations: 1,
                 // PhysX has no speed limit; the sled passes 800 mph.
                 normalized_max_linear_velocity: f32::MAX,
                 ..Default::default()
@@ -219,9 +220,17 @@ impl World {
                     _ => a.f32_or("LinearDamping", 0.0),
                 })
                 .angular_damping(a.f32_or("angularDamping", 0.05))
-                .additional_solver_iterations(
-                    a.f32_or("solverIterationCount", 4.0).max(4.0) as usize - 4,
-                )
+                .additional_solver_iterations({
+                    let n = a.f32_or("solverIterationCount", 4.0).max(1.0) as usize;
+                    if piece.is_some() {
+                        // Breakable scenery keeps its own count (1 for the arch, shack
+                        // and rubble), which is what lets the arch sag and fall.
+                        n - 1
+                    } else {
+                        // The sled and the rest as before: 8 plus anything over 4.
+                        7 + n.max(4) - 4
+                    }
+                })
                 .build();
                 let bh = if merged {
                     *sled_body.get_or_insert_with(|| w.bodies.insert(body))
