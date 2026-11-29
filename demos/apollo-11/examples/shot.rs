@@ -125,6 +125,97 @@ fn main() {
         view_formats: &[],
     });
     let wv = white.create_view(&Default::default());
+    apollo_11::render::lighting::clear_attenuation(&mut enc, &lt);
+    {
+        use apollo_11::render::shadows::*;
+        let sunobj = &world.objects[sun];
+        let settings = CsmSettings {
+            radius: sunobj
+                .f32("DynamicShadowDistanceMovableLight")
+                .unwrap_or(20000.0),
+            cascades: sunobj
+                .get("DynamicShadowCascades")
+                .and_then(|v| {
+                    if let apollo_11::ue::Value::Int(i) = v {
+                        Some(*i as u32)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(3),
+            distribution_exponent: sunobj.f32("CascadeDistributionExponent").unwrap_or(3.0),
+            transition_fraction: sunobj.f32("CascadeTransitionFraction").unwrap_or(0.1),
+            shadow_bias: sunobj.f32("ShadowBias").unwrap_or(0.5),
+            csm_depth_bias: 20.0,
+            transition_scale: 1.0,
+        };
+        let (_, vm) = view::view_uniforms(&cam, &p, None);
+        let rot = cam.view_rotation().inverse();
+        let vf = ViewFrustum {
+            origin: cam.location,
+            right: rot.x_axis.truncate(),
+            up: rot.y_axis.truncate(),
+            forward: rot.z_axis.truncate(),
+            m00: vm.proj.x_axis.x,
+            m11: vm.proj.y_axis.y,
+            near: cam.near,
+        };
+        let size: u32 = std::env::var("SHADOW_RES")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(4096);
+        let cs = cascades(&settings, &vf, fwd, size);
+        eprintln!(
+            "cascades: {:?}",
+            cs.iter()
+                .map(|c| (c.split_near, c.split_far, c.radius, c.depth_bias))
+                .collect::<Vec<_>>()
+        );
+        let st = ShadowTargets::new(&r.gpu, size);
+        let dc = apollo_11::render::lighting::DepthCopy::new(&r.gpu);
+        let mark = apollo_11::render::global::GlobalProgram::new(
+            &r.gpu,
+            &g,
+            "FShadowProjectionNoTransformVS",
+            None,
+        )
+        .unwrap();
+        let sp = apollo_11::render::global::GlobalProgram::new(
+            &r.gpu,
+            &g,
+            "FShadowProjectionNoTransformVS",
+            Some("FShadowProjectionPS5false"),
+        )
+        .unwrap();
+        let inv = vm.translated_world_to_clip.inverse();
+        for c in &cs {
+            r.shadow_depth(&mut enc, &st, c, &view_buf, vm.pre_view_translation);
+            copy_depth(&r.gpu, &mut enc, &dc, &st);
+            project(
+                &r.gpu,
+                &mut enc,
+                &mark,
+                &sp,
+                &dummies,
+                &targets,
+                &lt,
+                &st,
+                c,
+                &view_buf,
+                vm.proj,
+                inv,
+                vm.pre_view_translation,
+                sunobj.f32("ShadowSharpen").unwrap_or(0.0),
+                &point,
+                &mut missing,
+            );
+            r.gpu.queue.submit([std::mem::replace(
+                &mut enc,
+                r.gpu.device.create_command_encoder(&Default::default()),
+            )
+            .finish()]);
+        }
+    }
     apollo_11::render::lighting::directional_light(
         &r.gpu,
         &mut enc,

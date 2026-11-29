@@ -5,6 +5,7 @@
 pub mod global;
 pub mod lighting;
 pub mod program;
+pub mod shadows;
 pub mod ublayout;
 pub mod view;
 
@@ -373,6 +374,17 @@ impl Renderer {
         }
     }
 
+    pub fn white_buffer(&self) -> wgpu::Buffer {
+        self.white.clone()
+    }
+
+    pub fn vertex_layout_pub(
+        m: &StaticMesh,
+        has_color: bool,
+    ) -> Vec<wgpu::VertexBufferLayout<'static>> {
+        Self::vertex_layout(m, has_color)
+    }
+
     /// Vertex buffer layouts for FLocalVertexFactory's inputs (ATTRIBUTE0 position,
     /// 1 tangent X, 2 tangent Z, 3 colour, 4.. texture coordinates).
     fn vertex_layout(m: &StaticMesh, has_color: bool) -> Vec<wgpu::VertexBufferLayout<'static>> {
@@ -437,12 +449,25 @@ impl Renderer {
     /// uniform buffers at the slots the shader records name, material
     /// textures and samplers at theirs; anything else gets a zero buffer or
     /// a dummy texture (and is reported).
-    fn bind_groups(
+    pub fn bind_groups(
         &self,
         prog: &Program,
         mat: usize,
         view: &wgpu::Buffer,
         prim: &wgpu::Buffer,
+    ) -> Vec<wgpu::BindGroup> {
+        self.bind_groups_with(prog, mat, view, prim, &[])
+    }
+
+    /// As `bind_groups`, filling the shader's loose constants ($Globals) from
+    /// `consts` by parameter name (decoded from the shader record).
+    pub fn bind_groups_with(
+        &self,
+        prog: &Program,
+        mat: usize,
+        view: &wgpu::Buffer,
+        prim: &wgpu::Buffer,
+        consts: &[(&str, Vec<f32>)],
     ) -> Vec<wgpu::BindGroup> {
         let gm = &self.gpu_materials[mat];
         let sm = gm.instance.shader_map();
@@ -466,7 +491,26 @@ impl Renderer {
                     } else if b.material == Some(slot) {
                         gm.uniform.clone()
                     } else {
-                        self.zero_buffer(size as usize * 16)
+                        // loose constants of this shader type
+                        let rec = sm.shaders.iter().find(|s| s.dxbc == st.dxbc);
+                        let params = rec
+                            .and_then(|r| ue::shrec::params(&r.ty, &r.record, r.params_start?))
+                            .unwrap_or_default();
+                        let mut data = vec![0u8; (size as usize * 16).max(16)];
+                        for p in params
+                            .iter()
+                            .filter(|p| p.kind == 'P' && p.bound() && p.buffer as u32 == slot)
+                        {
+                            if let Some((_, v)) = consts.iter().find(|c| c.0 == p.name) {
+                                let bytes: &[u8] = bytemuck::cast_slice(v);
+                                let n = bytes.len().min(p.size as usize);
+                                let o = p.slot as usize;
+                                if o + n <= data.len() {
+                                    data[o..o + n].copy_from_slice(&bytes[..n]);
+                                }
+                            }
+                        }
+                        self.gpu.uniform("globals", &data)
                     };
                     bufs.push((slot, buf));
                 }

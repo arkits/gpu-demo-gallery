@@ -260,25 +260,6 @@ pub fn directional_light(
         topology: wgpu::PrimitiveTopology::TriangleStrip,
     };
     let pipe = prog.prog.pipeline(gpu, &key);
-    // light attenuation: white = unshadowed (stored as sqrt; 1 stays 1)
-    {
-        let _ = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("ClearLightAttenuation"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &atten,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-    }
     let sc = t.scene_color.create_view(&Default::default());
     let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("DirectionalLight"),
@@ -301,4 +282,25 @@ pub fn directional_light(
     p.set_bind_group(1, &groups[1], &[]);
     p.set_vertex_buffer(0, rect.slice(..));
     p.draw(0..4, 0..1);
+}
+
+/// Light attenuation cleared to white = unshadowed (stored as sqrt; 1 stays 1).
+pub fn clear_attenuation(enc: &mut wgpu::CommandEncoder, lt: &LightTargets) {
+    let atten = lt.light_attenuation.create_view(&Default::default());
+    let _ = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("ClearLightAttenuation"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &atten,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
 }
