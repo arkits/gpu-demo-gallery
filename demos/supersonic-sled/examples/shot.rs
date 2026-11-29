@@ -13,7 +13,9 @@ fn main() {
         env!("CARGO_MANIFEST_DIR"),
         "/data"
     )));
-    let scene = Scene::load(&fs).unwrap();
+    let mut scene = Scene::load(&fs).unwrap();
+    let sliders = supersonic_sled::sliders::Sliders::load(&fs);
+    eprintln!("sliders applied: {}", sliders.apply(&mut scene));
     let mut hier = Hierarchy::default();
     for t in scene.list("transforms") {
         hier.add_tree(t, None);
@@ -42,6 +44,7 @@ fn main() {
     let t0 = std::time::Instant::now();
     r.build(&fs, &scene, &hier, false);
     eprintln!("built in {:?}", t0.elapsed());
+    eprint!("{}", r.summary());
     for wn in &r.warnings {
         eprintln!("warn: {wn}");
     }
@@ -98,7 +101,7 @@ fn main() {
         view_formats: &[],
     });
     let hidden = HashSet::new();
-    let floats = HashMap::new();
+    let floats = sliders.color_correct();
     let fr = FrameIn {
         h: &hier,
         time: 0.0,

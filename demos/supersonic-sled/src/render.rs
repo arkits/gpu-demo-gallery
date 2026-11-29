@@ -202,6 +202,8 @@ struct PipeKey {
 #[derive(Clone)]
 struct CbSrc {
     name: String,
+    /// The cbuffer's name in the shader (RDEF).
+    cb: String,
     size: u32,
     vars: Vec<dxbc::CbVar>,
     defaults: Vec<u8>,
@@ -1512,6 +1514,7 @@ impl Renderer {
                 let i = self.cb_srcs.len();
                 self.cb_srcs.push(CbSrc {
                     name: target.clone(),
+                    cb: name.to_string(),
                     size,
                     vars,
                     defaults,
@@ -1526,6 +1529,7 @@ impl Renderer {
                 let i = self.cb_srcs.len();
                 self.cb_srcs.push(CbSrc {
                     name: format!("{owner}/{name}"),
+                    cb: name.to_string(),
                     size,
                     vars,
                     defaults,
@@ -1548,6 +1552,7 @@ impl Renderer {
         let i = self.cb_srcs.len();
         self.cb_srcs.push(CbSrc {
             name: name.into(),
+            cb: name.to_string(),
             size,
             vars,
             defaults,
@@ -1598,7 +1603,7 @@ impl Renderer {
                     let mut v = c.nums("value");
                     v.resize(4, 0.0);
                     let mut f = [v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32];
-                    if let Some(o) = fr.floats.get(&c.name).filter(|_| !c.name.is_empty()) {
+                    if let Some(o) = fr.floats.get(&format!("{}/{pn}", src.cb)) {
                         f = *o;
                     }
                     if c.kind == "FloatParam" && var.vtype != 2 && var.vtype != 19 {
@@ -2199,6 +2204,21 @@ impl Renderer {
     }
 
     // ---------------------------------------------------------------- frame
+
+    pub fn summary(&self) -> String {
+        let mut s = String::new();
+        for p in &self.passes {
+            s += &format!(
+                "{} active={} draws={} colors={:?} depth={:?}\n",
+                p.name,
+                p.active,
+                p.draws.len(),
+                p.colors,
+                p.depth
+            );
+        }
+        s
+    }
 
     pub fn render(
         &mut self,
