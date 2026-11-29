@@ -4,6 +4,8 @@ pub mod app;
 pub mod bc;
 pub mod camera;
 pub mod image;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native;
 pub mod nma;
 pub mod nmb;
 pub mod render;

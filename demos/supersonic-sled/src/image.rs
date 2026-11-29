@@ -158,7 +158,9 @@ pub fn dds(b: &[u8]) -> Result<Image, String> {
     Ok(img)
 }
 
-/// Truecolour or greyscale TGA (raw or RLE), returned top row first, as RGBA8 or R8.
+/// Truecolour or greyscale TGA (raw or RLE) as RGBA8 or R8, bottom row first: the
+/// viewer keeps bottom-left-origin files in file order and flips top-left ones
+/// (`0x6cd650`), and uploads row 0 to v = 0 (the meshes carry Maya UVs).
 pub fn tga(b: &[u8]) -> Result<Image, String> {
     if b.len() < 18 {
         return Err("short TGA".into());
@@ -196,11 +198,11 @@ pub fn tga(b: &[u8]) -> Result<Image, String> {
     } else {
         px.extend_from_slice(b.get(p..p + n * bpp).ok_or("short TGA")?);
     }
-    let top_first = desc & 0x20 != 0;
+    let top_origin = desc & 0x20 != 0;
     let grey = bpp == 1;
     let mut out = Vec::with_capacity(n * if grey { 1 } else { 4 });
     for y in 0..h {
-        let sy = if top_first { y } else { h - 1 - y };
+        let sy = if top_origin { h - 1 - y } else { y };
         let row = &px[sy * w * bpp..(sy + 1) * w * bpp];
         for x in 0..w {
             let s = &row[x * bpp..(x + 1) * bpp];
@@ -223,35 +225,32 @@ pub fn tga(b: &[u8]) -> Result<Image, String> {
     })
 }
 
-/// A vertical cross (`3w × 4h`) cut into six faces in Direct3D order (+X −X +Y −Y +Z −Z).
+/// A cross image cut into six faces exactly as `0x6ce7b0` does on the bottom-up rows
+/// (face order as passed to the cube texture constructor).
 pub fn cross_to_cube(img: &Image) -> Image {
     let bpp = if img.fmt == Fmt::R8 { 1 } else { 4 };
-    let fw = (img.width / 3) as usize;
-    let fh = (img.height / 4) as usize;
     let w = img.width as usize;
+    let fw = w / 3;
+    let fh = img.height as usize / 4;
     let src = &img.data[0];
-    let face = |bx: usize, by: usize, rot: bool| -> Vec<u8> {
+    let face = |f: &dyn Fn(usize, usize) -> (usize, usize)| -> Vec<u8> {
         let mut out = Vec::with_capacity(fw * fh * bpp);
         for y in 0..fh {
             for x in 0..fw {
-                let (sx, sy) = if rot {
-                    (bx * fw + fw - 1 - x, by * fh + fh - 1 - y)
-                } else {
-                    (bx * fw + x, by * fh + y)
-                };
-                let o = (sy * w + sx) * bpp;
+                let (row, col) = f(y, x);
+                let o = (row * w + col) * bpp;
                 out.extend_from_slice(&src[o..o + bpp]);
             }
         }
         out
     };
     let data = vec![
-        face(2, 1, false),
-        face(0, 1, false),
-        face(1, 0, false),
-        face(1, 2, false),
-        face(1, 1, false),
-        face(1, 3, true),
+        face(&|y, x| (fh + y, x)),
+        face(&|y, x| (fh - 1 - y, 2 * fw - 1 - x)),
+        face(&|y, x| (4 * fh - 1 - y, 2 * fw - 1 - x)),
+        face(&|y, x| (fh + y, 2 * fw + x)),
+        face(&|y, x| (3 * fh - 1 - y, 2 * fw - 1 - x)),
+        face(&|y, x| (fh + y, fw + x)),
     ];
     Image {
         fmt: img.fmt,
