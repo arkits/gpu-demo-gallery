@@ -58,7 +58,10 @@ pub struct Light {
     /// 0 omni, 1 spot.
     pub kind: u32,
     pub pose: Mat4,
-    pub spot_angle_end: f32,
+    /// Spot cone angle (radians).
+    pub spot_angle: f32,
+    /// Bit 0: casts shadows.
+    pub flags: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,8 +89,18 @@ pub struct GuiRect {
     pub color: [f32; 4],
 }
 
+/// One particle cloud's billboards for this frame.
+pub struct ParticleDraw {
+    pub material: Rc<MaterialRes>,
+    pub vis: crate::particles::Visualizer,
+    pub vertices: Vec<u8>,
+    pub count: u32,
+    pub depth: f32,
+}
+
 pub struct Scene<'a> {
     pub instances: Vec<&'a Instance>,
+    pub particles: Vec<ParticleDraw>,
     pub lights: Vec<Light>,
     pub gui: Vec<GuiRect>,
     /// Values set from script on the viewport's materials (dof_near "near" ...).
@@ -130,6 +143,9 @@ pub struct Renderer {
     pub settings: Settings,
     pub back_format: wgpu::TextureFormat,
     gui_material: Option<Rc<MaterialRes>>,
+    pvb: wgpu::Buffer,
+    pvb_data: Vec<u8>,
+    corners: wgpu::Buffer,
     warned: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
@@ -181,6 +197,18 @@ impl Renderer {
             settings: Settings::default(),
             back_format,
             gui_material: None,
+            pvb: gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("particle vertices"),
+                size: 16 << 20,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            pvb_data: Vec::new(),
+            corners: wgpu::util::DeviceExt::create_buffer_init(&gpu.device, &wgpu::util::BufferInitDescriptor {
+                label: Some("billboard corners"),
+                contents: bytemuck::cast_slice(&[-1.0f32, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0]),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
             warned: Default::default(),
         }
     }
@@ -240,6 +268,7 @@ impl Renderer {
     pub fn render(&mut self, gpu: &Gpu, scene: &Scene, view: &View, back: &wgpu::TextureView) {
         self.arena.reset();
         self.tess.reset(gpu);
+        self.pvb_data.clear();
         let [w, h] = self.size;
         let aspect = w as f32 / h.max(1) as f32;
         let v = view.view();
@@ -313,6 +342,8 @@ impl Renderer {
                 let mods = self.config.get("resource_generators").get(g).get("modifiers").array().to_vec();
                 self.run_modifiers(gpu, &mut enc, &mods, &globals, scene, back);
             }
+            let rts_p: Vec<String> = layer.get("render_targets").str().unwrap_or("").split_whitespace().map(String::from).collect();
+            self.draw_particles(gpu, &mut enc, scene, h32(name), &rts_p, layer.get("depth_stencil_target").str(), &globals, back);
             let list = items.get_mut(&h32(name));
             let rts: Vec<String> = layer.get("render_targets").str().unwrap_or("").split_whitespace().map(String::from).collect();
             let ds = layer.get("depth_stencil_target").str();
@@ -346,6 +377,9 @@ impl Renderer {
         }
         self.arena.upload(gpu);
         self.tess.upload(gpu);
+        if !self.pvb_data.is_empty() {
+            gpu.queue.write_buffer(&self.pvb, 0, &self.pvb_data);
+        }
         gpu.queue.submit([enc.finish()]);
     }
 
@@ -894,8 +928,16 @@ impl Renderer {
                     "light_position" => l.position.to_array().to_vec(),
                     "light_color" => l.color.to_array().to_vec(),
                     "light_falloff_end" => vec![l.falloff_end],
-                    "light_proxy_scale" => vec![l.falloff_end; 3],
-                    "light_spot_angle_end" => vec![l.spot_angle_end],
+                    // 0x4bc0a0: omni 2·falloff; spot (2·falloff·tan(angle/2), falloff, same).
+                    "light_proxy_scale" => {
+                        if l.kind == 1 {
+                            let w = (l.spot_angle * 0.5).tan() * l.falloff_end * 2.0;
+                            vec![w, l.falloff_end, w]
+                        } else {
+                            vec![l.falloff_end * 2.0; 3]
+                        }
+                    }
+                    "light_spot_angle_end" => vec![1.0 - (l.spot_angle * 0.5).cos()],
                     _ => return None,
                 })
             };
@@ -945,6 +987,156 @@ impl Renderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn draw_particles(
+        &mut self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        scene: &Scene,
+        layer: u32,
+        rts: &[String],
+        ds: Option<&str>,
+        g: &Globals,
+        back: &wgpu::TextureView,
+    ) {
+        let mut order: Vec<usize> = (0..scene.particles.len()).collect();
+        order.sort_by(|a, b| scene.particles[*b].depth.total_cmp(&scene.particles[*a].depth));
+        let colors: Vec<wgpu::TextureFormat> = rts.iter().map(|n| self.format_of_target(n)).collect();
+        let mut prepared = Vec::new();
+        for i in order {
+            let pd = &scene.particles[i];
+            let Some(prog) = self.programs.passes(gpu, pd.material.mat.shader, h32("default")).into_iter().next() else { continue };
+            if prog.layers.first().copied().unwrap_or(0) != layer || pd.count == 0 {
+                continue;
+            }
+            let Some(vs) = prog.vs.as_ref() else { continue };
+            // Particle channels in order, sequential offsets.
+            let mut attrs = Vec::new();
+            let mut corner_loc = None;
+            let mut off = 0u64;
+            let mut laid = Vec::new();
+            for &(comp, ty, set) in &pd.vis.channels {
+                let (fmt, size) = match ty {
+                    0 => (wgpu::VertexFormat::Float32, 4),
+                    1 => (wgpu::VertexFormat::Float32x2, 8),
+                    2 => (wgpu::VertexFormat::Float32x3, 12),
+                    3 => (wgpu::VertexFormat::Float32x4, 16),
+                    _ => (wgpu::VertexFormat::Unorm8x4, 4),
+                };
+                let sem = match comp {
+                    0 => "POSITION",
+                    5 => "COLOR",
+                    _ => "TEXCOORD",
+                };
+                laid.push((sem, set, fmt, off));
+                off += size;
+            }
+            let mut missing = Vec::new();
+            for (reg, sem, idx, _, _) in &vs.reflect.inputs {
+                if sem == "POSITION" && *idx == 1 {
+                    corner_loc = Some(*reg);
+                    continue;
+                }
+                match laid.iter().find(|l| l.0 == sem && l.1 == *idx) {
+                    Some(l) => attrs.push(wgpu::VertexAttribute { format: l.2, offset: l.3, shader_location: *reg }),
+                    None => missing.push(wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 0, shader_location: *reg }),
+                }
+            }
+            let a: &'static [wgpu::VertexAttribute] = Box::leak(attrs.into_boxed_slice());
+            let mut vertex = vec![Some(wgpu::VertexBufferLayout { array_stride: pd.vis.stride as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: a })];
+            let c: &'static [wgpu::VertexAttribute] = Box::leak(
+                corner_loc.map(|l| vec![wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: l }]).unwrap_or_default().into_boxed_slice(),
+            );
+            vertex.push(Some(wgpu::VertexBufferLayout { array_stride: 8, step_mode: wgpu::VertexStepMode::Vertex, attributes: c }));
+            let has_missing = !missing.is_empty();
+            if has_missing {
+                let m: &'static [wgpu::VertexAttribute] = Box::leak(missing.into_boxed_slice());
+                vertex.push(Some(wgpu::VertexBufferLayout { array_stride: 0, step_mode: wgpu::VertexStepMode::Vertex, attributes: m }));
+            }
+            let key = PipeKey { vertex, colors: colors.clone(), depth: ds.map(|_| DEPTH), tess: false, wireframe: false, topology: wgpu::PrimitiveTopology::TriangleList };
+            let pipe = prog.pipeline(gpu, &key);
+            let mat = pd.material.clone();
+            let look = |n: &str| -> Option<Vec<f32>> {
+                g.lookup(n).or_else(|| match n {
+                    "view" => Some(mat_bytes(&g.v).to_vec()),
+                    "view_proj" => Some(mat_bytes(&g.vp).to_vec()),
+                    "world" => Some(mat_bytes(&Mat4::IDENTITY).to_vec()),
+                    "world_view_proj" => Some(mat_bytes(&g.vp).to_vec()),
+                    _ => mat.mat.floats(h32(n)),
+                })
+            };
+            let mut texs: HashMap<String, (wgpu::TextureView, bool)> = HashMap::new();
+            for (n, t) in &self.targets {
+                texs.insert(n.clone(), (t.view.clone(), false));
+            }
+            for (slot, t) in &mat.textures {
+                let srgb = prog.samplers.iter().find(|s| s.0 == *slot).is_some_and(|s| s.1.iter().any(|x| x.0 == crate::res::shaderlib::rs::SRGB && x.1 != 0));
+                let v = if srgb { t.srgb.clone().unwrap_or_else(|| t.view.clone()) } else { t.view.clone() };
+                if let Some(name) = crate::render::frame::texture_slot_name(*slot) {
+                    texs.insert(name.to_string(), (v, srgb));
+                }
+            }
+            let vvals = collect_lookup(&vs.shader.rdef.cbs, &look);
+            let Some(g0) = self.stage_group_owned(gpu, &pipe.get_bind_group_layout(0), vs, &prog, &vvals, &texs) else { continue };
+            let g1 = match &prog.ps {
+                Some(ps) => {
+                    let pv = collect_lookup(&ps.shader.rdef.cbs, &look);
+                    match self.stage_group_owned(gpu, &pipe.get_bind_group_layout(1), ps, &prog, &pv, &texs) {
+                        Some(g) => g,
+                        None => continue,
+                    }
+                }
+                None => continue,
+            };
+            let start = self.pvb_data.len().next_multiple_of(16);
+            if start + pd.vertices.len() > self.pvb.size() as usize {
+                continue;
+            }
+            self.pvb_data.resize(start, 0);
+            self.pvb_data.extend_from_slice(&pd.vertices);
+            prepared.push((pipe, g0, g1, start as u64, pd.vertices.len() as u64, pd.count, has_missing));
+        }
+        if prepared.is_empty() {
+            return;
+        }
+        let depth_view = self.depth_view(ds);
+        let atts: Vec<Option<wgpu::RenderPassColorAttachment>> = rts
+            .iter()
+            .filter_map(|n| self.view_of(n, back))
+            .map(|v| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view: v,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })
+            })
+            .collect();
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("particles"),
+            color_attachments: &atts,
+            depth_stencil_attachment: depth_view.as_ref().map(|v| wgpu::RenderPassDepthStencilAttachment {
+                view: v,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        for (pipe, g0, g1, off, len, count, missing) in &prepared {
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, g0, &[]);
+            pass.set_bind_group(1, g1, &[]);
+            pass.set_vertex_buffer(0, self.pvb.slice(*off..*off + *len));
+            pass.set_vertex_buffer(1, self.corners.slice(..));
+            if *missing {
+                pass.set_vertex_buffer(2, self.zero.slice(..));
+            }
+            pass.draw(0..6, 0..*count);
+        }
+    }
+
     pub fn tess_counters(&self, gpu: &Gpu) -> [u32; 4] {
         self.tess.read_counters(gpu)
     }
@@ -956,6 +1148,18 @@ impl Renderer {
     fn draw_gui(&mut self, _gpu: &Gpu, _enc: &mut wgpu::CommandEncoder, _rects: &[GuiRect], _g: &Globals, _back: &wgpu::TextureView) {
         // Filled in with the GUI port.
     }
+}
+
+/// Texture slot names of the render config's texture_channels (material
+/// textures are keyed by the hash of these).
+pub fn texture_slot_name(h: u32) -> Option<&'static str> {
+    const NAMES: [&str; 15] = [
+        "diffuse_map", "normal_map", "material_map", "height_map", "self_illumination_map",
+        "first_blend_diffuse_map", "first_blend_normal_map", "first_blend_material_map",
+        "second_blend_diffuse_map", "second_blend_normal_map", "second_blend_material_map",
+        "detail_displacement_map", "detail_diffuse_map", "detail_normal_map", "detail_material_map",
+    ];
+    NAMES.iter().copied().find(|n| h32(n) == h)
 }
 
 fn collect_lookup(cbs: &[RdefCb], look: &dyn Fn(&str) -> Option<Vec<f32>>) -> HashMap<String, Vec<f32>> {

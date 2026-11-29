@@ -3,6 +3,7 @@
 pub mod anim;
 pub mod app;
 pub mod gpu;
+pub mod particles;
 pub mod render;
 pub mod res;
 pub mod scene;

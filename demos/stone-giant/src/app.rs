@@ -69,7 +69,8 @@ pub fn unit_lights(i: &Instance) -> Vec<Light> {
                 falloff_end: l.v[4],
                 kind: l.kind,
                 pose,
-                spot_angle_end: l.v[6],
+                spot_angle: l.v[7],
+                flags: l.w.to_bits(),
             }
         })
         .collect()

@@ -59,7 +59,36 @@ fn main() {
         lights.extend(app::unit_lights(i));
     }
     eprintln!("{} units, {} lights", insts.len(), lights.len());
-    let scene = Scene { instances: insts.iter().collect(), lights, gui: Vec::new(), env_values: Default::default() };
+    // Level:_spawn_effects
+    let mut systems = Vec::new();
+    let giant_leafs = insts.iter().find(|i| i.res.name == "units/giant/giant").map(|g| g.world[g.node("e_leafs").unwrap_or(0)]);
+    for (name, pose) in [
+        ("assets/fx/atmosphere", Some(Mat4::from_translation(glam::Vec3::new(7.902, 0.0, 0.763)))),
+        ("assets/fx/leafs", giant_leafs),
+    ] {
+        let Some(pose) = pose else { continue };
+        let Some(e) = res.bundles.get_named(stone_giant::res::bundle::kind::particles(), name).and_then(stone_giant::particles::parse) else { continue };
+        systems.push((name, stone_giant::particles::System::new(std::rc::Rc::new(e), 0, pose, 1)));
+    }
+    let pv = stone_giant::particles::View { camera_pos: cam.w_axis.truncate(), camera_forward: cam.y_axis.truncate() };
+    let pt: f32 = std::env::var("STONE_GIANT_PT").ok().and_then(|v| v.parse().ok()).unwrap_or(5.0);
+    let mut particles = Vec::new();
+    for (name, sys) in &mut systems {
+        let mut el = 0.0;
+        while el < pt {
+            sys.update(1.0 / 60.0, &|_| None);
+            el += 1.0 / 60.0;
+        }
+        sys.write_vertices(&pv, None);
+        let mats = res.materials(&gpu, name);
+        for (vis, verts, count) in sys.batches() {
+            if let Some(m) = mats.iter().find(|m| m.mat.name == vis.material) {
+                particles.push(stone_giant::render::frame::ParticleDraw { material: m.clone(), vis: vis.clone(), vertices: verts.to_vec(), count, depth: 0.0 });
+            }
+        }
+        eprintln!("{name}: {} particles", sys.particle_count());
+    }
+    let scene = Scene { instances: insts.iter().collect(), particles, lights, gui: Vec::new(), env_values: Default::default() };
     let view = View { camera: cam, fov: 0.7854, near: 0.1, far: 10000.0, time: 0.0, dt: 1.0 / 60.0 };
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: None,

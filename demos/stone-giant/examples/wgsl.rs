@@ -16,7 +16,7 @@ fn main() {
             b.add(std::fs::read(&p).unwrap());
         }
     }
-    let want = h32(&a[0]);
+    let want = if let Some(x) = a[0].strip_prefix("#") { u32::from_str_radix(x, 16).unwrap() } else { h32(&a[0]) };
     let ctx = h32(a.get(1).map_or("default", |s| s));
     let pass: usize = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
     let stage_filter = a.get(3).cloned();

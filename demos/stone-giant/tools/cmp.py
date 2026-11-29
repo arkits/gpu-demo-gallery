@@ -2,7 +2,14 @@
 import sys
 from PIL import Image
 import numpy as np
-r = Image.open(sys.argv[1]).convert('RGB')
+r = Image.open(sys.argv[1])
+icc = r.info.get('icc_profile')
+if icc:
+    # Window captures carry the display's profile; compare in sRGB.
+    import io
+    from PIL import ImageCms
+    r = ImageCms.profileToProfile(r.convert('RGB'), ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile('sRGB'))
+r = r.convert('RGB')
 w, h = r.size
 s = w / 1280
 r = r.crop((0, int(h - 720 * s), w, h)).resize((1280, 720))
