@@ -12,11 +12,37 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key as WKey, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
+/// The level's sounds playing on the default output (rodio).
+struct Audio {
+    _stream: rodio::OutputStream,
+    sinks: Vec<rodio::Sink>,
+}
+
+impl Audio {
+    fn start(sounds: &[Vec<u8>]) -> Option<Audio> {
+        let stream = rodio::OutputStreamBuilder::open_default_stream().ok()?;
+        let mut sinks = Vec::new();
+        for s in sounds {
+            let Ok(d) = rodio::Decoder::new(std::io::Cursor::new(s.clone())) else { continue };
+            let sink = rodio::Sink::connect_new(stream.mixer());
+            sink.append(d);
+            sinks.push(sink);
+        }
+        Some(Audio { _stream: stream, sinks })
+    }
+    fn pause(&self, paused: bool) {
+        for s in &self.sinks {
+            if paused { s.pause() } else { s.play() }
+        }
+    }
+}
+
 struct Gfx {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     demo: Demo,
+    audio: Option<Audio>,
 }
 
 struct App {
@@ -57,7 +83,8 @@ impl ApplicationHandler for App {
         let shadow_res = std::env::var("APOLLO_SHADOW_RES").ok().and_then(|s| s.parse().ok()).unwrap_or(9000u32.min(device.limits().max_texture_dimension_2d));
         let demo = Demo::new(Assets::new(Box::new(pak)), Gpu::from_device(device, queue), (config.width, config.height), shadow_res).expect("demo");
         window.request_redraw();
-        self.gfx = Some(Gfx { window, surface, config, demo });
+        let audio = if std::env::args().any(|a| a == "--mute") { None } else { Audio::start(&demo.sounds) };
+        self.gfx = Some(Gfx { window, surface, config, demo, audio });
         self.last = Instant::now();
     }
 
@@ -76,7 +103,12 @@ impl ApplicationHandler for App {
                     let fs = if g.window.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) };
                     g.window.set_fullscreen(fs);
                 }
-                WKey::Named(NamedKey::Space) => g.demo.paused = !g.demo.paused,
+                WKey::Named(NamedKey::Space) => {
+                    g.demo.paused = !g.demo.paused;
+                    if let Some(a) = &g.audio {
+                        a.pause(g.demo.paused);
+                    }
+                }
                 WKey::Character(c) if c == "q" => el.exit(),
                 _ => {}
             },

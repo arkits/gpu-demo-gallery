@@ -44,6 +44,7 @@ the folder holding `Lunar/` and `Engine/` in `data/`.
 | Input | Action |
 |---|---|
 | Space | Pause |
+| M (page) | Mute |
 | F11 (native), F or the Full screen button (page) | Full screen |
 | Q (native) | Quit |
 
@@ -55,9 +56,13 @@ Not ported yet, so frames differ from the original:
 - The interface and everything the Blueprints drive: illumination modes, the Neil
   Armstrong toggle, the inspection camera and highlight shots, the easter egg level.
   The Blueprints are Kismet bytecode; the port does not yet run it.
-- The sky sphere's stars, sound.
+- The sky sphere's stars.
 - The easter egg's aliens and monolith stay hidden, as their Blueprints' BeginPlay
   leaves them until the egg is found.
+
+The landing radio recording the level's AmbientSound starts with the level plays
+alongside (Ogg Vorbis from the cooked SoundWave; rodio natively, Web Audio in the
+browser).
 
 The camera sequence (MatineeActor_1: director cuts, move tracks with UE4's auto-clamped
 curve tangents, fades) runs as in the original; cameras keep their class default 90°

@@ -17,6 +17,9 @@ pub struct Demo {
     pub matinee: Option<Matinee>,
     pub time: f32,
     pub paused: bool,
+    /// sounds that start with the level (AudioComponents with bAutoActivate):
+    /// Ogg Vorbis streams
+    pub sounds: Vec<Vec<u8>>,
     /// (loop count, director cut) of the last frame, for camera cuts
     last_cut: Option<(u32, usize)>,
     /// output size; the view is letterboxed to the camera's aspect ratio
@@ -34,8 +37,9 @@ impl Demo {
             .iter()
             .position(|o| o.class == "MatineeActor" && o.bool("bPlayOnLevelLoad") == Some(true))
             .and_then(|i| Matinee::load(&world, i));
+        let sounds = autoplay_sounds(&assets, &world);
         assets.drop_cache();
-        Ok(Demo { assets, world, frame, matinee, time: 0.0, paused: false, window, last_cut: None })
+        Ok(Demo { assets, world, frame, matinee, time: 0.0, paused: false, window, last_cut: None, sounds })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -101,4 +105,26 @@ pub fn view_rect(window: (u32, u32)) -> [u32; 4] {
     let (w, h) = if ww / wh > ASPECT { ((wh * ASPECT).round(), wh) } else { (ww, (ww / ASPECT).round()) };
     let (w, h) = (w.max(1.0) as u32, h.max(1.0) as u32);
     [(window.0 - w.min(window.0)) / 2, (window.1 - h.min(window.1)) / 2, w, h]
+}
+
+/// The level's AudioComponents that start on their own (bAutoActivate, the
+/// default): the landing radio recording of `landing_audio_2`.
+fn autoplay_sounds(a: &Assets, world: &World) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for (i, o) in world.objects.iter().enumerate() {
+        if o.class != "AudioComponent" || o.bool("bAutoActivate") == Some(false) {
+            continue;
+        }
+        // the easter egg's Blips: their Blueprint sets the volume from the
+        // glitch amount (0 until the egg is found)
+        if o.owner.is_some_and(|w| crate::render::HIDDEN_AT_BEGIN_PLAY.contains(&world.objects[w].class.as_str())) {
+            continue;
+        }
+        let Some(path) = o.get("Sound").and_then(|v| world.ref_path(i, v)) else { continue };
+        match a.object(&path).and_then(|(p, e)| crate::ue::sound::ogg(&p, e)) {
+            Ok(d) => out.push(d),
+            Err(e) => log::warn!("{path}: {}", e.0),
+        }
+    }
+    out
 }

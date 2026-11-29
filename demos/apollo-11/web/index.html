@@ -30,13 +30,14 @@
 <canvas id="view" tabindex="0" aria-label="The Apollo 11 lunar module on the Moon, rendered in Unreal Engine 4's deferred renderer"></canvas>
 <div id="modes" hidden>
   <button id="pause" aria-pressed="false">Pause</button>
+  <button id="mute" aria-pressed="false">Mute</button>
   <button id="full">Full screen</button>
 </div>
 <main id="start">
   <h1>Apollo 11</h1>
   <button id="play" class="primary" hidden>Start</button>
   <p>NVIDIA's 2014 recreation of the first Moon landing, made to show how sunlight, bounced off the Moon’s surface, lit Buzz Aldrin in the shadow of the lander.</p>
-  <p><kbd>Space</kbd> pauses &nbsp; <kbd>F</kbd> full screen</p>
+  <p><kbd>Space</kbd> pauses &nbsp; <kbd>M</kbd> mutes &nbsp; <kbd>F</kbd> full screen</p>
   <p>Unreal Engine 4 with VXGI, 2014. Needs a browser with WebGPU and about 3 GB of memory.</p>
   <progress id="progress" hidden></progress>
   <p id="status" role="status"></p>
@@ -56,9 +57,39 @@
   const query = new URLSearchParams(location.search);
   let files = null, player = null;
 
+  // The level's sounds (the landing radio recording), started with the level.
+  const sound = {
+    context: null, gain: null, muted: false,
+    open() {
+      this.context = new AudioContext();
+      this.gain = this.context.createGain();
+      this.gain.connect(this.context.destination);
+    },
+    async start() {
+      for (let i = 0; i < player.sound_count(); i++) {
+        try {
+          const data = player.sound(i);
+          const buffer = await this.context.decodeAudioData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+          const node = new AudioBufferSourceNode(this.context, { buffer });
+          node.connect(this.gain);
+          node.start();
+        } catch (e) {
+          console.warn("sound", i, e);
+        }
+      }
+    },
+    mute() {
+      this.muted = !this.muted;
+      this.gain.gain.value = this.muted ? 0 : 1;
+      $("mute").setAttribute("aria-pressed", this.muted);
+    },
+  };
+
   async function start() {
     if (player) return;
     if (!navigator.gpu) return status("This browser has no WebGPU, which Apollo 11 needs.", true);
+    // Browsers allow sound only from a click.
+    sound.open();
     $("play").disabled = true;
     status("Starting: uploading the Moon to the GPU…");
     await new Promise((r) => setTimeout(r, 30));
@@ -71,6 +102,7 @@
       return status(`Could not start: ${e.message ?? e}`, true);
     }
     files = null;
+    sound.start();
     $("start").hidden = true;
     $("modes").hidden = false;
     canvas.focus();
@@ -93,10 +125,12 @@
     const pause = () => {
       player.toggle_pause();
       $("pause").setAttribute("aria-pressed", player.paused());
+      player.paused() ? sound.context.suspend() : sound.context.resume();
     };
     const full = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
     $("pause").addEventListener("click", () => { pause(); canvas.focus(); });
     $("full").addEventListener("click", () => { full(); canvas.focus(); });
+    $("mute").addEventListener("click", () => { sound.mute(); canvas.focus(); });
     let hide;
     const wake = () => {
       $("modes").classList.remove("still");
@@ -110,6 +144,7 @@
       if (e.target.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
       if (e.code === "Space") pause();
       else if (e.code === "KeyF" || e.code === "F11") full();
+      else if (e.code === "KeyM") sound.mute();
       else return;
       e.preventDefault();
     });
@@ -125,7 +160,7 @@
   }
   $("play").addEventListener("click", start);
   // The pack's version: parts are cached for a week, so a new pack needs a new one.
-  const PACK = 3;
+  const PACK = 4;
   const mb = (n) => (n / 1e6).toFixed(0);
   async function download(n) {
     const r = await fetch(`./local/apollo-11-${n}.xz?v=${PACK}`).catch(() => null);

@@ -108,6 +108,14 @@ impl WebPlayer {
     pub fn set_time(&mut self, t: f32) {
         self.demo.time = t.max(0.0);
     }
+    /// Sounds that start with the level (Ogg Vorbis, for decodeAudioData).
+    pub fn sound_count(&self) -> usize {
+        self.demo.sounds.len()
+    }
+    pub fn sound(&self, i: usize) -> Vec<u8> {
+        self.demo.sounds.get(i).cloned().unwrap_or_default()
+    }
+
     /// Shaders or inputs the port lacks in the last frame (for checks).
     pub fn missing(&self) -> String {
         self.demo.frame.missing.join("\n")

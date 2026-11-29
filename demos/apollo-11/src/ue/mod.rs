@@ -8,6 +8,7 @@ pub mod params_table;
 pub mod pkg;
 pub mod shrec;
 pub mod skel;
+pub mod sound;
 pub mod tex;
 
 use std::collections::HashMap;

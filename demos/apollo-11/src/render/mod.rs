@@ -78,7 +78,7 @@ impl Draw {
 /// runs the Blueprints): the easter egg's AliensObject (ubergraph entry 0x14 ->
 /// 0x184 ShowHide(false)) and MonolithObject (0x53 -> 0x1c3 ShowHide(false));
 /// ShowHide calls Scene1->SetVisibility(Show, propagate).
-const HIDDEN_AT_BEGIN_PLAY: &[&str] = &["AliensObject_C", "MonolithObject_C"];
+pub const HIDDEN_AT_BEGIN_PLAY: &[&str] = &["AliensObject_C", "MonolithObject_C"];
 
 impl Draw {
     /// Whether the box is inside `world_to_clip`'s side planes (and its near
