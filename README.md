@@ -2,7 +2,7 @@
 
 [Open the gallery](https://gpu-demo-gallery.pages.dev)
 
-Playable ports of 61 graphics card demos from 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA, originally released between 1997 and 2006. The old Glide, S3D, OpenGL and Direct3D programs now run in the browser with WebGPU or WebGL2. Each demo also has a native player.
+Playable ports of 62 graphics card demos from 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA, originally released between 1997 and 2008. The old Glide, S3D, OpenGL and Direct3D programs now run in the browser with WebGPU or WebGL2. Each demo also has a native player.
 
 These are ports, not recordings or emulators. They read the original models, textures, shaders and audio, then reproduce the rendering, animation and controls in Rust with [wgpu](https://wgpu.rs/). The individual demo folders document the reverse engineering and any remaining differences from the originals.
 
@@ -87,6 +87,7 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 | Toy Shop | 2005 | ATI Radeon X1800 | [Play](https://toy-shop-port.pages.dev) | [Code](demos/toy-shop) |
 | GeoForms | 2006 | NVIDIA GeForce 7 | [Play](https://radeon-8500-port.pages.dev/geoforms/) | [Code](demos/radeon-8500) |
 | Box of Smoke | 2006 | NVIDIA GeForce 8 | [Play](https://box-of-smoke-port.pages.dev) | [Code](demos/box-of-smoke) |
+| Cascades | 2008 | NVIDIA GeForce 8 | [Play](https://cascades-port.pages.dev) | [Code](demos/cascades) |
 
 ## Repository layout
 
