@@ -45,6 +45,8 @@ pub struct Shader {
     pub vertex_factory: Option<String>,
     pub ty: String,
     pub dxbc: Vec<u8>,
+    /// The whole FShader record (bindings are decoded by `shrec`).
+    pub record: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -131,6 +133,7 @@ fn shader_records(
             vertex_factory: vf.map(|s| s.to_string()),
             ty,
             dxbc: rec[at..at + len].to_vec(),
+            record: rec.to_vec(),
         });
         r.o = skip;
     }
@@ -219,6 +222,7 @@ fn inline_maps(p: &Package, r: &mut Reader) -> Result<Option<ShaderMap>> {
 
 /// One material or material instance, with the package object index of its
 /// parent (for instances) and the parameter overrides it sets.
+#[derive(Clone)]
 pub struct Material {
     pub path: String,
     pub is_instance: bool,

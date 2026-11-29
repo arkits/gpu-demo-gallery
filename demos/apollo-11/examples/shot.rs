@@ -1,0 +1,147 @@
+//! Renders one frame headless and writes the chosen buffer to a PNG.
+//!   cargo run --release --example shot -- CAMERA OUT.png [buffer]
+use apollo_11::gpu::Gpu;
+use apollo_11::render::view::{self, Camera, ViewParams};
+use apollo_11::render::{Renderer, Targets};
+use apollo_11::scene::World;
+use apollo_11::ue::{Assets, PakFile};
+use std::path::Path;
+
+fn main() {
+    env_logger_init();
+    let args: Vec<String> = std::env::args().collect();
+    let cam_name = args.get(1).cloned().unwrap_or("HighlightCamPhoto".into());
+    let out = args.get(2).cloned().unwrap_or("target/shot.png".into());
+    let which = args.get(3).cloned().unwrap_or("C".into());
+    let pak = PakFile::open(Path::new(
+        "data/Lunar/Content/Paks/Lunar-WindowsNoEditor.pak",
+    ))
+    .unwrap();
+    let a = Assets::new(Box::new(pak));
+    let world = World::load(&a).unwrap();
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let gpu = pollster::block_on(Gpu::new(&instance, None)).unwrap();
+    let mut r = Renderer::new(gpu);
+    r.build_scene(&a, &world);
+    for m in r.missing.iter().take(30) {
+        eprintln!("missing: {m}");
+    }
+    eprintln!("{} draws, {} missing", r.draws.len(), r.missing.len());
+    let none = |_: usize, _: &str| None;
+    let ci = world
+        .find(&format!("{cam_name}.CameraComponent"))
+        .expect("camera");
+    let t = world.component_world(ci, &none);
+    let fov = world.objects[ci].f32("FieldOfView").unwrap_or(90.0);
+    eprintln!("camera at {:?} fov {fov}", t.translation);
+    let (w, h) = (1280u32, 720u32);
+    let cam = Camera {
+        location: t.translation,
+        rotation: t.rotation,
+        fov,
+        aspect: w as f32 / h as f32,
+        near: 1.0,
+    };
+    let p = ViewParams {
+        width: w,
+        height: h,
+        buffer_width: w,
+        buffer_height: h,
+        exposure_scale: 1.0,
+        game_time: 0.0,
+        real_time: 0.0,
+        frame: 0,
+        sun_direction: glam::Vec3::Z,
+        sun_color: glam::Vec4::ONE,
+        temporal_jitter: [0.0, 0.0],
+    };
+    let (vub, _) = view::view_uniforms(&cam, &p, None);
+    let view_buf = r.gpu.uniform("view", &vub);
+    let targets = Targets::new(&r.gpu, w, h);
+    let mut enc = r.gpu.device.create_command_encoder(&Default::default());
+    r.base_pass(&mut enc, &targets, &view_buf);
+    let tex = match which.as_str() {
+        "SC" => &targets.scene_color,
+        "A" => &targets.gbuffer[0],
+        "B" => &targets.gbuffer[1],
+        "D" => &targets.gbuffer[3],
+        "E" => &targets.gbuffer[4],
+        _ => &targets.gbuffer[2],
+    };
+    let bpp = if tex.format() == wgpu::TextureFormat::Rgba16Float {
+        8
+    } else {
+        4
+    };
+    let row = (w * bpp).div_ceil(256) * 256;
+    let buf = r.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (row * h) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(h),
+            },
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    r.gpu.queue.submit([enc.finish()]);
+    buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    r.gpu
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let data = buf.slice(..).get_mapped_range().unwrap();
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * row + x * bpp) as usize;
+            if bpp == 8 {
+                for c in 0..4 {
+                    let v =
+                        half::f16::from_le_bytes([data[o + 2 * c], data[o + 2 * c + 1]]).to_f32();
+                    let v = if c == 3 {
+                        1.0
+                    } else {
+                        (v.max(0.0) / (1.0 + v.max(0.0))).powf(1.0 / 2.2)
+                    };
+                    px.push((v * 255.0) as u8);
+                }
+            } else if tex.format() == wgpu::TextureFormat::Rgb10a2Unorm {
+                let v = u32::from_le_bytes(data[o..o + 4].try_into().unwrap());
+                px.extend([
+                    ((v & 1023) >> 2) as u8,
+                    (((v >> 10) & 1023) >> 2) as u8,
+                    (((v >> 20) & 1023) >> 2) as u8,
+                    255,
+                ]);
+            } else {
+                px.extend([data[o], data[o + 1], data[o + 2], 255]);
+            }
+        }
+    }
+    let f = std::fs::File::create(&out).unwrap();
+    let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Eight);
+    e.write_header().unwrap().write_image_data(&px).unwrap();
+    eprintln!("wrote {out}");
+}
+fn env_logger_init() {}

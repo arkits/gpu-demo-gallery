@@ -4,7 +4,10 @@ use apollo_11::ue::{Assets, PakFile};
 use std::path::Path;
 
 fn main() {
-    let pak = PakFile::open(Path::new("data/Lunar/Content/Paks/Lunar-WindowsNoEditor.pak")).unwrap();
+    let pak = PakFile::open(Path::new(
+        "data/Lunar/Content/Paks/Lunar-WindowsNoEditor.pak",
+    ))
+    .unwrap();
     let a = Assets::new(Box::new(pak));
     let w = World::load(&a).unwrap();
     println!("{} objects in {} levels", w.objects.len(), w.levels.len());
@@ -23,8 +26,12 @@ fn main() {
             o.class,
             o.path.split(".PersistentLevel.").nth(1).unwrap_or(""),
             mesh.as_deref().map(|m| m.rsplit('.').next().unwrap()),
-            t.translation.x, t.translation.y, t.translation.z, t.scale.x,
-            o.bool("bVisible"), o.enm("Mobility")
+            t.translation.x,
+            t.translation.y,
+            t.translation.z,
+            t.scale.x,
+            o.bool("bVisible"),
+            o.enm("Mobility")
         );
     }
 }

@@ -4,6 +4,7 @@ pub mod mat;
 pub mod mesh;
 pub mod pak;
 pub mod pkg;
+pub mod shrec;
 pub mod tex;
 
 use std::collections::HashMap;

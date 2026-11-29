@@ -52,7 +52,11 @@ pub struct Transform {
 
 impl Default for Transform {
     fn default() -> Self {
-        Transform { rotation: Quat::IDENTITY, translation: Vec3::ZERO, scale: Vec3::ONE }
+        Transform {
+            rotation: Quat::IDENTITY,
+            translation: Vec3::ZERO,
+            scale: Vec3::ONE,
+        }
     }
 }
 
@@ -127,10 +131,28 @@ pub struct World {
 }
 
 const SKIP: &[&str] = &[
-    "BodySetup", "Polys", "Model", "NavCollision", "Function", "BoolProperty", "ObjectProperty", "FloatProperty",
-    "IntProperty", "StructProperty", "ArrayProperty", "StrProperty", "InterfaceProperty", "NameProperty",
-    "TextProperty", "DelegateProperty", "ByteProperty", "Level", "World", "BlueprintGeneratedClass",
-    "LevelScriptBlueprint", "Blueprint",
+    "BodySetup",
+    "Polys",
+    "Model",
+    "NavCollision",
+    "Function",
+    "BoolProperty",
+    "ObjectProperty",
+    "FloatProperty",
+    "IntProperty",
+    "StructProperty",
+    "ArrayProperty",
+    "StrProperty",
+    "InterfaceProperty",
+    "NameProperty",
+    "TextProperty",
+    "DelegateProperty",
+    "ByteProperty",
+    "Level",
+    "World",
+    "BlueprintGeneratedClass",
+    "LevelScriptBlueprint",
+    "Blueprint",
 ];
 
 impl World {
@@ -139,19 +161,32 @@ impl World {
         let mut names = vec!["/Game/Lunar_final".to_string()];
         for e in &main.exports {
             if main.class_name(e) == "LevelStreamingAlwaysLoaded" {
-                let i = main.exports.iter().position(|x| std::ptr::eq(x, e)).unwrap() as i32 + 1;
+                let i = main
+                    .exports
+                    .iter()
+                    .position(|x| std::ptr::eq(x, e))
+                    .unwrap() as i32
+                    + 1;
                 let (p, _) = main.read_props(i)?;
                 if let Some(Value::Name(n)) = p.get("PackageName") {
                     names.push(n.clone());
                 }
             }
         }
-        let mut w = World { levels: Vec::new(), objects: Vec::new(), by_index: HashMap::new(), by_path: HashMap::new() };
+        let mut w = World {
+            levels: Vec::new(),
+            objects: Vec::new(),
+            by_index: HashMap::new(),
+            by_path: HashMap::new(),
+        };
         let mut arch = Archetypes::default();
         for n in &names {
             let package = assets.package(n)?;
             let li = w.levels.len();
-            w.levels.push(Level { package: package.clone(), name: n.clone() });
+            w.levels.push(Level {
+                package: package.clone(),
+                name: n.clone(),
+            });
             let p = &*package;
             for (k, e) in p.exports.iter().enumerate() {
                 let i = k as i32 + 1;
@@ -201,7 +236,9 @@ impl World {
     }
 
     pub fn find(&self, path_suffix: &str) -> Option<usize> {
-        self.objects.iter().position(|o| o.path.ends_with(path_suffix))
+        self.objects
+            .iter()
+            .position(|o| o.path.ends_with(path_suffix))
     }
 
     pub fn obj_ref(&self, from: usize, v: &Value) -> Option<usize> {
@@ -219,7 +256,15 @@ impl World {
             return None;
         }
         let p = &self.levels[self.objects[from].level].package;
-        Some(if i < 0 { p.obj_path(i) } else { format!("{}.{}", self.levels[self.objects[from].level].name, p.obj_path(i)) })
+        Some(if i < 0 {
+            p.obj_path(i)
+        } else {
+            format!(
+                "{}.{}",
+                self.levels[self.objects[from].level].name,
+                p.obj_path(i)
+            )
+        })
     }
 
     pub fn relative(&self, o: usize) -> Transform {
@@ -233,7 +278,11 @@ impl World {
 
     /// World transform of a scene component (attachment chain; sockets are
     /// resolved by the caller through `socket`).
-    pub fn component_world(&self, o: usize, socket: &dyn Fn(usize, &str) -> Option<Transform>) -> Transform {
+    pub fn component_world(
+        &self,
+        o: usize,
+        socket: &dyn Fn(usize, &str) -> Option<Transform>,
+    ) -> Transform {
         let rel = self.relative(o);
         let ob = &self.objects[o];
         let parent = ob.get("AttachParent").and_then(|v| self.obj_ref(o, v));
@@ -262,7 +311,9 @@ impl World {
 
     /// Root component of an actor.
     pub fn root(&self, actor: usize) -> Option<usize> {
-        self.objects[actor].get("RootComponent").and_then(|v| self.obj_ref(actor, v))
+        self.objects[actor]
+            .get("RootComponent")
+            .and_then(|v| self.obj_ref(actor, v))
     }
 
     pub fn components(&self, actor: usize) -> impl Iterator<Item = usize> + '_ {
@@ -287,7 +338,13 @@ impl Archetypes {
         Some((pkg, name))
     }
 
-    fn defaults(&mut self, assets: &Assets, pkg: &str, class: &str, sub: Option<&str>) -> Vec<Rc<Props>> {
+    fn defaults(
+        &mut self,
+        assets: &Assets,
+        pkg: &str,
+        class: &str,
+        sub: Option<&str>,
+    ) -> Vec<Rc<Props>> {
         let key = (format!("{pkg}.{class}"), sub.unwrap_or("").to_string());
         if let Some(v) = self.cache.get(&key) {
             return v.clone();
@@ -329,7 +386,13 @@ impl Archetypes {
         }
     }
 
-    fn component(&mut self, assets: &Assets, p: &Package, owner_class: i32, name: &str) -> Vec<Rc<Props>> {
+    fn component(
+        &mut self,
+        assets: &Assets,
+        p: &Package,
+        owner_class: i32,
+        name: &str,
+    ) -> Vec<Rc<Props>> {
         match Self::class_of(p, owner_class) {
             Some((pkg, cls)) => self.defaults(assets, &pkg, &cls, Some(name)),
             None => Vec::new(),
