@@ -208,7 +208,7 @@ impl ShadowTargets {
         ShadowTargets {
             size,
             depth: mk("ShadowDepthZ", SHADOW_DEPTH, u),
-            copy: mk("ShadowDepthTexture", SCENE_DEPTH, u),
+            copy: mk("ShadowDepthTexture", SCENE_DEPTH, u | wgpu::TextureUsages::COPY_SRC),
         }
     }
 }
@@ -256,23 +256,46 @@ impl Renderer {
             ("bClampToNearPlane", vec![1.0]),
         ];
         let mut items = Vec::new();
+        let world_to_shadow = c.subject_and_receiver * Mat4::from_translation(c.pre_shadow_translation);
         for d in 0..self.draws.len() {
-            if !self.draws[d].cast_shadow {
+            if !self.draws[d].cast_shadow || !self.draws[d].visible(world_to_shadow, false) {
                 continue;
             }
             let mat = self.draws[d].material;
-            let Some(prog) = self.material_program(
-                mat,
-                "FLocalVertexFactory",
-                "TShadowDepthVSVertexShadowDepth_OutputDepthtrue",
-                None,
-            ) else {
+            const VF: &str = "FLocalVertexFactory";
+            let tessellated = self.is_tess(mat, VF, "TShadowDepthHSVertexShadowDepth_OutputDepthtrue");
+            let prog = if tessellated {
+                self.material_tess_program(
+                    mat,
+                    VF,
+                    [
+                        "TShadowDepthVSVertexShadowDepth_OutputDepthtrue",
+                        "TShadowDepthHSVertexShadowDepth_OutputDepthtrue",
+                        "TShadowDepthDSVertexShadowDepth_OutputDepthtrue",
+                        "",
+                    ],
+                )
+            } else {
+                self.material_program(mat, VF, "TShadowDepthVSVertexShadowDepth_OutputDepthtrue", None)
+            };
+            let Some(prog) = prog else {
                 continue;
+            };
+            if tessellated && std::env::var_os("APOLLO_NO_TESS_SHADOW").is_some() {
+                continue;
+            }
+            let tslot = if tessellated {
+                match self.record_tess(enc, &prog, d, view, &consts) {
+                    Some(t) => Some(t),
+                    None => continue,
+                }
+            } else {
+                None
             };
             let dr = &self.draws[d];
             let base = &self.gpu_materials[mat].instance.base;
             let key = PipeKey {
-                vertex: Self::vertex_layout_pub(&dr.mesh.mesh, dr.mesh.colors.is_some()),
+                vertex: if tessellated { Vec::new() } else { Self::vertex_layout_pub(&dr.mesh.mesh, dr.mesh.colors.is_some()) },
                 colors: vec![],
                 depth: Some(SHADOW_DEPTH),
                 states: States {
@@ -288,8 +311,12 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
             };
             let pipe = prog.pipeline(&self.gpu, &key);
-            let groups = self.bind_groups_with(&prog, mat, view, &dr.primitive, &consts);
-            items.push((d, pipe, groups));
+            let mut groups = self.bind_groups_with(&prog, mat, view, &dr.primitive, &consts);
+            let slot = tslot.map(|(slot, g)| {
+                groups.push(g);
+                slot
+            });
+            items.push((d, pipe, groups, slot));
         }
         let dv = st.depth.create_view(&Default::default());
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -309,12 +336,18 @@ impl Renderer {
         });
         let b = SHADOW_BORDER as f32;
         pass.set_viewport(b, b, c.resolution as f32, c.resolution as f32, 0.0, 1.0);
-        for (d, pipe, groups) in &items {
+        for (d, pipe, groups, slot) in &items {
             let dr = &self.draws[*d];
             let s = &dr.mesh.mesh.sections[dr.section];
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, &groups[0], &[]);
             pass.set_bind_group(1, &groups[1], &[]);
+            if let Some(slot) = slot {
+                pass.set_bind_group(2, &groups[2], &[]);
+                pass.set_index_buffer(self.tess.index_buffer().slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed_indirect(self.tess.indirect_buffer(), *slot as u64 * 20);
+                continue;
+            }
             pass.set_vertex_buffer(0, dr.mesh.positions.slice(..));
             pass.set_vertex_buffer(1, dr.mesh.vertices.slice(..));
             pass.set_vertex_buffer(

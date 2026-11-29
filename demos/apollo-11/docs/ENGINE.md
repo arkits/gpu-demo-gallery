@@ -73,6 +73,17 @@ functions and tables in `Lunar.exe` (64-bit), as its decompilation labels them. 
    (`FilmPostSetConstants`, 0x1056b50), grain and vignette and writes gamma-encoded
    colour.
 
+## Tessellation
+
+Materials with displacement are cooked with tessellated shaders only (the plain
+vertex shader type exists, but writes hull-shader control points). FLocalVertexFactory
+draws them as 12-control-point patches through the mesh's PN-AEN adjacency index
+buffer; the hull shader has a control-point phase (three output control points with
+dominant-edge and dominant-vertex data) and fork phases for the tri-domain factors,
+`fractional_odd` partitioning, `triangle_cw` output, maximum factor 64. The domain
+shader displaces along the normal by the material's displacement texture. Shadow
+depths use the TShadowDepthVS/HS/DS counterparts.
+
 ## Sequence
 
 `MatineeActor_1` plays on level load: 52 seconds, a director track cutting between

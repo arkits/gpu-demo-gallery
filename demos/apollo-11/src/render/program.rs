@@ -211,11 +211,32 @@ pub struct PipeKey {
 
 pub struct Program {
     pub label: String,
+    /// the vertex stage: the VS, or for a tessellated program the DS
     pub vs: Stage,
     pub ps: Option<Stage>,
     pub layout: wgpu::PipelineLayout,
     pub groups: Vec<wgpu::BindGroupLayout>,
     pipelines: RefCell<HashMap<PipeKey, wgpu::RenderPipeline>>,
+    pub tess: Option<TessStages>,
+}
+
+/// The compute stages of a tessellated program (see `tess`).
+pub struct TessStages {
+    pub link: Link,
+    pub vs_buf: Stage,
+    pub hs: Stage,
+    pub vs_pipe: wgpu::ComputePipeline,
+    pub hs_pipe: wgpu::ComputePipeline,
+    /// group 0 layouts of the VS and HS
+    pub g0_vs: wgpu::BindGroupLayout,
+    pub g0_hs: wgpu::BindGroupLayout,
+}
+
+fn sig_layout(sig: &[dxbc::SigElem]) -> wgsl::CpLayout {
+    wgsl::CpLayout {
+        elems: sig.iter().map(|e| (e.name.to_ascii_uppercase(), e.index, e.reg, e.mask.trailing_zeros())).collect(),
+        regs: sig.iter().map(|e| e.reg + 1).max().unwrap_or(0),
+    }
 }
 
 impl Program {
@@ -260,6 +281,81 @@ impl Program {
             layout,
             groups: vec![g0, g1],
             pipelines: Default::default(),
+            tess: None,
+        })
+    }
+
+    /// A tessellated program: VS (run as compute), HS, DS, PS.
+    pub fn new_tess(
+        gpu: &Gpu,
+        label: &str,
+        layouts: &super::tess::Layouts,
+        vs: &[u8],
+        hs: &[u8],
+        ds: &[u8],
+        ps: Option<&[u8]>,
+    ) -> Result<Program, String> {
+        let p = |b: &[u8], what: &str| dxbc::parse(b).map_err(|e| format!("{label} {what}: {e}"));
+        let (vsh, hsh, dsh) = (p(vs, "vs")?, p(hs, "hs")?, p(ds, "ds")?);
+        let psh = match ps {
+            Some(b) => Some(p(b, "ps")?),
+            None => None,
+        };
+        let (in_cps, out_cps) = wgsl::hs_counts(&hsh);
+        let has_cp_phase = hsh.ins.iter().any(|i| i.op == dxbc::op::HS_CONTROL_POINT_PHASE);
+        let link = Link {
+            varyings: psh.as_ref().map(wgsl::fragment_varyings).unwrap_or_default(),
+            cp: wgsl::cp_layout(&vsh),
+            pc: wgsl::pc_layout(&hsh),
+            hcp: if has_cp_phase { sig_layout(&hsh.osgn) } else { Default::default() },
+            in_cps,
+            out_cps,
+        };
+        let vs_buf = stage(gpu, label, vs, &vsh, Mode::VertexToBuffer, &link)?;
+        let hs = stage(gpu, label, hs, &hsh, Mode::Hull, &link)?;
+        let ds = stage(gpu, label, ds, &dsh, Mode::Domain, &link)?;
+        let ps = match (&psh, ps) {
+            (Some(sh), Some(b)) => Some(stage(gpu, label, b, sh, Mode::Fragment, &link)?),
+            _ => None,
+        };
+        let bgl = |l: &str, s: Option<&Stage>, vis| {
+            gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(l), entries: &entries(s, vis) })
+        };
+        let g0 = bgl("ds", Some(&ds), wgpu::ShaderStages::VERTEX);
+        let g1 = bgl("ps", ps.as_ref(), wgpu::ShaderStages::FRAGMENT);
+        let g0_vs = bgl("vs", Some(&vs_buf), wgpu::ShaderStages::COMPUTE);
+        let g0_hs = bgl("hs", Some(&hs), wgpu::ShaderStages::COMPUTE);
+        let empty = bgl("empty", None, wgpu::ShaderStages::COMPUTE);
+        let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(&g0), Some(&g1), Some(&layouts.ds)],
+            immediate_size: 0,
+        });
+        let compute = |st: &Stage, g0: &wgpu::BindGroupLayout, g2: &wgpu::BindGroupLayout| {
+            let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(g0), Some(&empty), Some(g2)],
+                immediate_size: 0,
+            });
+            gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pl),
+                module: &st.module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let vs_pipe = compute(&vs_buf, &g0_vs, &layouts.vs);
+        let hs_pipe = compute(&hs, &g0_hs, &layouts.hs);
+        Ok(Program {
+            label: label.to_string(),
+            vs: ds,
+            ps,
+            layout,
+            groups: vec![g0, g1],
+            pipelines: Default::default(),
+            tess: Some(TessStages { link, vs_buf, hs, vs_pipe, hs_pipe, g0_vs, g0_hs }),
         })
     }
 

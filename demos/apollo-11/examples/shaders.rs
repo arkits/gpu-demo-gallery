@@ -67,7 +67,26 @@ fn main() {
                     if matches!(sh.prog, dxbc::Prog::Gs) {
                         return Err("geometry shader".into());
                     }
+                    // control points as the HS reads and writes them
+                    let sig_layout = |sig: &[dxbc::SigElem]| wgsl::CpLayout {
+                        elems: sig.iter().map(|e| (e.name.to_ascii_uppercase(), e.index, e.reg, e.mask.trailing_zeros())).collect(),
+                        regs: sig.iter().map(|e| e.reg + 1).max().unwrap_or(0),
+                    };
+                    let (cp, hcp, in_cps, out_cps) = match md {
+                        wgsl::Mode::Hull => {
+                            let (i, o) = wgsl::hs_counts(&sh);
+                            (sig_layout(&sh.isgn), sig_layout(&sh.osgn), i, o)
+                        }
+                        wgsl::Mode::Domain => (Default::default(), sig_layout(&sh.isgn), 12, 3),
+                        _ => Default::default(),
+                    };
+                    let pc = if matches!(md, wgsl::Mode::Hull | wgsl::Mode::Domain) { wgsl::pc_layout(&sh) } else { Default::default() };
                     let link = wgsl::Link {
+                        cp,
+                        hcp,
+                        pc,
+                        in_cps,
+                        out_cps,
                         varyings: if md == wgsl::Mode::Vertex || md == wgsl::Mode::Domain {
                             sh.osgn
                                 .iter()

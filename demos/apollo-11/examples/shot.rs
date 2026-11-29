@@ -49,6 +49,12 @@ fn main() {
     e.set_color(png::ColorType::Rgba);
     e.set_depth(png::BitDepth::Eight);
     e.write_header().unwrap().write_image_data(&px).unwrap();
+    if std::env::var_os("APOLLO_TESS_DEBUG").is_some() {
+        eprintln!("tess counters (points, indices, overflowed patches): {:?}", demo.frame.r.tess.read_counters(&demo.frame.r.gpu));
+    }
+    if demo.frame.r.tess.overflowed {
+        eprintln!("tessellation buffers overflowed");
+    }
     if !demo.frame.missing.is_empty() {
         eprintln!("missing: {:?}", demo.frame.missing);
     }

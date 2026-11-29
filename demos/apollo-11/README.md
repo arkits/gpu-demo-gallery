@@ -17,6 +17,11 @@ follows `FDeferredShadingSceneRenderer::Render` for this content: G-buffer base 
 cascaded shadow maps for the sun with the engine's split, texel-snapping and depth-bias
 rules, the deferred light pass, the colour-grading LUT blend and the tonemapper with
 the level's post-process volumes (film curve, vignette, grain, the lunar LUT).
+Tessellated materials (the lander's foil, the suits) run their hull and domain
+shaders too: WebGPU has no tessellation stage, so the vertex and hull shaders run as
+compute passes and D3D11's fixed-function tessellator is reimplemented in a compute
+shader (from the [Stone Giant](../stone-giant) port), with UE4's 12-control-point
+PN-AEN patches.
 
 Play it: https://apollo-11-port.pages.dev
 
@@ -39,15 +44,14 @@ Not ported yet, so frames differ from the original:
 
 - VXGI (the bounce light that is the demo's subject), and the light propagation
   volumes the device profile also turns on. The scene is lit by the sun alone.
-- Tessellation. Materials cooked only with tessellation (the lander's displaced foil
-  on the descent stage, among others) have no plain vertex shader, so those surfaces
-  draw dark or wrong for now; the lander looks broken apart in close shots.
 - Bloom, temporal anti-aliasing, screen-space reflections, eye adaptation (exposure is
   fixed), depth of field, lens flares, chromatic fringe.
 - The interface and everything the Blueprints drive: illumination modes, the Neil
   Armstrong toggle, the inspection camera and highlight shots, the easter egg level.
   The Blueprints are Kismet bytecode; the port does not yet run it.
 - Bootprint decals, instanced foliage rocks, the sky sphere's stars, sound.
+- The easter egg's aliens and monolith stay hidden, as their Blueprints' BeginPlay
+  leaves them until the egg is found.
 
 The camera sequence (MatineeActor_1: director cuts, move tracks with UE4's auto-clamped
 curve tangents, fades) runs as in the original; cameras keep their class default 90°

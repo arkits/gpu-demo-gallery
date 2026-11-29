@@ -62,7 +62,7 @@ pub struct Frame {
     pub post: Post,
     pub targets: Targets,
     lt: LightTargets,
-    st: ShadowTargets,
+    pub st: ShadowTargets,
     point: wgpu::Sampler,
     white: wgpu::TextureView,
     view_buf: wgpu::Buffer,
@@ -161,8 +161,10 @@ impl Frame {
         let (vub, vm) = view::view_uniforms(cam, &p, None);
         self.r.gpu.queue.write_buffer(&self.view_buf, 0, &vub);
         let mut enc = self.r.gpu.device.create_command_encoder(&Default::default());
+        self.r.tess.reset(&self.r.gpu);
         let view_buf = self.view_buf.clone();
-        self.r.base_pass(&mut enc, &self.targets, &view_buf);
+        let world_to_clip = vm.translated_world_to_clip * glam::Mat4::from_translation(vm.pre_view_translation);
+        self.r.base_pass(&mut enc, &self.targets, &view_buf, world_to_clip);
         self.depth_copy.run(&self.r.gpu, &mut enc, &self.targets.depth, &self.lt.scene_depth);
         lighting::clear_attenuation(&mut enc, &self.lt);
         let mut missing = std::mem::take(&mut self.missing);
@@ -172,7 +174,11 @@ impl Frame {
             let cascades = shadows::cascades(&sun.csm, &vf, sun.direction, self.st.size);
             let inv = vm.translated_world_to_clip.inverse();
             let sharpen = sun.shadow_sharpen;
-            for c in &cascades {
+            let stop: Option<usize> = std::env::var("APOLLO_STOP_CASCADE").ok().and_then(|v| v.parse().ok());
+            for (ci, c) in cascades.iter().enumerate() {
+                if stop.is_some_and(|k| ci > k) {
+                    break;
+                }
                 self.r.shadow_depth(&mut enc, &self.st, c, &view_buf, vm.pre_view_translation);
                 shadows::copy_depth(&self.r.gpu, &mut enc, &self.depth_copy, &self.st);
                 shadows::project(&self.r.gpu, &mut enc, &self.mark, &self.shadow_proj, &self.dummies, &self.targets, &self.lt, &self.st, c, &view_buf, vm.proj, inv, vm.pre_view_translation, sharpen, &self.point, &mut missing);
@@ -202,6 +208,7 @@ impl Frame {
         self.post.set_exposure(&self.r.gpu, self.exposure);
         let scv = self.targets.scene_color.create_view(&Default::default());
         self.post.tonemap(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, None, (w, h), out, out_format, origin, self.frame, &mut missing);
+        self.r.tess.upload(&self.r.gpu);
         self.r.gpu.queue.submit([enc.finish()]);
         missing.sort();
         missing.dedup();

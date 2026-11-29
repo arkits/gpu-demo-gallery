@@ -48,5 +48,6 @@ try {
 } catch (e) {
   check(false, e.message);
 }
-await browser.close();
+// Closing Chrome with a live WebGPU device can hang: give it a moment.
+await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]);
 process.exit(problems.length ? 1 : 0);

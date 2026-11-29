@@ -8,8 +8,9 @@
 //! - VS → `@vertex` with real vertex attributes, or `@compute` writing its output
 //!   registers to a storage buffer (control points for tessellation), fetching
 //!   the vertex with a per-mesh layout table.
-//! - HS (fork phase only, as all of this demo's) → `@compute`, one invocation per
-//!   patch, writing the patch constants.
+//! - HS → `@compute`, one invocation per patch: the control-point phase once per
+//!   output control point (written to a buffer for the DS), then the fork phases
+//!   per instance and join phases, writing the patch constants.
 //! - DS → `@vertex` over the tessellator's domain points.
 //! - PS → `@fragment`; CS → `@compute`.
 //!
@@ -62,6 +63,11 @@ pub struct Link {
     pub varyings: Vec<Varying>,
     pub cp: CpLayout,
     pub pc: PcLayout,
+    /// The HS's output control points (its output signature), for the DS.
+    pub hcp: CpLayout,
+    /// HS input and output control points per patch.
+    pub in_cps: u32,
+    pub out_cps: u32,
 }
 
 /// What the generated module binds, for building bind groups.
@@ -237,10 +243,16 @@ impl<'a> Ctx<'a> {
                 let i = self.index(o, 0);
                 format!("bitcast<vec4<f32>>(icb[{i}])")
             }
-            ot::INPUT_CONTROL_POINT | ot::OUTPUT_CONTROL_POINT => {
+            ot::INPUT_CONTROL_POINT => {
                 let a = self.index(o, 0);
                 let b = self.index(o, 1);
                 format!("cp(u32({a}), {b}u)")
+            }
+            ot::OUTPUT_CONTROL_POINT => {
+                // the HS's own output control points, read by its fork phases
+                let a = self.index(o, 0);
+                let b = self.index(o, 1);
+                format!("ocpv[u32({a}) * HCP + u32({b})]")
             }
             ot::INPUT_PATCH_CONSTANT => {
                 let i = self.index(o, 0);
@@ -248,8 +260,8 @@ impl<'a> Ctx<'a> {
             }
             ot::INPUT_DOMAIN_POINT => "vDomain".into(),
             ot::INPUT_PRIMITIVEID => "bitcast<vec4<f32>>(vec4<u32>(vPrim))".into(),
-            ot::INPUT_FORK_INSTANCE_ID => "vec4<f32>(0.0)".into(),
-            ot::OUTPUT_CONTROL_POINT_ID => "vec4<f32>(0.0)".into(),
+            ot::INPUT_FORK_INSTANCE_ID => "bitcast<vec4<f32>>(vec4<u32>(vFork))".into(),
+            ot::OUTPUT_CONTROL_POINT_ID => "bitcast<vec4<f32>>(vec4<u32>(vOcp))".into(),
             ot::INPUT_THREAD_ID => "bitcast<vec4<f32>>(vec4<u32>(vThreadID, 0u))".into(),
             ot::INPUT_THREAD_GROUP_ID => "bitcast<vec4<f32>>(vec4<u32>(vGroupID, 0u))".into(),
             ot::INPUT_THREAD_ID_IN_GROUP => "bitcast<vec4<f32>>(vec4<u32>(vLocalID, 0u))".into(),
@@ -342,8 +354,16 @@ impl<'a> Ctx<'a> {
             ot::TEMP => format!("r{}", d.reg()),
             ot::OUTPUT => {
                 if d.idx.first().is_some_and(|i| i.rel.is_some()) {
+                    // indexed output (dcl_index_range): a switch over the registers
                     let i = self.index(d, 0);
-                    format!("vout[{i}]")
+                    let m = if d.ncomp == 1 { 1 } else { d.mask };
+                    self.line(&format!("{{ let t = {v}; switch {i} {{ /*orel*/"));
+                    for r in 0..32 {
+                        let comps: Vec<String> = mask_comps(m).into_iter().map(|c| format!("o{r}.{} = t.{};", C[c], C[c])).collect();
+                        self.line(&format!("  case {r}: {{ {} }}", comps.join(" ")));
+                    }
+                    self.line("  default: {} } }");
+                    return;
                 } else {
                     format!("o{}", d.reg())
                 }
@@ -1016,6 +1036,12 @@ pub fn cp_layout(vs: &Shader) -> CpLayout {
     CpLayout { elems, regs }
 }
 
+/// Input and output control points per patch a HS declares.
+pub fn hs_counts(hs: &Shader) -> (u32, u32) {
+    let get = |opc| hs.ins.iter().find(|i| i.op == opc).map_or(3, |i| i.ctrl & 0x3f);
+    (get(op::DCL_INPUT_CONTROL_POINT_COUNT), get(op::DCL_OUTPUT_CONTROL_POINT_COUNT))
+}
+
 pub fn pc_layout(hs: &Shader) -> PcLayout {
     let regs = hs.pcsg.iter().map(|e| e.reg + 1).max().unwrap_or(0);
     let elems = hs
@@ -1068,11 +1094,14 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
     let mut rf = Reflect::default();
     let mut cbs = BTreeMap::new();
     let mut samplers = Vec::new();
-    let mut in_fork = false;
+    // Hull shader phases: (kind 0 control point / 1 fork / 2 join, instances, body).
+    let mut phases: Vec<(u32, u32, Vec<Instr>)> = Vec::new();
     let mut body = Vec::new();
     for ins in &sh.ins {
         match ins.op {
-            op::DCL_TEMPS => cx.temps = ins.extra.first().copied().unwrap_or(0),
+            op::DCL_TEMPS => {
+                cx.temps = cx.temps.max(ins.extra.first().copied().unwrap_or(0))
+            }
             op::DCL_INDEXABLE_TEMP => {
                 if let [r, n, _] = ins.extra[..] {
                     cx.indexable.insert(r, n);
@@ -1137,9 +1166,21 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                     rf.writes_depth = true;
                 }
             }
-            op::HS_FORK_PHASE => in_fork = true,
-            op::HS_CONTROL_POINT_PHASE | op::HS_JOIN_PHASE => {
-                return Err("hull shader with control point or join phase".into());
+            op::HS_CONTROL_POINT_PHASE | op::HS_FORK_PHASE | op::HS_JOIN_PHASE => {
+                if let Some(ph) = phases.last_mut() {
+                    ph.2 = std::mem::take(&mut body);
+                }
+                let kind = match ins.op {
+                    op::HS_CONTROL_POINT_PHASE => 0,
+                    op::HS_FORK_PHASE => 1,
+                    _ => 2,
+                };
+                phases.push((kind, 1, Vec::new()));
+            }
+            op::DCL_HS_FORK_PHASE_INSTANCE_COUNT | op::DCL_HS_JOIN_PHASE_INSTANCE_COUNT => {
+                if let Some(ph) = phases.last_mut() {
+                    ph.1 = ins.extra.first().copied().unwrap_or(1);
+                }
             }
             op::CUSTOMDATA if !ins.icb.is_empty() => cx.icb = ins.icb.clone(),
             o if o < op::DCL_RESOURCE
@@ -1154,11 +1195,21 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             _ => {}
         }
     }
-    if sh.prog == Prog::Hs && !in_fork {
+    if let Some(ph) = phases.last_mut() {
+        ph.2 = std::mem::take(&mut body);
+    }
+    if sh.prog == Prog::Hs && !phases.iter().any(|p| p.0 == 1) {
         return Err("hull shader without fork phase".into());
     }
 
-    // Body.
+    // Body (or one function per hull shader phase).
+    let mut phase_code = Vec::new();
+    for ph in &phases {
+        for ins in &ph.2 {
+            cx.instr(ins);
+        }
+        phase_code.push(std::mem::take(&mut cx.out));
+    }
     for ins in &body {
         cx.instr(ins);
     }
@@ -1247,7 +1298,8 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         writeln!(w, "const icb = array<vec4<u32>, {n}>({});", vals.join(", ")).unwrap();
     }
     let max_in = cx.inputs.keys().max().map_or(0, |m| m + 1);
-    let max_out = cx.outputs.keys().max().map_or(0, |m| m + 1).max(
+    let rel_out = code.contains("/*orel*/") || phase_code.iter().any(|c| c.contains("/*orel*/"));
+    let max_out = cx.outputs.keys().max().map_or(0, |m| m + 1).max(if rel_out { 32 } else { 0 }).max(
         sh.osgn
             .iter()
             .filter(|e| !e.name.eq_ignore_ascii_case("SV_DEPTH"))
@@ -1293,13 +1345,33 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             )
             .unwrap();
             w.push_str("var<private> patch_id: u32;\nvar<private> patch_base: u32;\n");
-            // cp(i, reg): this stage's input control-point register, from the VS outputs.
-            w.push_str("fn cp(i: u32, reg: u32) -> vec4<f32> {\n  let vtx = patch_index.d[patch_base + i];\n  var r = vec4<f32>(0.0);\n");
+            let hcp = link.hcp.regs.max(1);
+            let out_cps = link.out_cps.max(1);
+            // HS output control points: written by the HS, read by the DS.
+            let hs_cp = link.hcp.regs > 0;
+            if hs_cp {
+                let acc = if mode == Mode::Hull { "read_write" } else { "read" };
+                writeln!(w, "@group({tg}) @binding(4) var<storage, {acc}> hs_cp: Vec4s;").unwrap();
+                writeln!(w, "const HCP: u32 = {hcp}u;\nconst OUT_CPS: u32 = {out_cps}u;").unwrap();
+            }
+            if mode == Mode::Hull {
+                writeln!(w, "var<private> vFork: u32;\nvar<private> vOcp: u32;\nvar<private> ocpv: array<vec4<f32>, {}>;", out_cps * hcp).unwrap();
+            }
+            // cp(i, reg): this stage's input control-point register: for the HS
+            // the VS outputs, for the DS the HS's output control points.
+            let from_hs = mode == Mode::Domain && hs_cp;
+            if from_hs {
+                w.push_str("fn cp(i: u32, reg: u32) -> vec4<f32> {\n  let base = (pc_local * OUT_CPS + i) * HCP;\n  var r = vec4<f32>(0.0);\n");
+            } else {
+                let rebase = if mode == Mode::Hull { " - hs.vfirst" } else { "" };
+                writeln!(w, "fn cp(i: u32, reg: u32) -> vec4<f32> {{\n  let vtx = patch_index.d[patch_base + i]{rebase};\n  var r = vec4<f32>(0.0);").unwrap();
+            }
+            let src_layout = if from_hs { &link.hcp } else { cp };
             let sig = &sh.isgn;
             let mut regs: BTreeMap<u32, Vec<(usize, u32, u32)>> = BTreeMap::new();
             for e in sig {
                 let k = key(e);
-                if let Some(src) = cp.elems.iter().find(|s| s.0 == k.0 && s.1 == k.1) {
+                if let Some(src) = src_layout.elems.iter().find(|s| s.0 == k.0 && s.1 == k.1) {
                     for (n, c) in mask_comps(e.mask).into_iter().enumerate() {
                         regs.entry(e.reg)
                             .or_default()
@@ -1311,12 +1383,16 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             for (reg, comps) in &regs {
                 write!(w, "    case {reg}u: {{").unwrap();
                 for (c, sreg, sc) in comps {
-                    write!(
-                        w,
-                        " r.{} = vsout.d[vtx * {stride}u + {sreg}u].{};",
-                        C[*c], C[*sc as usize]
-                    )
-                    .unwrap();
+                    if from_hs {
+                        write!(w, " r.{} = hs_cp.d[base + {sreg}u].{};", C[*c], C[*sc as usize]).unwrap();
+                    } else {
+                        write!(
+                            w,
+                            " r.{} = vsout.d[vtx * {stride}u + {sreg}u].{};",
+                            C[*c], C[*sc as usize]
+                        )
+                        .unwrap();
+                    }
                 }
                 w.push_str(" }\n");
             }
@@ -1330,7 +1406,7 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                 .unwrap();
                 writeln!(
                     w,
-                    "struct HsParams {{ patches: u32, first: u32, pad0: u32, pad1: u32 }}"
+                    "struct HsParams {{ patches: u32, first: u32, vfirst: u32, pad1: u32 }}"
                 )
                 .unwrap();
                 writeln!(w, "@group({tg}) @binding(3) var<uniform> hs: HsParams;").unwrap();
@@ -1398,16 +1474,23 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         _ => {}
     }
 
-    // Body function.
-    w.push_str("\nfn body() {\n");
-    for r in 0..cx.temps {
-        writeln!(w, "  var r{r}: vec4<f32>;").unwrap();
+    // Body function(s).
+    let mut fns = vec![("body".to_string(), code)];
+    if !phase_code.is_empty() {
+        fns = phase_code.into_iter().enumerate().map(|(k, c)| (format!("phase{k}"), c)).collect();
     }
-    for (r, n) in &cx.indexable {
-        writeln!(w, "  var x{r}: array<vec4<f32>, {n}>;").unwrap();
+    for (name, code) in &fns {
+        writeln!(w, "\nfn {name}() {{").unwrap();
+        for r in 0..cx.temps {
+            writeln!(w, "  var r{r}: vec4<f32>;").unwrap();
+        }
+        for (r, n) in &cx.indexable {
+            writeln!(w, "  var x{r}: array<vec4<f32>, {n}>;").unwrap();
+        }
+        w.push_str(code);
+        w.push_str("}\n");
     }
-    w.push_str(&code);
-    w.push_str("}\n\n");
+    w.push('\n');
 
     // Entry point.
     match mode {
@@ -1502,7 +1585,8 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         Mode::VertexToBuffer => {
             let stride = link.cp.regs.max(1);
             w.push_str("@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n");
-            w.push_str("  let vtx = gid.x;\n  if vtx >= fetch.count { return; }\n");
+            // the vertices a section's patches read: fetch.pad is the first
+            w.push_str("  if gid.x >= fetch.count { return; }\n  let vtx = gid.x + fetch.pad;\n");
             for &reg in cx.inputs.keys() {
                 if let Some(&sv) = cx.sv_inputs.get(&reg) {
                     let v = if sv == 6 { "vtx" } else { "0u" };
@@ -1522,16 +1606,36 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             }
             w.push_str("  body();\n");
             for r in 0..max_out {
-                writeln!(w, "  vsout.d[vtx * {stride}u + {r}u] = o{r};").unwrap();
+                writeln!(w, "  vsout.d[gid.x * {stride}u + {r}u] = o{r};").unwrap();
             }
             w.push_str("}\n");
         }
         Mode::Hull => {
             w.push_str("@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n");
-            w.push_str("  if gid.x >= hs.patches { return; }\n  patch_id = hs.first + gid.x;\n  patch_base = patch_id * 3u;\n  vPrim = patch_id;\n");
-            w.push_str("  body();\n");
-            if std::env::var_os("STONE_GIANT_HSTEST").is_some() {
-                w.push_str("  o0 = vec4<f32>(5.0, f32(hs.patches), f32(hs.first), 7.0);\n");
+            let in_cps = link.in_cps.max(1);
+            writeln!(w, "  if gid.x >= hs.patches {{ return; }}\n  patch_id = hs.first + gid.x;\n  patch_base = patch_id * {in_cps}u;\n  vPrim = patch_id;").unwrap();
+            let zero = |w: &mut String| {
+                for r in 0..max_out {
+                    writeln!(w, "  o{r} = vec4<f32>(0.0);").unwrap();
+                }
+            };
+            let hcp = link.hcp.regs;
+            for (k, ph) in phases.iter().enumerate() {
+                match ph.0 {
+                    0 => {
+                        writeln!(w, "  for (var j = 0u; j < OUT_CPS; j++) {{\n    vOcp = j;").unwrap();
+                        zero(&mut w);
+                        writeln!(w, "    phase{k}();").unwrap();
+                        for r in 0..hcp.min(max_out) {
+                            writeln!(w, "    ocpv[j * HCP + {r}u] = o{r};\n    hs_cp.d[(gid.x * OUT_CPS + j) * HCP + {r}u] = o{r};").unwrap();
+                        }
+                        w.push_str("  }\n");
+                        zero(&mut w);
+                    }
+                    _ => {
+                        writeln!(w, "  for (var f = 0u; f < {}u; f++) {{ vFork = f; phase{k}(); }}", ph.1.max(1)).unwrap();
+                    }
+                }
             }
             for r in 0..link.pc.regs {
                 if r < max_out {
@@ -1666,6 +1770,7 @@ fn fetch_attr(vtx: u32, reg: u32) -> vec4<f32> {
     case 3u: { return vec4<f32>(bitcast<f32>(word(vtx, o)), bitcast<f32>(word(vtx, o + 4u)), bitcast<f32>(word(vtx, o + 8u)), bitcast<f32>(word(vtx, o + 12u))); }
     case 4u: { return bitcast<vec4<f32>>(unpack4xU8(word(vtx, o))); }
     case 5u: { return unpack4x8unorm(word(vtx, o)); }
+    case 6u: { let h = unpack2x16float(word(vtx, o)); return vec4<f32>(h, 0.0, 1.0); }
     default: { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
   }
 }

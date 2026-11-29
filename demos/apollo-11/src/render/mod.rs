@@ -8,6 +8,7 @@ pub mod lighting;
 pub mod post;
 pub mod program;
 pub mod shadows;
+pub mod tess;
 pub mod ublayout;
 pub mod view;
 
@@ -47,6 +48,33 @@ pub struct Draw {
     pub primitive: wgpu::Buffer,
     pub cast_shadow: bool,
     pub component: usize,
+    /// world-space bounding box (min, max) of the mesh
+    pub world_box: (Vec3, Vec3),
+}
+
+/// Blueprint actors whose ReceiveBeginPlay hides them (until the Kismet VM
+/// runs the Blueprints): the easter egg's AliensObject (ubergraph entry 0x14 ->
+/// 0x184 ShowHide(false)) and MonolithObject (0x53 -> 0x1c3 ShowHide(false));
+/// ShowHide calls Scene1->SetVisibility(Show, propagate).
+const HIDDEN_AT_BEGIN_PLAY: &[&str] = &["AliensObject_C", "MonolithObject_C"];
+
+impl Draw {
+    /// Whether the box is inside `world_to_clip`'s side planes (and its near
+    /// plane, for a reversed-Z view): view frustum culling.
+    pub fn visible(&self, world_to_clip: Mat4, near: bool) -> bool {
+        let m = world_to_clip.transpose();
+        let (r0, r1, r2, r3) = (m.x_axis, m.y_axis, m.z_axis, m.w_axis);
+        let mut planes = vec![r3 + r0, r3 - r0, r3 + r1, r3 - r1];
+        if near {
+            planes.push(r3 - r2);
+        }
+        let (lo, hi) = self.world_box;
+        planes.iter().all(|p| {
+            // the box corner furthest along the plane normal
+            let c = Vec3::new(if p.x >= 0.0 { hi.x } else { lo.x }, if p.y >= 0.0 { hi.y } else { lo.y }, if p.z >= 0.0 { hi.z } else { lo.z });
+            p.truncate().dot(c) + p.w >= 0.0
+        })
+    }
 }
 
 /// A material instance with its GPU resources.
@@ -113,11 +141,14 @@ pub struct Renderer {
     pub draws: Vec<Draw>,
     white: wgpu::Buffer,
     pub missing: Vec<String>,
+    pub tess: tess::Tess,
+    tess_meshes: HashMap<usize, Rc<tess::TessMesh>>,
 }
 
 impl Renderer {
     pub fn new(gpu: Gpu) -> Renderer {
         let white = gpu.buffer("null color", &[255u8; 16], wgpu::BufferUsages::VERTEX);
+        let tess = tess::Tess::new(&gpu);
         Renderer {
             gpu,
             materials: Materials::new(),
@@ -129,6 +160,8 @@ impl Renderer {
             draws: Vec::new(),
             white,
             missing: Vec::new(),
+            tess,
+            tess_meshes: HashMap::new(),
         }
     }
 
@@ -301,6 +334,67 @@ impl Renderer {
         prog
     }
 
+    /// Whether a material draws `vf` through tessellation (its map has the HS).
+    pub fn is_tess(&self, mat: usize, vf: &str, hs: &str) -> bool {
+        self.gpu_materials[mat].instance.shader_map().find(Some(vf), hs).is_some()
+    }
+
+    /// Tessellated program for a material: VS, HS, DS and PS shader types.
+    pub fn material_tess_program(&mut self, mat: usize, vf: &str, names: [&str; 4]) -> Option<Rc<Program>> {
+        let base = self.gpu_materials[mat].instance.shader_map().friendly.clone();
+        let key = (format!("{base}|{}", self.gpu_materials[mat].instance.path), format!("{vf}|{}", names.join("|")));
+        if let Some(p) = self.programs.get(&key) {
+            return p.clone();
+        }
+        let sm = self.gpu_materials[mat].instance.shader_map();
+        let get = |n: &str| sm.find(Some(vf), n).map(|s| s.dxbc.clone());
+        let prog = match (get(names[0]), get(names[1]), get(names[2])) {
+            (Some(v), Some(h), Some(d)) => {
+                let p = if names[3].is_empty() { None } else { get(names[3]) };
+                Program::new_tess(&self.gpu, &format!("{base}.{}", names[1]), &self.tess.layouts, &v, &h, &d, p.as_deref())
+            }
+            _ => Err(format!("{base}: no tessellated {names:?} for {vf}")),
+        };
+        let prog = match prog {
+            Ok(p) => Some(Rc::new(p)),
+            Err(e) => {
+                self.missing.push(e);
+                None
+            }
+        };
+        self.programs.insert(key, prog.clone());
+        prog
+    }
+
+    pub fn tess_mesh(&mut self, m: &Rc<GpuMesh>) -> Rc<tess::TessMesh> {
+        let k = Rc::as_ptr(m) as usize;
+        if let Some(t) = self.tess_meshes.get(&k) {
+            return t.clone();
+        }
+        let t = Rc::new(tess::TessMesh::new(&self.gpu, &m.mesh));
+        self.tess_meshes.insert(k, t.clone());
+        t
+    }
+
+    /// Records the tessellation compute work of draw `d` with `prog`; returns
+    /// the slot to draw and the DS's tessellation group.
+    pub fn record_tess(&mut self, enc: &mut wgpu::CommandEncoder, prog: &Program, d: usize, view: &wgpu::Buffer, consts: &[(&str, Vec<f32>)]) -> Option<(u32, wgpu::BindGroup)> {
+        let ts = prog.tess.as_ref()?;
+        let mesh = self.draws[d].mesh.clone();
+        let tm = self.tess_mesh(&mesh);
+        let dr = &self.draws[d];
+        let s = &dr.mesh.mesh.sections[dr.section];
+        let gs = self.stage_groups(&[(Some(&ts.vs_buf), &ts.g0_vs), (Some(&ts.hs), &ts.g0_hs)], dr.material, view, &dr.primitive, consts);
+        let (first, tris) = (s.first_index / 3, s.triangles);
+        // sections of a component share the VS outputs when they share the VS
+        let vs_key = (Rc::as_ptr(&tm) as usize, ts.vs_buf.dxbc.as_ptr() as usize, dr.component * 4096 + dr.section);
+        if std::env::var_os("APOLLO_TESS_DEBUG").is_some() {
+            eprintln!("tessdraw {} sec {} verts {} tris {} regs {} prog {}", dr.mesh.mesh.name, dr.section, tm.count, tris, ts.link.cp.regs, prog.label);
+        }
+        let slot = self.tess.record(&self.gpu, enc, prog, &tm, dr.section, first, tris, &gs[0], &gs[1], vs_key)?;
+        Some((slot, self.tess.ds_group(&self.gpu, slot)))
+    }
+
     /// Creates draws for every visible static mesh component.
     pub fn build_scene(&mut self, a: &Assets, world: &World) {
         let none = |_: usize, _: &str| None;
@@ -313,6 +407,9 @@ impl Renderer {
             }
             if let Some(owner) = o.owner {
                 if world.objects[owner].bool("bHidden") == Some(true) {
+                    continue;
+                }
+                if HIDDEN_AT_BEGIN_PLAY.contains(&world.objects[owner].class.as_str()) {
                     continue;
                 }
             }
@@ -363,6 +460,13 @@ impl Renderer {
                     l2w.w_axis.truncate(),
                 );
                 let primitive = self.gpu.uniform("primitive", &prim);
+                let (o3, e3) = (Vec3::from(mesh.mesh.bounds_origin), Vec3::from(mesh.mesh.bounds_extent));
+                let mut world_box = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+                for k in 0..8 {
+                    let c = o3 + e3 * Vec3::new(if k & 1 == 0 { -1.0 } else { 1.0 }, if k & 2 == 0 { -1.0 } else { 1.0 }, if k & 4 == 0 { -1.0 } else { 1.0 });
+                    let w = l2w.transform_point3(c);
+                    world_box = (world_box.0.min(w), world_box.1.max(w));
+                }
                 self.draws.push(Draw {
                     mesh: mesh.clone(),
                     section: si,
@@ -371,6 +475,7 @@ impl Renderer {
                     primitive,
                     cast_shadow: o.bool("CastShadow").unwrap_or(true) && s.cast_shadow,
                     component: ci,
+                    world_box,
                 });
             }
         }
@@ -471,10 +576,24 @@ impl Renderer {
         prim: &wgpu::Buffer,
         consts: &[(&str, Vec<f32>)],
     ) -> Vec<wgpu::BindGroup> {
+        let stages = [(Some(&prog.vs), &prog.groups[0]), (prog.ps.as_ref(), &prog.groups[1])];
+        self.stage_groups(&stages, mat, view, prim, consts)
+    }
+
+    /// One bind group per (stage, layout): the stage's resources from its
+    /// material shader record.
+    pub fn stage_groups(
+        &self,
+        stages: &[(Option<&program::Stage>, &wgpu::BindGroupLayout)],
+        mat: usize,
+        view: &wgpu::Buffer,
+        prim: &wgpu::Buffer,
+        consts: &[(&str, Vec<f32>)],
+    ) -> Vec<wgpu::BindGroup> {
         let gm = &self.gpu_materials[mat];
         let sm = gm.instance.shader_map();
         let mut out = Vec::new();
-        for (gi, st) in [Some(&prog.vs), prog.ps.as_ref()].into_iter().enumerate() {
+        for &(st, layout) in stages {
             let mut bufs: Vec<(u32, wgpu::Buffer)> = Vec::new();
             let mut views: Vec<(u32, wgpu::TextureView)> = Vec::new();
             let mut samplers: Vec<(u32, wgpu::Sampler)> = Vec::new();
@@ -485,6 +604,10 @@ impl Renderer {
                     .find(|s| s.dxbc == st.dxbc)
                     .and_then(|s| ue::shrec::material(&s.record))
                     .unwrap_or_default();
+                if std::env::var_os("APOLLO_PARAMS_DEBUG").is_some() {
+                    let ty = sm.shaders.iter().find(|s| s.dxbc == st.dxbc).map(|r| r.ty.clone()).unwrap_or_default();
+                    eprintln!("binds {} {ty}: cbs {:?} view {:?} prim {:?} material {:?} tex {:?}", gm.instance.path, st.reflect.cbuffers, b.ub("FViewUniformShaderParameters"), b.ub("FPrimitiveUniformShaderParameters"), b.material, b.textures2d);
+                }
                 for &(slot, size) in &st.reflect.cbuffers {
                     let buf = if b.ub("FViewUniformShaderParameters") == Some(slot) {
                         view.clone()
@@ -499,6 +622,10 @@ impl Renderer {
                             .and_then(|r| ue::shrec::params(&r.ty, &r.record, r.params_start?))
                             .unwrap_or_default();
                         let mut data = vec![0u8; (size as usize * 16).max(16)];
+                        if std::env::var_os("APOLLO_PARAMS_DEBUG").is_some() {
+                            let ty = rec.map(|r| r.ty.clone()).unwrap_or_default();
+                            eprintln!("params {ty} cb{slot}: {:?}", params.iter().filter(|p| p.kind == 'P').map(|p| (p.name, p.buffer, p.slot, p.size)).collect::<Vec<_>>());
+                        }
                         for p in params
                             .iter()
                             .filter(|p| p.kind == 'P' && p.bound() && p.buffer as u32 == slot)
@@ -576,7 +703,7 @@ impl Renderer {
                     .device
                     .create_bind_group(&wgpu::BindGroupDescriptor {
                         label: None,
-                        layout: &prog.groups[gi],
+                        layout,
                         entries: &entries,
                     }),
             );
@@ -609,22 +736,40 @@ impl Renderer {
 
     /// Base pass into the GBuffer (FBasePassOpaqueDrawingPolicyFactory with
     /// FNoLightMapPolicy: the level has no built lighting).
-    pub fn base_pass(&mut self, enc: &mut wgpu::CommandEncoder, t: &Targets, view: &wgpu::Buffer) {
+    /// `world_to_clip` culls draws outside the view frustum.
+    pub fn base_pass(&mut self, enc: &mut wgpu::CommandEncoder, t: &Targets, view: &wgpu::Buffer, world_to_clip: Mat4) {
         let mut items = Vec::new();
         for d in 0..self.draws.len() {
-            let mat = self.draws[d].material;
-            let Some(prog) = self.material_program(
-                mat,
-                "FLocalVertexFactory",
-                "TBasePassVSFNoLightMapPolicy",
-                Some("TBasePassPSFNoLightMapPolicy"),
-            ) else {
+            if !self.draws[d].visible(world_to_clip, true) {
                 continue;
+            }
+            let mat = self.draws[d].material;
+            const VF: &str = "FLocalVertexFactory";
+            let tessellated = self.is_tess(mat, VF, "TBasePassHSFNoLightMapPolicy");
+            let prog = if tessellated {
+                self.material_tess_program(
+                    mat,
+                    VF,
+                    ["TBasePassVSFNoLightMapPolicy", "TBasePassHSFNoLightMapPolicy", "TBasePassDSFNoLightMapPolicy", "TBasePassPSFNoLightMapPolicy"],
+                )
+            } else {
+                self.material_program(mat, VF, "TBasePassVSFNoLightMapPolicy", Some("TBasePassPSFNoLightMapPolicy"))
+            };
+            let Some(prog) = prog else {
+                continue;
+            };
+            let tslot = if tessellated {
+                match self.record_tess(enc, &prog, d, view, &[]) {
+                    Some(t) => Some(t),
+                    None => continue,
+                }
+            } else {
+                None
             };
             let dr = &self.draws[d];
             let base = &self.gpu_materials[mat].instance.base;
             let key = PipeKey {
-                vertex: Self::vertex_layout(&dr.mesh.mesh, dr.mesh.colors.is_some()),
+                vertex: if tessellated { Vec::new() } else { Self::vertex_layout(&dr.mesh.mesh, dr.mesh.colors.is_some()) },
                 colors: vec![
                     SCENE_COLOR,
                     GBUFFER_A,
@@ -646,8 +791,12 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
             };
             let pipe = prog.pipeline(&self.gpu, &key);
-            let groups = self.bind_groups(&prog, mat, view, &dr.primitive);
-            items.push((d, pipe, groups));
+            let mut groups = self.bind_groups(&prog, mat, view, &dr.primitive);
+            let slot = tslot.map(|(slot, g)| {
+                groups.push(g);
+                slot
+            });
+            items.push((d, pipe, groups, slot));
         }
         let views: Vec<wgpu::TextureView> = std::iter::once(&t.scene_color)
             .chain(t.gbuffer.iter())
@@ -689,12 +838,18 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        for (d, pipe, groups) in &items {
+        for (d, pipe, groups, slot) in &items {
             let dr = &self.draws[*d];
             let s = &dr.mesh.mesh.sections[dr.section];
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, &groups[0], &[]);
             pass.set_bind_group(1, &groups[1], &[]);
+            if let Some(slot) = slot {
+                pass.set_bind_group(2, &groups[2], &[]);
+                pass.set_index_buffer(self.tess.index_buffer().slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed_indirect(self.tess.indirect_buffer(), *slot as u64 * 20);
+                continue;
+            }
             pass.set_vertex_buffer(0, dr.mesh.positions.slice(..));
             pass.set_vertex_buffer(1, dr.mesh.vertices.slice(..));
             pass.set_vertex_buffer(2, dr.mesh.colors.as_ref().unwrap_or(&self.white).slice(..));

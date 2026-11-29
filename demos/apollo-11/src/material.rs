@@ -104,7 +104,10 @@ impl Instance {
     pub fn eval(&self, e: &Expr, t: &Times) -> [f32; 4] {
         match e {
             Expr::VectorParam(n, d) => self.vector(n, *d),
-            Expr::ScalarParam(n, d) => [self.scalar(n, *d), 0.0, 0.0, 0.0],
+            // FMaterialUniformExpressionScalarParameter::GetNumberValue
+            // replicates the value into all four channels (G = B = A = R), so a
+            // folded Constant3Vector * ScalarParameter stays a colour.
+            Expr::ScalarParam(n, d) => [self.scalar(n, *d); 4],
             Expr::Constant(v, _) => *v,
             Expr::Time => [t.game, 0.0, 0.0, 0.0],
             Expr::RealTime => [t.real, 0.0, 0.0, 0.0],
