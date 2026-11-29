@@ -584,6 +584,7 @@ impl Renderer {
         out
     }
 
+    #[allow(dead_code)]
     fn zero_buffer(&self, size: usize) -> wgpu::Buffer {
         self.gpu.uniform("zero", &vec![0u8; size.max(16)])
     }

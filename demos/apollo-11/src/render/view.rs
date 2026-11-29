@@ -141,7 +141,7 @@ pub fn view_uniforms(
 ) -> (Vec<u8>, ViewMatrices) {
     let m = matrices(cam, p);
     let mut u = Ub::new(ublayout::VIEW, ublayout::VIEW_SIZE);
-    let inv_proj = m.proj.inverse();
+    let _inv_proj = m.proj.inverse();
     let view_to_tw = m.translated_world_to_view.inverse();
     u.m("TranslatedWorldToClip", &m.translated_world_to_clip);
     u.m("WorldToClip", &m.world_to_clip);

@@ -6,6 +6,8 @@ pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub bc: bool,
+    /// set by `Gpu::new`
+    pub adapter: Option<wgpu::Adapter>,
 }
 
 pub const REQUIRED_LIMITS: wgpu::Limits = wgpu::Limits {
@@ -77,12 +79,13 @@ impl Gpu {
             device,
             queue,
             bc: want.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            adapter: Some(adapter),
         })
     }
 
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Gpu {
         let bc = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
-        Gpu { device, queue, bc }
+        Gpu { device, queue, bc, adapter: None }
     }
 
     /// Features the renderer uses when the adapter has them.

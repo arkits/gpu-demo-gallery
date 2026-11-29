@@ -1,0 +1,82 @@
+# How the Apollo 11 demo works
+
+Notes on the original's files and renderer, as the port reads them. Hex addresses are
+functions and tables in `Lunar.exe` (64-bit), as its decompilation labels them. The engine is an NVIDIA GIWorks branch of Unreal Engine 4 from mid-2014
+(between 4.2 and 4.3).
+
+## Content
+
+- **Pak** (`Lunar-WindowsNoEditor.pak`): version 2, 44-byte footer (magic 0x5A6F12E1,
+  version, index offset, size, SHA-1). Entries are stored uncompressed; each has a
+  52-byte header before its data.
+- **Packages** are unversioned cooked packages (legacy version -3): names are bare
+  FStrings, imports 28 bytes, exports 64 bytes. ArrayProperty tags carry the inner
+  type's FName. Every export is its tagged properties, `None`, and a u32 "has GUID"
+  flag (+16 bytes); class default objects have no flag. Bulk data with flag bit 1 lies
+  at the package's bulk start plus its offset.
+- **Textures**: two strip-flag bytes, u32 cooked, then per platform format the format
+  FName, a skip offset, SizeX, SizeY, slices, the pixel format string, the first mip
+  and the mips (u32 cooked, bulk data, width, height). DXT1/5, BC5, G8, B8G8R8A8 and
+  FloatRGBA occur.
+- **Static meshes**: strip flags, cooked, BodySetup, NavCollision, lighting GUID,
+  sockets, one LOD (sections of 28 bytes, max deviation, position buffer, vertex
+  buffer with packed tangents and half or float UVs, colour buffer), four index
+  buffers (index, depth-only, an unused one, PN-AEN adjacency at 12 indices per
+  triangle), bounds.
+- **Skeletal meshes** are only used as placement skeletons: after the strip flags,
+  bounds and materials (object + shadow flag), FReferenceSkeleton holds the bones
+  (FName, parent) and the reference pose (40-byte FTransforms). The lander's descent
+  stage and two highlight cameras are attached to bones of these skeletons.
+- **Materials** carry an inline shader map: the shader map id, platform, friendly name,
+  the uniform expression set (vector, scalar, 2D texture and cube expression trees,
+  parameter collections, per-frame expressions), the material shaders and per vertex
+  factory mesh shaders. Each shader record starts with its parameter bindings (the
+  material uniform buffer slot, then texture and sampler slots per expression) before
+  the DXBC. The material uniform buffer is one float4 per vector expression, then the
+  scalars packed four to a float4. The cooked DXBC has its RDEF chunk stripped, so the
+  bindings come only from these records.
+- **The texture list** a material's `Texture(i)` expressions index is rebuilt as the
+  cooker builds it (0xb7dc20): walk `Expressions`, a function call adds the textures of
+  its function and that function's dependencies (post-order), other expressions add
+  their texture, without duplicates; a TextureObject with none uses
+  `/Engine/EngineResources/DefaultTexture`.
+- **Global shaders**: `GlobalShaderCache-PCD3D_SM5.bin` is `BMSG`, a count, then per
+  shader the type name, an end offset and the record. 556 shaders. Their parameter
+  order and names are not in the file: the port recovers them per shader type from
+  the executable (registration, then the serialization constructor and the virtual
+  `Serialize`, with names from the constructor's `Bind` calls).
+- **Uniform buffer layouts** (View 1728 bytes, including NVIDIA's
+  `PolarizingFilterWeight`; Primitive 256; DeferredLight 96) come from the struct
+  registrations in the executable.
+
+## A frame
+
+`FDeferredShadingSceneRenderer::Render` with this content's settings:
+
+1. Base pass into six render targets: GBufferA (RGB10A2 normal), GBufferB, GBufferC
+   (sRGB base colour), GBufferD, GBufferE (static shadowing), the GIWorks normal (FP16),
+   with emissive into SceneColor (FloatRGBA). Reversed infinite depth, near plane 1.
+2. Scene depth resolved to a texture.
+3. The sun: per cascade a depth pass and a projection into the light attenuation
+   buffer (stored as the square root; cleared to white, unshadowed). Cascade splits
+   follow `ComputeAccumulatedScale` (0x8aba90) and `GetShadowSplitBounds` (0x8bf510);
+   the whole-scene shadow constructor (0xff5730) snaps the cascade centre to four
+   texels; the depth bias (0x10157a0) is CSMDepthBias (20) / depth range × world size
+   of a texel × the light's ShadowBias. The shadow map is r.Shadow.MaxResolution
+   texels square, 9000 in the demo's device profile.
+4. `TDeferredLightPS` adds the sun into SceneColor, with NVIDIA's lunar BRDF changes
+   (the polarizing filter weight and an opposition surge term).
+5. Post processing: the LUT blender renders the 16³ colour-grading volume from the
+   blended post-process volumes (the always-on ALLMODES volume brings the lunar LUT,
+   film curve, vignette and grain); Matinee fades enter as its overlay colour; the
+   tonemapper (permutation 0x6fe of the table at 0x16ac710) applies the film curve
+   (`FilmPostSetConstants`, 0x1056b50), grain and vignette and writes gamma-encoded
+   colour.
+
+## Sequence
+
+`MatineeActor_1` plays on level load: 52 seconds, a director track cutting between
+seven camera groups, move tracks (position and Euler roll, pitch, yaw) with curve
+tangents set like `FInterpCurve::AutoSetTangents`, and a fade track. The cameras are
+CameraActors with the class defaults: 90° horizontal field of view, aspect ratio
+constrained to 16:9.

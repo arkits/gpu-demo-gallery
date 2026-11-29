@@ -9,3 +9,5 @@ pub mod render;
 pub mod scene;
 pub mod shader;
 pub mod ue;
+#[cfg(target_arch = "wasm32")]
+pub mod web;

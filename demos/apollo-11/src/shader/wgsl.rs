@@ -146,6 +146,9 @@ fn lit_f(bits: u32) -> String {
         && !(f == 0.0 && f.is_sign_negative())
     {
         format!("{f:.1}")
+    } else if !f.is_finite() {
+        // Tint rejects a constant NaN or infinity: go through a function.
+        format!("nf({bits:#x}u)")
     } else {
         format!("bitcast<f32>({bits:#x}u)")
     }
@@ -1262,6 +1265,7 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
         w.push_str("var<private> oDepth: f32;\n");
     }
     w.push_str("var<private> vDomain: vec4<f32>;\nvar<private> vPrim: u32;\n");
+    w.push_str("fn nf(b: u32) -> f32 { return bitcast<f32>(b); }\n");
     w.push_str("var<private> vThreadID: vec3<u32>;\nvar<private> vGroupID: vec3<u32>;\nvar<private> vLocalID: vec3<u32>;\nvar<private> vLocalIndex: u32;\n");
     if body.iter().any(|i| {
         i.ops

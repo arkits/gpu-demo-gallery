@@ -141,7 +141,8 @@ impl Frame {
 
     /// Renders the scene for `cam` and post-processes into `out`.
     /// `fade`: camera fade (OverlayColor alpha, black).
-    pub fn render(&mut self, cam: &Camera, time: f32, fade: f32, out: &wgpu::TextureView, out_format: wgpu::TextureFormat) {
+    /// `origin`: where the view sits in `out` (letterboxing).
+    pub fn render(&mut self, cam: &Camera, time: f32, fade: f32, out: &wgpu::TextureView, out_format: wgpu::TextureFormat, origin: [u32; 2]) {
         let (w, h) = (self.targets.width, self.targets.height);
         let sun_dir = self.sun.as_ref().map_or(Vec3::Z, |s| s.direction);
         let p = ViewParams {
@@ -200,7 +201,7 @@ impl Frame {
         }
         self.post.set_exposure(&self.r.gpu, self.exposure);
         let scv = self.targets.scene_color.create_view(&Default::default());
-        self.post.tonemap(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, None, (w, h), out, out_format, self.frame, &mut missing);
+        self.post.tonemap(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, None, (w, h), out, out_format, origin, self.frame, &mut missing);
         self.r.gpu.queue.submit([enc.finish()]);
         missing.sort();
         missing.dedup();

@@ -193,6 +193,7 @@ fn props_of(p: &Package, i: i32) -> Option<ue::Props> {
     p.read_props(i).ok().map(|x| x.0)
 }
 
+#[allow(dead_code)]
 fn export_named(p: &Package, name: &str) -> Option<i32> {
     p.exports
         .iter()
@@ -245,7 +246,7 @@ fn dependent_functions(a: &Assets, path: &str, out: &mut Vec<String>) -> Result<
 pub fn texture_references(a: &Assets, p: &Package, mat: i32) -> Result<Vec<String>> {
     let props = props_of(p, mat).unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
-    let mut add = |t: Option<String>, out: &mut Vec<String>| {
+    let add = |t: Option<String>, out: &mut Vec<String>| {
         if let Some(t) = t {
             if !out.contains(&t) {
                 out.push(t);

@@ -128,6 +128,8 @@ pub struct World {
     /// (level, export index) -> object
     pub by_index: HashMap<(usize, i32), usize>,
     pub by_path: HashMap<String, usize>,
+    /// reference skeletons of skeletal mesh components, for bone attachments
+    pub skeletons: HashMap<usize, Vec<crate::ue::skel::Bone>>,
 }
 
 const SKIP: &[&str] = &[
@@ -178,6 +180,7 @@ impl World {
             objects: Vec::new(),
             by_index: HashMap::new(),
             by_path: HashMap::new(),
+            skeletons: HashMap::new(),
         };
         let mut arch = Archetypes::default();
         for n in &names {
@@ -230,6 +233,15 @@ impl World {
                     let extra = arch.actor(assets, p, class);
                     w.objects[oi].props.extend(extra);
                 }
+            }
+        }
+        for i in 0..w.objects.len() {
+            if w.objects[i].class != "SkeletalMeshComponent" {
+                continue;
+            }
+            let Some(path) = w.objects[i].get("SkeletalMesh").and_then(|v| w.ref_path(i, v)) else { continue };
+            if let Ok(bones) = assets.object(&path).and_then(|(p, e)| crate::ue::skel::load(&p, e)) {
+                w.skeletons.insert(i, bones);
             }
         }
         Ok(w)
@@ -289,7 +301,8 @@ impl World {
         let Some(parent) = parent else { return rel };
         let mut pw = self.component_world(parent, socket);
         if let Some(s) = ob.enm("AttachSocketName") {
-            if let Some(st) = socket(parent, s) {
+            let bone = || self.skeletons.get(&parent).and_then(|b| crate::ue::skel::bone_component(b, s));
+            if let Some(st) = socket(parent, s).or_else(bone) {
                 pw = st.under(&pw);
             }
         }

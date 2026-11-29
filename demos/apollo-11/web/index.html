@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apollo 11</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; --ground: #050505; --ink: #ecebe6; --dim: #a3a29b; --line: #4a4943; --accent: #f2c14e; --on: #1c1402; --panel: #0a0a09c0; }
+  html, body { margin: 0; height: 100%; background: var(--ground); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; overflow: hidden; }
+  canvas { background: #000; position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+  #start { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; gap: 14px; padding: 16px; overflow: auto; }
+  [hidden] { display: none !important; }
+  h1 { margin: 0; font-size: 28px; font-weight: 600; }
+  button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 10px 18px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on); font-weight: 600; }
+  button:hover { filter: brightness(1.2); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  p { margin: 0; max-width: 62ch; color: var(--dim); }
+  kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  progress { width: min(320px, 80vw); accent-color: var(--accent); }
+  #status[data-error] { color: #ff9d8a; }
+  #modes { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(14px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; width: min(900px, calc(100vw - 32px)); transition: opacity .4s; }
+  #modes.still { opacity: 0; }
+  #modes:hover, #modes:focus-within { opacity: 1; }
+  #modes button { background: var(--panel); padding: 6px 12px; min-height: 44px; }
+  #modes button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+</style>
+<!-- Cloudflare Pages adds its analytics script to an explicit body. -->
+<body>
+<canvas id="view" tabindex="0" aria-label="The Apollo 11 lunar module on the Moon, rendered in Unreal Engine 4's deferred renderer"></canvas>
+<div id="modes" hidden>
+  <button id="pause" aria-pressed="false">Pause</button>
+  <button id="full">Full screen</button>
+</div>
+<main id="start">
+  <h1>Apollo 11</h1>
+  <button id="play" class="primary" hidden>Start</button>
+  <p>NVIDIA's 2014 recreation of the first Moon landing, made to show how sunlight, bounced off the Moon’s surface, lit Buzz Aldrin in the shadow of the lander.</p>
+  <p><kbd>Space</kbd> pauses &nbsp; <kbd>F</kbd> full screen</p>
+  <p>Unreal Engine 4 with VXGI, 2014. Needs a browser with WebGPU and about 3 GB of memory.</p>
+  <progress id="progress" hidden></progress>
+  <p id="status" role="status"></p>
+</main>
+<script type="module">
+  import init, { WebFiles, WebPlayer } from "./pkg/apollo_11.js";
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("view");
+  const status = (text, error) => {
+    $("status").textContent = text;
+    $("status").toggleAttribute("data-error", !!error);
+  };
+  const size = () => {
+    const s = window.devicePixelRatio || 1;
+    return [Math.round(canvas.clientWidth * s), Math.round(canvas.clientHeight * s)];
+  };
+  const query = new URLSearchParams(location.search);
+  let files = null, player = null;
+
+  async function start() {
+    if (player) return;
+    if (!navigator.gpu) return status("This browser has no WebGPU, which Apollo 11 needs.", true);
+    $("play").disabled = true;
+    status("Starting: uploading the Moon to the GPU…");
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      [canvas.width, canvas.height] = size();
+      player = await WebPlayer.create(canvas, files, Number(query.get("shadow")) || 0);
+    } catch (e) {
+      console.error(e);
+      $("play").disabled = false;
+      return status(`Could not start: ${e.message ?? e}`, true);
+    }
+    files = null;
+    $("start").hidden = true;
+    $("modes").hidden = false;
+    canvas.focus();
+    run();
+  }
+
+  function run() {
+    let last = size().join();
+    const tick = (now) => {
+      const [w, h] = size();
+      if (`${w},${h}` !== last) {
+        last = `${w},${h}`;
+        [canvas.width, canvas.height] = [w, h];
+        player.resize(w, h);
+      }
+      player.frame(now / 1000);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    const pause = () => {
+      player.toggle_pause();
+      $("pause").setAttribute("aria-pressed", player.paused());
+    };
+    const full = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    $("pause").addEventListener("click", () => { pause(); canvas.focus(); });
+    $("full").addEventListener("click", () => { full(); canvas.focus(); });
+    let hide;
+    const wake = () => {
+      $("modes").classList.remove("still");
+      clearTimeout(hide);
+      hide = setTimeout(() => $("modes").classList.add("still"), 4000);
+    };
+    for (const t of ["pointermove", "pointerdown", "keydown"]) addEventListener(t, wake);
+    wake();
+    addEventListener("keydown", (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (e.target.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
+      if (e.code === "Space") pause();
+      else if (e.code === "KeyF" || e.code === "F11") full();
+      else return;
+      e.preventDefault();
+    });
+    // For automated checks.
+    window.demo = { player };
+  }
+
+  try {
+    await init();
+  } catch (e) {
+    console.error(e);
+    status(`Could not load the player: ${e.message ?? e}`, true);
+  }
+  $("play").addEventListener("click", start);
+  // The pack's version: parts are cached for a week, so a new pack needs a new one.
+  const PACK = 1;
+  const mb = (n) => (n / 1e6).toFixed(0);
+  async function download(n) {
+    const r = await fetch(`./local/apollo-11-${n}.xz?v=${PACK}`).catch(() => null);
+    // Some hosts answer unknown paths with a page: no such part.
+    if (!r?.ok || r.headers.get("content-type")?.includes("text/html")) return null;
+    return new Uint8Array(await r.arrayBuffer());
+  }
+  try {
+    const count = Number(await (await fetch(`./local/apollo-11.parts?v=${PACK}`).catch(() => null))?.text());
+    if (!count) throw new Error("the demo's files are not on this server");
+    $("progress").hidden = false;
+    $("progress").max = count;
+    files = new WebFiles();
+    let next = 0, done = 0, bytes = 0;
+    const worker = async () => {
+      while (next < count) {
+        const n = next++;
+        const part = await download(n);
+        if (!part) throw new Error(`part ${n + 1} is missing`);
+        bytes += part.length;
+        files.append(part);
+        $("progress").value = ++done;
+        status(`Downloading the demo: ${done} of ${count} parts, ${mb(bytes)} MB…`);
+      }
+    };
+    status("Downloading the demo…");
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    files.check();
+    $("play").hidden = false;
+    $("play").focus();
+    status("");
+    if (query.has("autostart")) start();
+  } catch (e) {
+    console.error(e);
+    files = null;
+    status(`Download failed: ${e.message ?? e}`, true);
+  }
+  $("progress").hidden = true;
+</script>
+</body>
+</html>

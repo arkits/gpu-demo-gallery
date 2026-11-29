@@ -7,6 +7,7 @@ pub struct Rd<'a> {
     pub bad: bool,
 }
 
+#[allow(dead_code)]
 impl<'a> Rd<'a> {
     pub fn new(d: &'a [u8]) -> Self {
         Rd {

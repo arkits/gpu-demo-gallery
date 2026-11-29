@@ -17,22 +17,29 @@ pub struct Demo {
     pub matinee: Option<Matinee>,
     pub time: f32,
     pub paused: bool,
+    /// output size; the view is letterboxed to the camera's aspect ratio
+    pub window: (u32, u32),
 }
 
 impl Demo {
     pub fn new(assets: Assets, gpu: Gpu, size: (u32, u32), shadow_res: u32) -> Result<Demo, String> {
         let world = World::load(&assets).map_err(|e| e.0)?;
-        let frame = Frame::new(gpu, &assets, &world, size.0.max(1), size.1.max(1), shadow_res)?;
+        let window = (size.0.max(1), size.1.max(1));
+        let r = view_rect(window);
+        let frame = Frame::new(gpu, &assets, &world, r[2], r[3], shadow_res)?;
         let matinee = world
             .objects
             .iter()
             .position(|o| o.class == "MatineeActor" && o.bool("bPlayOnLevelLoad") == Some(true))
             .and_then(|i| Matinee::load(&world, i));
-        Ok(Demo { assets, world, frame, matinee, time: 0.0, paused: false })
+        assets.drop_cache();
+        Ok(Demo { assets, world, frame, matinee, time: 0.0, paused: false, window })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
-        self.frame.resize(w.max(1), h.max(1));
+        self.window = (w.max(1), h.max(1));
+        let r = view_rect(self.window);
+        self.frame.resize(r[2], r[3]);
     }
 
     pub fn tick(&mut self, dt: f32) {
@@ -63,6 +70,18 @@ impl Demo {
     pub fn render(&mut self, out: &wgpu::TextureView, format: wgpu::TextureFormat) {
         let (cam, fade) = self.camera();
         let t = self.time;
-        self.frame.render(&cam, t, fade, out, format);
+        let r = view_rect(self.window);
+        self.frame.render(&cam, t, fade, out, format, [r[0], r[1]]);
     }
+}
+
+/// The sequence's cameras are CameraActors, whose CameraComponent keeps
+/// bConstrainAspectRatio (on) and AspectRatio 1.777778 from the class
+/// defaults: the view is letterboxed or pillarboxed to 16:9 (x, y, w, h).
+pub fn view_rect(window: (u32, u32)) -> [u32; 4] {
+    const ASPECT: f32 = 1.777_778;
+    let (ww, wh) = (window.0 as f32, window.1 as f32);
+    let (w, h) = if ww / wh > ASPECT { ((wh * ASPECT).round(), wh) } else { (ww, (ww / ASPECT).round()) };
+    let (w, h) = (w.max(1.0) as u32, h.max(1.0) as u32);
+    [(window.0 - w.min(window.0)) / 2, (window.1 - h.min(window.1)) / 2, w, h]
 }

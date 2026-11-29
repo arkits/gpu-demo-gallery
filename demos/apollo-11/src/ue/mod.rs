@@ -7,6 +7,7 @@ pub mod pak;
 pub mod params_table;
 pub mod pkg;
 pub mod shrec;
+pub mod skel;
 pub mod tex;
 
 use std::collections::HashMap;
@@ -144,14 +145,90 @@ impl Source for PakFile {
     }
 }
 
-/// Files already in memory (the web build fetches them into this).
+/// Files already in memory (the web build fetches them into this). A read
+/// hands the bytes over (packages are parsed once and cached), keeping one
+/// copy of the content in the browser's memory.
 #[derive(Default)]
-pub struct MemSource(pub HashMap<String, Vec<u8>>);
+pub struct MemSource {
+    files: std::cell::RefCell<HashMap<String, Vec<u8>>>,
+    /// bytes still to arrive per file
+    pending: HashMap<String, usize>,
+}
 impl Source for MemSource {
     fn exists(&self, path: &str) -> bool {
-        self.0.contains_key(path)
+        self.files.borrow().contains_key(path)
     }
     fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.0.get(path).cloned()
+        self.files.borrow_mut().get_mut(path).map(std::mem::take)
+    }
+}
+
+/// Web pack part: `"A11P"`, u32 count, then per piece u32 name length, name,
+/// u32 file length, u32 offset, u32 piece length, bytes. A large file is split
+/// over parts; parts may be added in any order. Made by `examples/pack.rs`.
+pub fn write_pack(pieces: &[(&str, usize, usize, &[u8])]) -> Vec<u8> {
+    let mut out = b"A11P".to_vec();
+    out.extend((pieces.len() as u32).to_le_bytes());
+    for (n, total, off, d) in pieces {
+        out.extend((n.len() as u32).to_le_bytes());
+        out.extend(n.as_bytes());
+        for v in [*total, *off, d.len()] {
+            out.extend((v as u32).to_le_bytes());
+        }
+        out.extend(*d);
+    }
+    out
+}
+
+impl MemSource {
+    /// Adds a pack part, xz-compressed or not.
+    pub fn add_pack(&mut self, part: &[u8]) -> std::result::Result<usize, String> {
+        let raw;
+        let data = if part.starts_with(b"\xfd7zXZ\0") {
+            use std::io::Read;
+            let mut v = Vec::new();
+            lzma_rust2::XzReader::new(part, false).read_to_end(&mut v).map_err(|e| e.to_string())?;
+            raw = v;
+            &raw[..]
+        } else {
+            part
+        };
+        let bad = || "bad pack part".to_string();
+        if data.get(..4) != Some(b"A11P") {
+            return Err(bad());
+        }
+        let u32_at = |o: usize| -> std::result::Result<usize, String> {
+            Ok(u32::from_le_bytes(data.get(o..o + 4).ok_or_else(bad)?.try_into().unwrap()) as usize)
+        };
+        let n = u32_at(4)?;
+        let mut o = 8;
+        let files = self.files.get_mut();
+        for _ in 0..n {
+            let nl = u32_at(o)?;
+            let name = std::str::from_utf8(data.get(o + 4..o + 4 + nl).ok_or_else(bad)?).map_err(|_| bad())?.to_string();
+            o += 4 + nl;
+            let (total, off, len) = (u32_at(o)?, u32_at(o + 4)?, u32_at(o + 8)?);
+            o += 12;
+            let d = data.get(o..o + len).ok_or_else(bad)?;
+            o += len;
+            let f = files.entry(name.clone()).or_insert_with(|| vec![0; total]);
+            f.get_mut(off..off + len).ok_or_else(bad)?.copy_from_slice(d);
+            let left = self.pending.entry(name.clone()).or_insert(total);
+            *left = left.saturating_sub(len);
+            if *left == 0 {
+                self.pending.remove(&name);
+            }
+        }
+        Ok(n)
+    }
+    pub fn len(&self) -> usize {
+        self.files.borrow().len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Files not yet complete.
+    pub fn incomplete(&self) -> Vec<String> {
+        self.pending.keys().cloned().collect()
     }
 }

@@ -337,6 +337,9 @@ pub struct Post {
     pub lut_prog: GlobalProgram,
     pub tonemap: GlobalProgram,
     pub lut: wgpu::Texture,
+    /// one slice of `lut`: the WebGPU backend of wgpu 30 drops a colour
+    /// attachment's depth slice, so slices are drawn here and copied in
+    lut_slice: wgpu::Texture,
     pub eye: wgpu::Texture,
     pub black: wgpu::Texture,
     pub linear: wgpu::Sampler,
@@ -361,7 +364,8 @@ impl Post {
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST,
+                    | wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             })
         };
@@ -379,6 +383,14 @@ impl Post {
                 LUT_SIZE,
                 LUT_SIZE,
                 LUT_SIZE,
+                wgpu::TextureFormat::Rgba8Unorm,
+            ),
+            lut_slice: mk(
+                "CombineLUTs slice",
+                wgpu::TextureDimension::D2,
+                LUT_SIZE,
+                LUT_SIZE,
+                1,
                 wgpu::TextureFormat::Rgba8Unorm,
             ),
             eye: mk(
@@ -515,15 +527,12 @@ impl Post {
                 .tex("Texture1", lut_view)
                 .samp("Sampler1", &self.linear);
             let groups = self.bind_lut(gpu, dummies, &inp, &cbuf, &vs_cb, &rt, lut_view, missing);
-            let view = self.lut.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D3),
-                ..Default::default()
-            });
+            let view = self.lut_slice.create_view(&Default::default());
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("CombineLUTs"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
-                    depth_slice: Some(slice),
+                    depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -540,6 +549,12 @@ impl Post {
             p.set_bind_group(1, &groups[1], &[]);
             p.set_vertex_buffer(0, vb.slice(..));
             p.draw(0..4, 0..1);
+            drop(p);
+            enc.copy_texture_to_texture(
+                self.lut_slice.as_image_copy(),
+                wgpu::TexelCopyTextureInfo { texture: &self.lut, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: 0, z: slice }, aspect: wgpu::TextureAspect::All },
+                wgpu::Extent3d { width: LUT_SIZE, height: LUT_SIZE, depth_or_array_layers: 1 },
+            );
         }
     }
 
@@ -626,6 +641,7 @@ impl Post {
         size: (u32, u32),
         out: &wgpu::TextureView,
         out_format: wgpu::TextureFormat,
+        viewport: [u32; 2],
         frame: u32,
         missing: &mut Vec<String>,
     ) {
@@ -711,6 +727,8 @@ impl Post {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        // letterboxed view (camera bConstrainAspectRatio): black around it
+        p.set_viewport(viewport[0] as f32, viewport[1] as f32, w, h, 0.0, 1.0);
         p.set_pipeline(&pipe);
         p.set_bind_group(0, &groups[0], &[]);
         p.set_bind_group(1, &groups[1], &[]);
