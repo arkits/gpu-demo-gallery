@@ -2,7 +2,10 @@
 use std::path::PathBuf;
 
 fn data() -> Option<PathBuf> {
-    let d = PathBuf::from(std::env::var("HUMAN_HEAD_DATA").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../data").into()));
+    let d = PathBuf::from(
+        std::env::var("HUMAN_HEAD_DATA")
+            .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../data").into()),
+    );
     d.join("models").is_dir().then_some(d)
 }
 

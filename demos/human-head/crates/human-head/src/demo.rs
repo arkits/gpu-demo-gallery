@@ -46,7 +46,11 @@ impl Default for Orbit {
 fn wrap(a: f32) -> f32 {
     // 0x4233f0: outside [-2π, 2π) take away whole turns (truncating).
     const T: f32 = 6.2831855;
-    if !(-T..T).contains(&a) { a - ((a * 0.15915494) as i32) as f32 * T } else { a }
+    if !(-T..T).contains(&a) {
+        a - ((a * 0.15915494) as i32) as f32 * T
+    } else {
+        a
+    }
 }
 
 fn rot(pitch: f32, yaw: f32) -> Mat4 {
@@ -64,7 +68,11 @@ impl Orbit {
         let tr = &mut scene.transforms[t];
         tr.rotation = [self.pitch, self.yaw, 0.0];
         let off = Mat4::euler(tr.order, tr.rotation).vector([0.0, 0.0, self.dist]);
-        tr.translation = [off[0] + self.look_at[0], off[1] + self.look_at[1], off[2] + self.look_at[2]];
+        tr.translation = [
+            off[0] + self.look_at[0],
+            off[1] + self.look_at[1],
+            off[2] + self.look_at[2],
+        ];
     }
 
     /// A drag (`0x424030`) by (dx, dy) window fractions with buttons left, middle, right.
@@ -83,8 +91,8 @@ impl Orbit {
                 self.dist += d * self.dolly * self.scale;
                 if self.dist < self.min_dist {
                     let v = r.vector([0.0, 0.0, self.pan * d * self.scale]);
-                    for k in 0..3 {
-                        self.look_at[k] += v[k];
+                    for (a, b) in self.look_at.iter_mut().zip(v) {
+                        *a += b;
                     }
                 }
             }
@@ -94,8 +102,8 @@ impl Orbit {
             }
             3 => {
                 let v = r.vector([self.scale * self.pan * -dx, self.pan * dy * self.scale, 0.0]);
-                for k in 0..3 {
-                    self.look_at[k] += v[k];
+                for (a, b) in self.look_at.iter_mut().zip(v) {
+                    *a += b;
                 }
             }
             _ => {}
@@ -226,7 +234,7 @@ pub const PRESETS: [Preset; 6] = [
 pub struct Rand(pub u32);
 
 impl Rand {
-    pub fn next(&mut self) -> u32 {
+    pub fn rand(&mut self) -> u32 {
         self.0 = self.0.wrapping_mul(214013).wrapping_add(2531011);
         (self.0 >> 16) & 0x7fff
     }
@@ -264,7 +272,8 @@ pub struct Demo {
 
 /// Index of a named transform, or an error.
 fn tr(s: &Scene, n: &str) -> Result<usize, crate::Error> {
-    s.transform(n).ok_or_else(|| format!("no transform {n}").into())
+    s.transform(n)
+        .ok_or_else(|| format!("no transform {n}").into())
 }
 
 impl Demo {
@@ -304,7 +313,10 @@ impl Demo {
         scene.transforms[self.head].rotation = p.head;
         scene.transforms[self.light0].rotation = p.light0;
         scene.transforms[self.light2].rotation = p.light2;
-        for (name, c) in [("PointLightShape0", p.color0), ("PointLightShape2", p.color2)] {
+        for (name, c) in [
+            ("PointLightShape0", p.color0),
+            ("PointLightShape2", p.color2),
+        ] {
             if let Some(l) = scene.light(name) {
                 scene.lights[l].color = c;
             }
@@ -335,7 +347,7 @@ impl Demo {
             self.turn(scene);
         }
         if now - self.last_preset > 60.0 {
-            let i = (self.rand.next() % 6) as usize;
+            let i = (self.rand.rand() % 6) as usize;
             self.preset(scene, i);
             self.last_preset = now;
         }
@@ -399,8 +411,19 @@ pub fn waxy(scene: &mut Scene, w: f32) {
     const NB: [f64; 3] = [0.651023, 0.761059, 0.661339];
     const B32: [f64; 3] = [0.220194, 0.0, 0.0];
     let t = 2.0 * w as f64 - 1.0;
-    let lerp = |a: [f64; 3], s: f64| [(a[0] * (1.0 - s) + 5.0 * s) as f32, (a[1] * (1.0 - s) + 5.0 * s) as f32, (a[2] * (1.0 - s) + 5.0 * s) as f32, 0.0];
-    let (nb, b32) = if t < 0.0 { (lerp(NB, -t), lerp(B32, 0.0)) } else { (lerp(NB, 0.0), lerp(B32, t)) };
+    let lerp = |a: [f64; 3], s: f64| {
+        [
+            (a[0] * (1.0 - s) + 5.0 * s) as f32,
+            (a[1] * (1.0 - s) + 5.0 * s) as f32,
+            (a[2] * (1.0 - s) + 5.0 * s) as f32,
+            0.0,
+        ]
+    };
+    let (nb, b32) = if t < 0.0 {
+        (lerp(NB, -t), lerp(B32, 0.0))
+    } else {
+        (lerp(NB, 0.0), lerp(B32, t))
+    };
     scene.set_float("threeLayerSkin_f", "s_nonBlur", nb);
     scene.set_float("threeLayerSkin_f", "s_blur32", b32);
 }

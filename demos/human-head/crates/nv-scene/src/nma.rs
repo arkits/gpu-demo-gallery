@@ -29,14 +29,25 @@ fn lex(text: &str) -> Result<Vec<(usize, Tok)>, Error> {
                 i += 1;
             }
         } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
-            let end = text[i + 2..].find("*/").ok_or(Error { at: i, message: "unclosed comment".into() })?;
+            let end = text[i + 2..].find("*/").ok_or(Error {
+                at: i,
+                message: "unclosed comment".into(),
+            })?;
             i += end + 4;
         } else if c == b'"' {
-            let end = text[i + 1..].find('"').ok_or(Error { at: i, message: "unclosed string".into() })?;
+            let end = text[i + 1..].find('"').ok_or(Error {
+                at: i,
+                message: "unclosed string".into(),
+            })?;
             out.push((i, Tok::Str(text[i + 1..i + 1 + end].to_owned())));
             i += end + 2;
         } else if c == b'{' || c == b'}' || c == b'[' || c == b']' {
-            out.push((i, [Tok::Open, Tok::Close, Tok::LBracket, Tok::RBracket][b"{}[]".iter().position(|&x| x == c).unwrap()].clone()));
+            out.push((
+                i,
+                [Tok::Open, Tok::Close, Tok::LBracket, Tok::RBracket]
+                    [b"{}[]".iter().position(|&x| x == c).unwrap()]
+                .clone(),
+            ));
             i += 1;
         } else {
             let s = i;
@@ -45,7 +56,13 @@ fn lex(text: &str) -> Result<Vec<(usize, Tok)>, Error> {
             }
             let w = &text[s..i];
             match w.parse::<f32>() {
-                Ok(v) if w.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '.' || c == '+') => out.push((s, Tok::Num(v))),
+                Ok(v)
+                    if w.starts_with(|c: char| {
+                        c.is_ascii_digit() || c == '-' || c == '.' || c == '+'
+                    }) =>
+                {
+                    out.push((s, Tok::Num(v)))
+                }
                 _ => out.push((s, Tok::Word(w.to_owned()))),
             }
         }
@@ -60,7 +77,10 @@ struct P {
 
 impl P {
     fn fail<T>(&self, m: impl Into<String>) -> Result<T, Error> {
-        Err(Error { at: self.t.get(self.i).map_or(usize::MAX, |t| t.0), message: m.into() })
+        Err(Error {
+            at: self.t.get(self.i).map_or(usize::MAX, |t| t.0),
+            message: m.into(),
+        })
     }
     fn peek(&self) -> Option<&Tok> {
         self.t.get(self.i).map(|t| &t.1)
@@ -72,11 +92,17 @@ impl P {
     }
 
     fn node(&mut self) -> Result<Node, Error> {
-        let Some(Tok::Word(kind)) = self.next() else { return self.fail("expected a node kind") };
+        let Some(Tok::Word(kind)) = self.next() else {
+            return self.fail("expected a node kind");
+        };
         let Some(&(_, kname, fields)) = HUMAN_HEAD.iter().find(|c: &&Class| c.1 == kind) else {
             return self.fail(format!("unknown kind {kind}"));
         };
-        let mut node = Node { kind: kname, name: String::new(), fields: vec![] };
+        let mut node = Node {
+            kind: kname,
+            name: String::new(),
+            fields: vec![],
+        };
         match self.next() {
             Some(Tok::Word(n)) => {
                 node.name = n;
@@ -139,7 +165,10 @@ impl P {
 
 /// Reads a whole text scene; anything after the root node is an error.
 pub fn read(text: &str) -> Result<Node, Error> {
-    let mut p = P { t: lex(text)?, i: 0 };
+    let mut p = P {
+        t: lex(text)?,
+        i: 0,
+    };
     let n = p.node()?;
     if p.i != p.t.len() {
         return p.fail("text after the scene");

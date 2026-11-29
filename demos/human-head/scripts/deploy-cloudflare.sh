@@ -9,14 +9,14 @@ cd "$(dirname "$0")/.."
 WRANGLER="npx --yes wrangler@4.168.0"
 prepare=
 if [ "${1:-}" = --prepare ]; then prepare=1; shift; fi
-project=${1:-gas-station-port}
+project=${1:-human-head-port}
 site=dist/cloudflare
 sh scripts/build-web.sh >/dev/null
-sh scripts/pack.sh target/package/gas-station.xz
+sh scripts/pack.sh target/package/human-head.xz
 rm -rf "$site"
 mkdir -p "$site/local"
 cp -R dist/pkg dist/index.html "$site/"
-cp target/package/assets.json target/package/*.flac "$site/local/"
+cp target/package/assets.json target/package/background.mp3 "$site/local/"
 python3 - "$site/local" <<'PY2'
 import json
 from pathlib import Path

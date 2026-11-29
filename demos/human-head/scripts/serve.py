@@ -15,7 +15,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, path):
         path = path.split("?")[0]
         name = pathlib.PurePosixPath(path).name
-        if path == f"/local/{name}" and name.endswith((".xz", ".flac", ".json", ".part")):
+        if path == f"/local/{name}" and name.endswith((".xz", ".mp3", ".json", ".part")):
             decoded = unquote(name)
             if "/" not in decoded and "\\" not in decoded:
                 return str(LOCAL / decoded)

@@ -57,7 +57,14 @@ impl Image {
         }
     }
 
-    fn crop(&self, x0: usize, y0: usize, w: usize, h: usize, map: impl Fn(usize, usize) -> (usize, usize)) -> Image {
+    fn crop(
+        &self,
+        x0: usize,
+        y0: usize,
+        w: usize,
+        h: usize,
+        map: impl Fn(usize, usize) -> (usize, usize),
+    ) -> Image {
         let bpp = self.bpp();
         let mut data = vec![0; w * h * bpp];
         for r in 0..h {
@@ -67,7 +74,13 @@ impl Image {
                 data[(r * w + c) * bpp..][..bpp].copy_from_slice(&self.data[s..s + bpp]);
             }
         }
-        Image { width: w as u32, height: h as u32, texels: self.texels, data, alpha: self.alpha }
+        Image {
+            width: w as u32,
+            height: h as u32,
+            texels: self.texels,
+            data,
+            alpha: self.alpha,
+        }
     }
 }
 
@@ -111,7 +124,13 @@ pub fn tga(d: &[u8]) -> Result<Image, Error> {
     for p in px.chunks_exact(n) {
         data.extend_from_slice(&[p[2], p[1], p[0], if n == 4 { p[3] } else { 255 }]);
     }
-    let mut img = Image { width: w as u32, height: h as u32, texels: Texels::Rgba8, data, alpha: n == 4 };
+    let mut img = Image {
+        width: w as u32,
+        height: h as u32,
+        texels: Texels::Rgba8,
+        data,
+        alpha: n == 4,
+    };
     // Rows are kept bottom first (0x4a73f0 flips top-first files).
     if top {
         img.flip_rows();
@@ -126,7 +145,13 @@ pub fn exr(d: &[u8]) -> Result<Image, Error> {
         .no_deep_data()
         .largest_resolution_level()
         .rgba_channels(
-            |res, _| (res.width(), res.height(), vec![f16::ZERO; res.width() * res.height() * 4]),
+            |res, _| {
+                (
+                    res.width(),
+                    res.height(),
+                    vec![f16::ZERO; res.width() * res.height() * 4],
+                )
+            },
             |(w, _, px): &mut (usize, usize, Vec<f16>), pos, (r, g, b, a): (f16, f16, f16, f16)| {
                 let i = (pos.y() * *w + pos.x()) * 4;
                 px[i] = r;
@@ -143,7 +168,13 @@ pub fn exr(d: &[u8]) -> Result<Image, Error> {
     for v in px {
         data.extend_from_slice(&v.to_bits().to_le_bytes());
     }
-    let mut out = Image { width: w as u32, height: h as u32, texels: Texels::Rgba16F, data, alpha: true };
+    let mut out = Image {
+        width: w as u32,
+        height: h as u32,
+        texels: Texels::Rgba16F,
+        data,
+        alpha: true,
+    };
     out.flip_rows();
     Ok(out)
 }
@@ -163,15 +194,27 @@ pub fn dds(d: &[u8]) -> Result<Image, Error> {
         _ => return Err(format!("DDS {four:?} not supported").into()),
     };
     let bs = if dxt == 1 { 8 } else { 16 };
-    let blocks = d.get(128..128 + w.div_ceil(4) * h.div_ceil(4) * bs).ok_or("short DDS")?;
+    let blocks = d
+        .get(128..128 + w.div_ceil(4) * h.div_ceil(4) * bs)
+        .ok_or("short DDS")?;
     let mut data = vec![0u8; w * h * 4];
     for (bi, b) in blocks.chunks_exact(bs).enumerate() {
         let bx = bi % w.div_ceil(4) * 4;
         let by = bi / w.div_ceil(4) * 4;
-        let (alpha, color) = if dxt == 1 { (None, b) } else { (Some(&b[..8]), &b[8..]) };
+        let (alpha, color) = if dxt == 1 {
+            (None, b)
+        } else {
+            (Some(&b[..8]), &b[8..])
+        };
         let c0 = u16::from_le_bytes([color[0], color[1]]);
         let c1 = u16::from_le_bytes([color[2], color[3]]);
-        let e = |c: u16| [((c >> 11) & 31) as u32 * 255 / 31, ((c >> 5) & 63) as u32 * 255 / 63, (c & 31) as u32 * 255 / 31];
+        let e = |c: u16| {
+            [
+                ((c >> 11) & 31) as u32 * 255 / 31,
+                ((c >> 5) & 63) as u32 * 255 / 63,
+                (c & 31) as u32 * 255 / 31,
+            ]
+        };
         let (p0, p1) = (e(c0), e(c1));
         let mut pal = [[0u32; 4]; 4];
         pal[0] = [p0[0], p0[1], p0[2], 255];
@@ -225,12 +268,23 @@ pub fn dds(d: &[u8]) -> Result<Image, Error> {
             if x < w && y < h {
                 let p = pal[((bits >> (2 * i)) & 3) as usize];
                 let o = (y * w + x) * 4;
-                data[o..o + 4].copy_from_slice(&[p[0] as u8, p[1] as u8, p[2] as u8, (p[3].min(alphas[i])) as u8]);
+                data[o..o + 4].copy_from_slice(&[
+                    p[0] as u8,
+                    p[1] as u8,
+                    p[2] as u8,
+                    (p[3].min(alphas[i])) as u8,
+                ]);
             }
         }
     }
     // DDS rows are top first and the loader (0x4a6d30) keeps them so.
-    Ok(Image { width: w as u32, height: h as u32, texels: Texels::Rgba8, data, alpha: dxt != 1 })
+    Ok(Image {
+        width: w as u32,
+        height: h as u32,
+        texels: Texels::Rgba8,
+        data,
+        alpha: dxt != 1,
+    })
 }
 
 /// Loads by extension (`0x4a6ea0`).

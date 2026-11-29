@@ -44,7 +44,10 @@ impl Var {
     pub fn constants(&self) -> Option<(u32, u32)> {
         let r = self.resource.strip_prefix("c[")?;
         let (i, rest) = r.split_once(']')?;
-        let n = rest.trim().strip_prefix(',').map_or(Some(1), |n| n.trim().parse().ok())?;
+        let n = rest
+            .trim()
+            .strip_prefix(',')
+            .map_or(Some(1), |n| n.trim().parse().ok())?;
         Some((i.parse().ok()?, n))
     }
     /// `texunit 3`.
@@ -85,9 +88,25 @@ struct Dst {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Ins {
-    Op { op: String, ty: char, sat: bool, cc: bool, dst: Dst, src: Vec<Src> },
-    Tex { proj: bool, dst: Dst, coord: Src, unit: u32, target: Target },
-    If { test: String, comp: u8 },
+    Op {
+        op: String,
+        ty: char,
+        sat: bool,
+        cc: bool,
+        dst: Dst,
+        src: Vec<Src>,
+    },
+    Tex {
+        proj: bool,
+        dst: Dst,
+        coord: Src,
+        unit: u32,
+        target: Target,
+    },
+    If {
+        test: String,
+        comp: u8,
+    },
     Else,
     EndIf,
 }
@@ -170,7 +189,12 @@ fn split_suffix(s: &str) -> (&str, Option<&str>) {
     // A suffix is after the last '.', unless that dot is in `vertex.attrib[0]` style names.
     if let Some(d) = s.rfind('.') {
         let tail = &s[d + 1..];
-        if !tail.is_empty() && tail.bytes().all(|b| b"xyzwrgba".contains(&b)) && !s[..d].ends_with("result") && !s[..d].ends_with("fragment") && !s[..d].ends_with("vertex") {
+        if !tail.is_empty()
+            && tail.bytes().all(|b| b"xyzwrgba".contains(&b))
+            && !s[..d].ends_with("result")
+            && !s[..d].ends_with("fragment")
+            && !s[..d].ends_with("vertex")
+        {
             return (&s[..d], Some(tail));
         }
     }
@@ -180,7 +204,14 @@ fn split_suffix(s: &str) -> (&str, Option<&str>) {
 fn reg(s: &str, temps: &[String], outputs: &BTreeMap<String, Reg>) -> Result<Reg, Error> {
     if let Some(l) = s.strip_prefix('{') {
         let l = l.strip_suffix('}').ok_or(Error(format!("literal {s}")))?;
-        let v: Vec<f32> = l.split(',').map(|x| x.trim().parse::<f32>().map_err(|_| Error(format!("literal {s}")))).collect::<Result<_, _>>()?;
+        let v: Vec<f32> = l
+            .split(',')
+            .map(|x| {
+                x.trim()
+                    .parse::<f32>()
+                    .map_err(|_| Error(format!("literal {s}")))
+            })
+            .collect::<Result<_, _>>()?;
         let mut out = [0.0, 0.0, 0.0, 1.0];
         match v.len() {
             1 => out = [v[0]; 4],
@@ -228,12 +259,20 @@ fn src(s: &str, temps: &[String], outputs: &BTreeMap<String, Reg>) -> Result<Src
         s = r.strip_suffix('|').ok_or(Error(format!("abs {s}")))?;
     }
     let (r, suf) = split_suffix(s);
-    Ok(Src { reg: reg(r, temps, outputs)?, neg, abs, swz: suf.map(swizzle).transpose()?.unwrap_or([0, 1, 2, 3]) })
+    Ok(Src {
+        reg: reg(r, temps, outputs)?,
+        neg,
+        abs,
+        swz: suf.map(swizzle).transpose()?.unwrap_or([0, 1, 2, 3]),
+    })
 }
 
 fn dst(s: &str, temps: &[String], outputs: &BTreeMap<String, Reg>) -> Result<Dst, Error> {
     let (r, suf) = split_suffix(s.trim());
-    Ok(Dst { reg: reg(r, temps, outputs)?, mask: suf.map(mask).transpose()?.unwrap_or([true; 4]) })
+    Ok(Dst {
+        reg: reg(r, temps, outputs)?,
+        mask: suf.map(mask).transpose()?.unwrap_or([true; 4]),
+    })
 }
 
 /// Splits operands at commas outside braces.
@@ -263,7 +302,14 @@ pub fn parse(text: &str) -> Result<Program, Error> {
         Some("!!NVfp4.0") => Stage::Fragment,
         h => return err(format!("not a gp4 listing: {h:?}")),
     };
-    let mut p = Program { stage, vars: vec![], constants: 0, textures: BTreeMap::new(), temps: vec![], code: vec![] };
+    let mut p = Program {
+        stage,
+        vars: vec![],
+        constants: 0,
+        textures: BTreeMap::new(),
+        temps: vec![],
+        code: vec![],
+    };
     let mut outputs = BTreeMap::new();
     let mut ended = false;
     for line in lines {
@@ -292,7 +338,9 @@ pub fn parse(text: &str) -> Result<Program, Error> {
             ended = true;
             continue;
         }
-        let line = line.strip_suffix(';').ok_or(Error(format!("no ';': {line}")))?;
+        let line = line
+            .strip_suffix(';')
+            .ok_or(Error(format!("no ';': {line}")))?;
         let (opc, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
         match opc {
@@ -303,9 +351,16 @@ pub fn parse(text: &str) -> Result<Program, Error> {
             }
             "PARAM" => {
                 // PARAM c[29] = { program.local[0..28] };
-                let n = rest.strip_prefix("c[").and_then(|r| r.split_once(']')).and_then(|(n, _)| n.parse().ok());
+                let n = rest
+                    .strip_prefix("c[")
+                    .and_then(|r| r.split_once(']'))
+                    .and_then(|(n, _)| n.parse().ok());
                 let n: u32 = n.ok_or(Error(format!("PARAM {rest}")))?;
-                let want = if n == 1 { "program.local[0]".to_string() } else { format!("program.local[0..{}]", n - 1) };
+                let want = if n == 1 {
+                    "program.local[0]".to_string()
+                } else {
+                    format!("program.local[0..{}]", n - 1)
+                };
                 if !rest.contains(&want) {
                     return err(format!("PARAM {rest}"));
                 }
@@ -313,7 +368,9 @@ pub fn parse(text: &str) -> Result<Program, Error> {
             }
             "TEMP" => p.temps.extend(rest.split(',').map(|t| t.trim().to_owned())),
             "OUTPUT" => {
-                let (name, what) = rest.split_once('=').ok_or(Error(format!("OUTPUT {rest}")))?;
+                let (name, what) = rest
+                    .split_once('=')
+                    .ok_or(Error(format!("OUTPUT {rest}")))?;
                 let r = reg(what.trim(), &[], &BTreeMap::new())?;
                 outputs.insert(name.trim().to_owned(), r);
             }
@@ -323,7 +380,10 @@ pub fn parse(text: &str) -> Result<Program, Error> {
                 if !["EQ", "NE", "GT", "GE", "LT", "LE"].contains(&t) || c.len() != 1 {
                     return err(format!("IF {rest}"));
                 }
-                p.code.push(Ins::If { test: t.into(), comp: comp[0] });
+                p.code.push(Ins::If {
+                    test: t.into(),
+                    comp: comp[0],
+                });
             }
             "ELSE" => p.code.push(Ins::Else),
             "ENDIF" => p.code.push(Ins::EndIf),
@@ -369,7 +429,8 @@ pub fn parse(text: &str) -> Result<Program, Error> {
                 }
                 let n = match op.as_str() {
                     "MOV" | "RCP" | "RSQ" | "TRUNC" | "I2F" => 1,
-                    "ADD" | "MUL" | "DP3" | "DP4" | "MIN" | "MAX" | "SGT" | "SLT" | "SGE" | "SLE" | "POW" | "DIV" => 2,
+                    "ADD" | "MUL" | "DP3" | "DP4" | "MIN" | "MAX" | "SGT" | "SLT" | "SGE"
+                    | "SLE" | "POW" | "DIV" => 2,
                     "MAD" => 3,
                     _ => return err(format!("opcode {opc}")),
                 };
@@ -383,7 +444,10 @@ pub fn parse(text: &str) -> Result<Program, Error> {
                     sat,
                     cc,
                     dst: dst(o[0], &p.temps, &outputs)?,
-                    src: o[1..].iter().map(|s| src(s, &p.temps, &outputs)).collect::<Result<_, _>>()?,
+                    src: o[1..]
+                        .iter()
+                        .map(|s| src(s, &p.temps, &outputs))
+                        .collect::<Result<_, _>>()?,
                 });
             }
         }
@@ -410,17 +474,32 @@ fn check_integer_use(p: &Program) -> Result<(), Error> {
                     return err("TRUNC without .U");
                 }
                 // The next reader of the written components must be I2F, or none (CC only).
-                let Reg::Temp(t) = &dst.reg else { return err("TRUNC to a non-temporary") };
+                let Reg::Temp(t) = &dst.reg else {
+                    return err("TRUNC to a non-temporary");
+                };
                 for later in &p.code[i + 1..] {
-                    if let Ins::Op { op: lop, src, dst: ldst, .. } = later {
-                        let reads = src.iter().any(|s| s.reg == Reg::Temp(t.clone()) && read_components(lop, s, ldst).iter().any(|&c| dst.mask[c as usize]));
+                    if let Ins::Op {
+                        op: lop,
+                        src,
+                        dst: ldst,
+                        ..
+                    } = later
+                    {
+                        let reads = src.iter().any(|s| {
+                            s.reg == Reg::Temp(t.clone())
+                                && read_components(lop, s, ldst)
+                                    .iter()
+                                    .any(|&c| dst.mask[c as usize])
+                        });
                         if reads {
                             if lop != "I2F" {
                                 return err(format!("TRUNC result read by {lop}"));
                             }
                             break;
                         }
-                        if ldst.reg == Reg::Temp(t.clone()) && (0..4).all(|c| !dst.mask[c] || ldst.mask[c]) {
+                        if ldst.reg == Reg::Temp(t.clone())
+                            && (0..4).all(|c| !dst.mask[c] || ldst.mask[c])
+                        {
                             break;
                         }
                     }
@@ -466,7 +545,11 @@ const C: [char; 4] = ['x', 'y', 'z', 'w'];
 fn f(v: f32) -> String {
     if v.is_finite() {
         let s = format!("{v:?}");
-        if s.contains('.') || s.contains('e') { s } else { format!("{s}.0") }
+        if s.contains('.') || s.contains('e') {
+            s
+        } else {
+            format!("{s}.0")
+        }
     } else if v.is_nan() {
         "bitcast<f32>(0x7fc00000u)".into()
     } else if v > 0.0 {
@@ -480,7 +563,13 @@ fn reg_name(r: &Reg) -> String {
     match r {
         Reg::Temp(t) => format!("r_{t}"),
         Reg::Const(i) => format!("u.c[{i}]"),
-        Reg::Literal(v) => format!("vec4<f32>({}, {}, {}, {})", f(v[0]), f(v[1]), f(v[2]), f(v[3])),
+        Reg::Literal(v) => format!(
+            "vec4<f32>({}, {}, {}, {})",
+            f(v[0]),
+            f(v[1]),
+            f(v[2]),
+            f(v[3])
+        ),
         Reg::Attrib(i) => format!("vin.a{i}"),
         Reg::TexCoordIn(i) => format!("fin.t{i}"),
         Reg::Position => "o_pos".into(),
@@ -492,7 +581,10 @@ fn reg_name(r: &Reg) -> String {
 fn src_expr(s: &Src) -> String {
     let mut e = reg_name(&s.reg);
     if s.swz != [0, 1, 2, 3] {
-        e = format!("{e}.{}", s.swz.iter().map(|&c| C[c as usize]).collect::<String>());
+        e = format!(
+            "{e}.{}",
+            s.swz.iter().map(|&c| C[c as usize]).collect::<String>()
+        );
     }
     if s.abs {
         e = format!("abs({e})");
@@ -504,7 +596,10 @@ fn src_expr(s: &Src) -> String {
 }
 
 pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
-    let mut iface = Interface { constants: p.constants.max(1), ..Default::default() };
+    let mut iface = Interface {
+        constants: p.constants.max(1),
+        ..Default::default()
+    };
     let mut out = String::new();
     let mut attribs = std::collections::BTreeSet::new();
     let mut tcs = std::collections::BTreeSet::new();
@@ -532,7 +627,12 @@ pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
 
     // Vertex programs bind in group 0, fragment programs in group 1.
     let g = if p.stage == Stage::Vertex { 0 } else { 1 };
-    writeln!(out, "struct L {{ c: array<vec4<f32>, {}> }};", iface.constants).unwrap();
+    writeln!(
+        out,
+        "struct L {{ c: array<vec4<f32>, {}> }};",
+        iface.constants
+    )
+    .unwrap();
     writeln!(out, "@group({g}) @binding(0) var<uniform> u: L;").unwrap();
     for (k, &(unit, t)) in iface.textures.iter().enumerate() {
         let (tt, st) = match t {
@@ -540,8 +640,18 @@ pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
             Target::Cube => ("texture_cube<f32>", "sampler"),
             Target::Shadow2D => ("texture_depth_2d", "sampler_comparison"),
         };
-        writeln!(out, "@group({g}) @binding({}) var tex{unit}: {tt};", 1 + 2 * k).unwrap();
-        writeln!(out, "@group({g}) @binding({}) var smp{unit}: {st};", 2 + 2 * k).unwrap();
+        writeln!(
+            out,
+            "@group({g}) @binding({}) var tex{unit}: {tt};",
+            1 + 2 * k
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "@group({g}) @binding({}) var smp{unit}: {st};",
+            2 + 2 * k
+        )
+        .unwrap();
     }
     match p.stage {
         Stage::Vertex => {
@@ -573,7 +683,11 @@ pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
                 writeln!(out, "  @builtin(position) fc: vec4<f32>,").unwrap();
             }
             writeln!(out, "}};").unwrap();
-            writeln!(out, "@fragment fn main(fin: FIn) -> @location(0) vec4<f32> {{").unwrap();
+            writeln!(
+                out,
+                "@fragment fn main(fin: FIn) -> @location(0) vec4<f32> {{"
+            )
+            .unwrap();
             writeln!(out, "  var o_col = vec4<f32>(0.0, 0.0, 0.0, 0.0);").unwrap();
         }
     }
@@ -608,7 +722,9 @@ pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
                 preds.push(name);
             }
             Ins::Else => {
-                let Some(cur) = preds.pop() else { return err("ELSE without IF") };
+                let Some(cur) = preds.pop() else {
+                    return err("ELSE without IF");
+                };
                 let outer = preds.last().cloned();
                 let name = format!("p{npred}");
                 npred += 1;
@@ -622,21 +738,46 @@ pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
             Ins::EndIf => {
                 preds.pop().ok_or(Error("ENDIF without IF".into()))?;
             }
-            Ins::Tex { proj, dst, coord, unit, target } => {
+            Ins::Tex {
+                proj,
+                dst,
+                coord,
+                unit,
+                target,
+            } => {
                 let c = src_expr(coord);
                 let e = match (target, proj) {
-                    (Target::T2D, false) => format!("textureSample(tex{unit}, smp{unit}, ({c}).xy)"),
-                    (Target::T2D, true) => format!("textureSample(tex{unit}, smp{unit}, ({c}).xy / ({c}).w)"),
-                    (Target::Cube, false) => format!("textureSample(tex{unit}, smp{unit}, ({c}).xyz)"),
+                    (Target::T2D, false) => {
+                        format!("textureSample(tex{unit}, smp{unit}, ({c}).xy)")
+                    }
+                    (Target::T2D, true) => {
+                        format!("textureSample(tex{unit}, smp{unit}, ({c}).xy / ({c}).w)")
+                    }
+                    (Target::Cube, false) => {
+                        format!("textureSample(tex{unit}, smp{unit}, ({c}).xyz)")
+                    }
                     (Target::Cube, true) => return err("TXP on a cube map"),
                     (Target::Shadow2D, p) => {
-                        let div = if *p { format!(" / ({c}).w") } else { String::new() };
-                        format!("vec4<f32>(textureSampleCompareLevel(tex{unit}, smp{unit}, ({c}).xy{div}, ({c}).z{div}))")
+                        let div = if *p {
+                            format!(" / ({c}).w")
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "vec4<f32>(textureSampleCompareLevel(tex{unit}, smp{unit}, ({c}).xy{div}, ({c}).z{div}))"
+                        )
                     }
                 };
                 return_write(&mut out, dst, &e, false, false, preds.last())?;
             }
-            Ins::Op { op, ty: _, sat, cc, dst, src } => {
+            Ins::Op {
+                op,
+                ty: _,
+                sat,
+                cc,
+                dst,
+                src,
+            } => {
                 let s: Vec<String> = src.iter().map(src_expr).collect();
                 let sc = |i: usize| format!("{}.x", wrap(&s[i]));
                 let e = match op.as_str() {
@@ -652,10 +793,22 @@ pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
                     "RSQ" => format!("vec4<f32>(inverseSqrt(abs({})))", sc(0)),
                     "POW" => format!("vec4<f32>(exp2({} * log2(abs({}))))", sc(1), sc(0)),
                     "DIV" => format!("{} / {}", s[0], sc(1)),
-                    "SGT" => format!("select(vec4<f32>(0.0), vec4<f32>(1.0), {} > {})", s[0], s[1]),
-                    "SLT" => format!("select(vec4<f32>(0.0), vec4<f32>(1.0), {} < {})", s[0], s[1]),
-                    "SGE" => format!("select(vec4<f32>(0.0), vec4<f32>(1.0), {} >= {})", s[0], s[1]),
-                    "SLE" => format!("select(vec4<f32>(0.0), vec4<f32>(1.0), {} <= {})", s[0], s[1]),
+                    "SGT" => format!(
+                        "select(vec4<f32>(0.0), vec4<f32>(1.0), {} > {})",
+                        s[0], s[1]
+                    ),
+                    "SLT" => format!(
+                        "select(vec4<f32>(0.0), vec4<f32>(1.0), {} < {})",
+                        s[0], s[1]
+                    ),
+                    "SGE" => format!(
+                        "select(vec4<f32>(0.0), vec4<f32>(1.0), {} >= {})",
+                        s[0], s[1]
+                    ),
+                    "SLE" => format!(
+                        "select(vec4<f32>(0.0), vec4<f32>(1.0), {} <= {})",
+                        s[0], s[1]
+                    ),
                     // Unsigned truncation of a value; see check_integer_use.
                     "TRUNC" => format!("trunc(max({}, vec4<f32>(0.0)))", s[0]),
                     _ => return err(format!("opcode {op}")),
@@ -671,7 +824,11 @@ pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
         Stage::Vertex => {
             let y = if opts.flip_y { "-o_pos.y" } else { "o_pos.y" };
             writeln!(out, "  var vo: VOut;").unwrap();
-            writeln!(out, "  vo.pos = vec4<f32>(o_pos.x, {y}, (o_pos.z + o_pos.w) * 0.5, o_pos.w);").unwrap();
+            writeln!(
+                out,
+                "  vo.pos = vec4<f32>(o_pos.x, {y}, (o_pos.z + o_pos.w) * 0.5, o_pos.w);"
+            )
+            .unwrap();
             for i in 0..8 {
                 writeln!(out, "  vo.t{i} = o_t{i};").unwrap();
             }
@@ -683,23 +840,39 @@ pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
 }
 
 fn wrap(e: &str) -> String {
-    if e.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'[' || b == b']') { e.to_owned() } else { format!("({e})") }
+    if e.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'[' || b == b']')
+    {
+        e.to_owned()
+    } else {
+        format!("({e})")
+    }
 }
 
 /// Writes `e` (a vec4 expression) to the masked components of `dst`, saturating and updating
 /// the condition code as asked, under the predicate of the innermost IF.
-fn return_write(out: &mut String, dst: &Dst, e: &str, sat: bool, cc: bool, pred: Option<&String>) -> Result<(), Error> {
-    if matches!(dst.reg, Reg::Const(_) | Reg::Literal(_) | Reg::Attrib(_) | Reg::TexCoordIn(_)) {
+fn return_write(
+    out: &mut String,
+    dst: &Dst,
+    e: &str,
+    sat: bool,
+    cc: bool,
+    pred: Option<&String>,
+) -> Result<(), Error> {
+    if matches!(
+        dst.reg,
+        Reg::Const(_) | Reg::Literal(_) | Reg::Attrib(_) | Reg::TexCoordIn(_)
+    ) {
         return err("write to a read-only register");
     }
-    let v = if sat { format!("clamp({e}, vec4<f32>(0.0), vec4<f32>(1.0))") } else { e.to_owned() };
+    let v = if sat {
+        format!("clamp({e}, vec4<f32>(0.0), vec4<f32>(1.0))")
+    } else {
+        e.to_owned()
+    };
     writeln!(out, "  {{\n    let v = {v};").unwrap();
     let d = reg_name(&dst.reg);
-    for c in 0..4 {
-        if !dst.mask[c] {
-            continue;
-        }
-        let k = C[c];
+    for (&k, _) in C.iter().zip(dst.mask).filter(|m| m.1) {
         match pred {
             Some(p) => {
                 writeln!(out, "    {d}.{k} = select({d}.{k}, v.{k}, {p});").unwrap();

@@ -17,10 +17,30 @@ use crate::scene::Scene;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Static,
-    DropDown { open: bool, auto_close: bool, image: Option<String>, open_pos: [f32; 2], open_size: [f32; 2] },
-    OnOff { on: bool, on_color: [f32; 4], off_color: [f32; 4], image: Option<String>, callback: String },
-    Slider { value: f32, color: [f32; 4], bar: Option<String>, knob: Option<String>, callback: String },
-    Icon { image: Option<String> },
+    DropDown {
+        open: bool,
+        auto_close: bool,
+        image: Option<String>,
+        open_pos: [f32; 2],
+        open_size: [f32; 2],
+    },
+    OnOff {
+        on: bool,
+        on_color: [f32; 4],
+        off_color: [f32; 4],
+        image: Option<String>,
+        callback: String,
+    },
+    Slider {
+        value: f32,
+        color: [f32; 4],
+        bar: Option<String>,
+        knob: Option<String>,
+        callback: String,
+    },
+    Icon {
+        image: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -37,8 +57,15 @@ pub struct Widget {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Button { callback: String, name: String, on: bool },
-    Slider { callback: String, value: f32 },
+    Button {
+        callback: String,
+        name: String,
+        on: bool,
+    },
+    Slider {
+        callback: String,
+        value: f32,
+    },
 }
 
 pub struct Ui {
@@ -57,7 +84,12 @@ fn v(n: &Node, f: &str, k: usize, d: f32) -> f32 {
 
 fn color(n: &Node, f: &str, d: [f32; 4]) -> [f32; 4] {
     match n.vector(f) {
-        Some(c) => [c.first().copied().unwrap_or(d[0]), c.get(1).copied().unwrap_or(d[1]), c.get(2).copied().unwrap_or(d[2]), c.get(3).copied().unwrap_or(1.0)],
+        Some(c) => [
+            c.first().copied().unwrap_or(d[0]),
+            c.get(1).copied().unwrap_or(d[1]),
+            c.get(2).copied().unwrap_or(d[2]),
+            c.get(3).copied().unwrap_or(1.0),
+        ],
         None => d,
     }
 }
@@ -73,7 +105,13 @@ fn corner(n: &Node) -> u32 {
 
 impl Ui {
     pub fn new(menu: &Node, _scene: &Scene) -> Result<Ui, crate::Error> {
-        let mut ui = Ui { widgets: vec![], roots: vec![], px: (1920.0, 1200.0), dragging: None, sizes: Default::default() };
+        let mut ui = Ui {
+            widgets: vec![],
+            roots: vec![],
+            px: (1920.0, 1200.0),
+            dragging: None,
+            sizes: Default::default(),
+        };
         fn add(ui: &mut Ui, n: &Node) -> Result<usize, crate::Error> {
             let s = |f: &str| n.str(f).map(str::to_owned);
             let kind = match n.kind {
@@ -113,7 +151,11 @@ impl Ui {
                 size: [v(n, "size", 0, 0.0), v(n, "size", 1, 0.0)],
                 children: vec![],
             });
-            let kids = n.many("menuItems").iter().map(|c| add(ui, c)).collect::<Result<Vec<_>, _>>()?;
+            let kids = n
+                .many("menuItems")
+                .iter()
+                .map(|c| add(ui, c))
+                .collect::<Result<Vec<_>, _>>()?;
             ui.widgets[at].children = kids;
             Ok(at)
         }
@@ -149,18 +191,31 @@ impl Ui {
     }
 
     fn pic(&self, name: &Option<String>) -> (f32, f32) {
-        name.as_ref().and_then(|n| self.sizes.get(n)).map_or((0.0, 0.0), |&(w, h)| (w as f32, h as f32))
+        name.as_ref()
+            .and_then(|n| self.sizes.get(n))
+            .map_or((0.0, 0.0), |&(w, h)| (w as f32, h as f32))
     }
 
     /// (x, y, w, h) in window fractions from the top left (`0x4404f0`, `0x4405a0`).
-    fn rect(&self, corner: u32, pixels: bool, pos: [f32; 2], size: [f32; 2], pic: (f32, f32)) -> [f32; 4] {
+    fn rect(
+        &self,
+        corner: u32,
+        pixels: bool,
+        pos: [f32; 2],
+        size: [f32; 2],
+        pic: (f32, f32),
+    ) -> [f32; 4] {
         let (ox, oy) = match corner {
             1 => (0.0, 1.0),
             2 => (1.0, 0.0),
             3 => (1.0, 1.0),
             _ => (0.0, 0.0),
         };
-        let (x, y) = if pixels { (ox + pos[0] / self.px.0, oy + pos[1] / self.px.1) } else { (ox + pos[0], oy + pos[1]) };
+        let (x, y) = if pixels {
+            (ox + pos[0] / self.px.0, oy + pos[1] / self.px.1)
+        } else {
+            (ox + pos[0], oy + pos[1])
+        };
         let (w, h) = if size[0] == 0.0 {
             (pic.0 / self.px.0, pic.1 / self.px.1)
         } else if pixels {
@@ -183,7 +238,13 @@ impl Ui {
 
     fn button_rect(&self, i: usize) -> Option<[f32; 4]> {
         let w = &self.widgets[i];
-        if let Kind::DropDown { image, open_pos, open_size, .. } = &w.kind {
+        if let Kind::DropDown {
+            image,
+            open_pos,
+            open_size,
+            ..
+        } = &w.kind
+        {
             Some(self.rect(w.corner, w.pixels, *open_pos, *open_size, self.pic(image)))
         } else {
             None
@@ -221,7 +282,9 @@ impl Ui {
 
     fn slider_value(&self, i: usize, x: f32) -> f32 {
         let r = self.widget_rect(i);
-        let Kind::Slider { knob, .. } = &self.widgets[i].kind else { return 0.0 };
+        let Kind::Slider { knob, .. } = &self.widgets[i].kind else {
+            return 0.0;
+        };
         let (kw, kh) = self.pic(knob);
         let knob_w = if kh > 0.0 { kw / kh * r[3] } else { 0.0 };
         (((x - r[0]) - knob_w * 0.5) / (r[2] - knob_w)).clamp(0.0, 1.0)
@@ -250,7 +313,11 @@ impl Ui {
                     if let Kind::OnOff { on: o, .. } = &mut self.widgets[i].kind {
                         *o = on;
                     }
-                    events.push(Event::Button { callback, name: self.widgets[i].name.clone(), on });
+                    events.push(Event::Button {
+                        callback,
+                        name: self.widgets[i].name.clone(),
+                        on,
+                    });
                 }
                 Kind::Slider { callback, .. } => {
                     let v = self.slider_value(i, x);
@@ -265,7 +332,11 @@ impl Ui {
             // Drop-downs that close when one of their items is used.
             for p in 0..self.widgets.len() {
                 if self.widgets[p].children.contains(&i)
-                    && let Kind::DropDown { open, auto_close: true, .. } = &mut self.widgets[p].kind
+                    && let Kind::DropDown {
+                        open,
+                        auto_close: true,
+                        ..
+                    } = &mut self.widgets[p].kind
                     && self.dragging.is_none()
                 {
                     *open = false;
@@ -277,11 +348,19 @@ impl Ui {
     }
 
     pub fn drag(&mut self, x: f32) -> Vec<Event> {
-        let Some(i) = self.dragging else { return vec![] };
+        let Some(i) = self.dragging else {
+            return vec![];
+        };
         let v = self.slider_value(i, x);
-        if let Kind::Slider { value, callback, .. } = &mut self.widgets[i].kind {
+        if let Kind::Slider {
+            value, callback, ..
+        } = &mut self.widgets[i].kind
+        {
             *value = v;
-            return vec![Event::Slider { callback: callback.clone(), value: v }];
+            return vec![Event::Slider {
+                callback: callback.clone(),
+                value: v,
+            }];
         }
         vec![]
     }
@@ -294,7 +373,11 @@ impl Ui {
         if let Some(i) = self.dragging.take() {
             for p in 0..self.widgets.len() {
                 if self.widgets[p].children.contains(&i)
-                    && let Kind::DropDown { open, auto_close: true, .. } = &mut self.widgets[p].kind
+                    && let Kind::DropDown {
+                        open,
+                        auto_close: true,
+                        ..
+                    } = &mut self.widgets[p].kind
                 {
                     *open = false;
                 }
@@ -303,7 +386,12 @@ impl Ui {
     }
 
     /// The menus' draws for the end of the window pass.
-    pub fn prepare(&mut self, r: &mut Renderer, scene: &Scene, progs: &ProgramMap) -> Result<Vec<Prepared>, crate::Error> {
+    pub fn prepare(
+        &mut self,
+        r: &mut Renderer,
+        scene: &Scene,
+        progs: &ProgramMap,
+    ) -> Result<Vec<Prepared>, crate::Error> {
         if self.sizes.is_empty() {
             for (i, t) in scene.textures.iter().enumerate() {
                 if let Some(tex) = &r.textures[i] {
@@ -315,8 +403,14 @@ impl Ui {
         let fs_color = *progs.get("_tex_mod_color").ok_or("no _tex_mod_color")?;
         let fs_tex = *progs.get("_texture").ok_or("no _texture")?;
         let mut out = Vec::new();
-        let mut quad = |r: &mut Renderer, rect: [f32; 4], tex: &Option<String>, color: Option<[f32; 4]>| -> Result<(), crate::Error> {
-            let Some(t) = tex.as_ref().and_then(|t| scene.texture(t)) else { return Ok(()) };
+        let mut quad = |r: &mut Renderer,
+                        rect: [f32; 4],
+                        tex: &Option<String>,
+                        color: Option<[f32; 4]>|
+         -> Result<(), crate::Error> {
+            let Some(t) = tex.as_ref().and_then(|t| scene.texture(t)) else {
+                return Ok(());
+            };
             let (x0, x1) = (2.0 * rect[0] - 1.0, 2.0 * (rect[0] + rect[2]) - 1.0);
             let (y0, y1) = (1.0 - 2.0 * (rect[1] + rect[3]), 1.0 - 2.0 * rect[1]);
             let fs = if color.is_some() { fs_color } else { fs_tex };
@@ -330,17 +424,48 @@ impl Ui {
             {
                 // [I] The drop-down's own button: white when open, 0.7 grey when closed, as in
                 // the 2003 viewers.
-                let c = if *open { [1.0; 4] } else { [0.7, 0.7, 0.7, 1.0] };
+                let c = if *open {
+                    [1.0; 4]
+                } else {
+                    [0.7, 0.7, 0.7, 1.0]
+                };
                 quad(r, b, image, Some(c))?;
             }
             let rect = self.widget_rect(i);
             match &w.kind {
-                Kind::OnOff { on, on_color, off_color, image, .. } => quad(r, rect, image, Some(if *on { *on_color } else { *off_color }))?,
-                Kind::Slider { value, color, bar, knob, .. } => {
+                Kind::OnOff {
+                    on,
+                    on_color,
+                    off_color,
+                    image,
+                    ..
+                } => quad(
+                    r,
+                    rect,
+                    image,
+                    Some(if *on { *on_color } else { *off_color }),
+                )?,
+                Kind::Slider {
+                    value,
+                    color,
+                    bar,
+                    knob,
+                    ..
+                } => {
                     quad(r, rect, bar, Some(*color))?;
                     let (kw, kh) = self.pic(knob);
                     let knob_w = if kh > 0.0 { kw / kh * rect[3] } else { 0.0 };
-                    quad(r, [rect[0] + value * (rect[2] - knob_w), rect[1], knob_w, rect[3]], knob, Some(*color))?;
+                    quad(
+                        r,
+                        [
+                            rect[0] + value * (rect[2] - knob_w),
+                            rect[1],
+                            knob_w,
+                            rect[3],
+                        ],
+                        knob,
+                        Some(*color),
+                    )?;
                 }
                 Kind::Icon { image } => quad(r, rect, image, None)?,
                 _ => {}

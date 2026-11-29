@@ -64,12 +64,35 @@ pub struct Light {
 
 #[derive(Debug, Clone)]
 pub enum Param {
-    Float { name: String, value: Vec4 },
-    Transform { name: String, transform: Option<usize>, pass: Option<String>, map: u32 },
-    Light { name: String, light: usize, property: u32, space: u32 },
-    Misc { name: String, param: u32 },
-    Texture { name: String, texture: String, sampler: String },
-    Buffer { name: String, members: Vec<Param> },
+    Float {
+        name: String,
+        value: Vec4,
+    },
+    Transform {
+        name: String,
+        transform: Option<usize>,
+        pass: Option<String>,
+        map: u32,
+    },
+    Light {
+        name: String,
+        light: usize,
+        property: u32,
+        space: u32,
+    },
+    Misc {
+        name: String,
+        param: u32,
+    },
+    Texture {
+        name: String,
+        texture: String,
+        sampler: String,
+    },
+    Buffer {
+        name: String,
+        members: Vec<Param>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -153,7 +176,13 @@ pub struct Sampler {
 
 /// `_TextureDefault`, and what a texture parameter without a state gets: linear filters,
 /// linear mip filter, clamp to edge (the NVSamplerState constructor's defaults).
-pub const SAMPLER_DEFAULT: Sampler = Sampler { min: 2, mag: 2, mip: 2, wrap: [0; 3], compare: false };
+pub const SAMPLER_DEFAULT: Sampler = Sampler {
+    min: 2,
+    mag: 2,
+    mip: 2,
+    wrap: [0; 3],
+    compare: false,
+};
 
 #[derive(Debug, Clone)]
 pub struct Array {
@@ -187,7 +216,9 @@ pub struct Scene {
 }
 
 fn v3(n: &Node, f: &str, d: Vec3) -> Vec3 {
-    n.vector(f).filter(|v| v.len() >= 3).map_or(d, |v| [v[0], v[1], v[2]])
+    n.vector(f)
+        .filter(|v| v.len() >= 3)
+        .map_or(d, |v| [v[0], v[1], v[2]])
 }
 
 fn v4(n: &Node, f: &str) -> Vec4 {
@@ -264,13 +295,20 @@ impl Scene {
     fn param(&self, n: &Node) -> Result<Param, Error> {
         let name = n.str("paramName").unwrap_or("").to_owned();
         Ok(match n.kind {
-            "FloatParam" => Param::Float { name, value: v4(n, "value") },
+            "FloatParam" => Param::Float {
+                name,
+                value: v4(n, "value"),
+            },
             "TransformParam" => {
                 let t = n.str("transform").unwrap_or("");
                 let p = n.str("renderPass").unwrap_or("");
                 Param::Transform {
                     name,
-                    transform: if t.is_empty() { None } else { Some(self.transform(t).ok_or(format!("no transform {t}"))?) },
+                    transform: if t.is_empty() {
+                        None
+                    } else {
+                        Some(self.transform(t).ok_or(format!("no transform {t}"))?)
+                    },
                     pass: (!p.is_empty()).then(|| p.to_owned()),
                     map: n.int("map").ok_or("TransformParam without map")?,
                 }
@@ -284,13 +322,23 @@ impl Scene {
                     space: n.int("space").unwrap_or(1),
                 }
             }
-            "MiscParam" => Param::Misc { name, param: n.int("param").unwrap_or(0) },
+            "MiscParam" => Param::Misc {
+                name,
+                param: n.int("param").unwrap_or(0),
+            },
             "TextureParam" => Param::Texture {
                 name,
                 texture: n.str("texture").unwrap_or("").to_owned(),
                 sampler: n.str("samplerState").unwrap_or("").to_owned(),
             },
-            "ConstantBuffer" => Param::Buffer { name, members: n.many("constants").iter().map(|c| self.param(c)).collect::<Result<_, _>>()? },
+            "ConstantBuffer" => Param::Buffer {
+                name,
+                members: n
+                    .many("constants")
+                    .iter()
+                    .map(|c| self.param(c))
+                    .collect::<Result<_, _>>()?,
+            },
             k => return Err(format!("parameter kind {k} not supported").into()),
         })
     }
@@ -340,7 +388,11 @@ impl Scene {
                 Some(Value::Floats(v, k)) => (v.clone(), *k),
                 _ => return Err(format!("{}: array {} not read", n.name, a.kind).into()),
             };
-            arrays.push(Array { channel: a.str("channelName").unwrap_or("").to_owned(), components: k, data });
+            arrays.push(Array {
+                channel: a.str("channelName").unwrap_or("").to_owned(),
+                components: k,
+                data,
+            });
         }
         let restart = n.bool("useRestartPrimIndex").unwrap_or(false);
         let mut indices = Vec::new();
@@ -356,14 +408,22 @@ impl Scene {
                     for strip in idx.split(|&i| restart && i == 0xffff) {
                         for k in 2..strip.len() {
                             let (a, b, c) = (strip[k - 2], strip[k - 1], strip[k]);
-                            if k % 2 == 0 { indices.extend([a, b, c]) } else { indices.extend([b, a, c]) }
+                            if k % 2 == 0 {
+                                indices.extend([a, b, c])
+                            } else {
+                                indices.extend([b, a, c])
+                            }
                         }
                     }
                 }
                 p => return Err(format!("{}: primType {p:?} not supported", n.name).into()),
             }
         }
-        self.geometries.push(Geometry { name: n.name.clone(), arrays, indices });
+        self.geometries.push(Geometry {
+            name: n.name.clone(),
+            arrays,
+            indices,
+        });
         Ok(())
     }
 
@@ -400,14 +460,26 @@ impl Scene {
         for n in scene.many("textures").iter().chain(menu.many("textures")) {
             let source = match n.kind {
                 "2DTexture" => TextureSource::File(n.str("filename").unwrap_or("").to_owned()),
-                "CubicCrossTexture" => TextureSource::Cross(n.str("filename").unwrap_or("").to_owned()),
+                "CubicCrossTexture" => {
+                    TextureSource::Cross(n.str("filename").unwrap_or("").to_owned())
+                }
                 "Proc2DTexture" => {
-                    let d = n.ivec("dimensions").ok_or("Proc2DTexture without dimensions")?;
-                    TextureSource::Target(d[0] as u32, d[1] as u32, n.int("format").unwrap_or(33), n.int("numSamples").unwrap_or(1))
+                    let d = n
+                        .ivec("dimensions")
+                        .ok_or("Proc2DTexture without dimensions")?;
+                    TextureSource::Target(
+                        d[0] as u32,
+                        d[1] as u32,
+                        n.int("format").unwrap_or(33),
+                        n.int("numSamples").unwrap_or(1),
+                    )
                 }
                 k => return Err(format!("texture kind {k} not supported").into()),
             };
-            s.textures.push(Texture { name: n.name.clone(), source });
+            s.textures.push(Texture {
+                name: n.name.clone(),
+                source,
+            });
         }
         for n in scene.many("renderParams") {
             if n.kind == "SamplerState" {
@@ -433,13 +505,21 @@ impl Scene {
             let mut prog = Program {
                 name: n.name.clone(),
                 file: n.str("filename").unwrap_or("").to_owned(),
-                profile: format!("{}|{}", if e.is_empty() { "main" } else { e }, if p <= 6 { "gp4vp" } else { "gp4fp" }),
+                profile: format!(
+                    "{}|{}",
+                    if e.is_empty() { "main" } else { e },
+                    if p <= 6 { "gp4vp" } else { "gp4fp" }
+                ),
                 params: vec![],
             };
             prog.params = s.params(n.many("shaderParams"))?;
             s.programs.push(prog);
         }
-        for n in scene.many("renderSettings").iter().chain(menu.many("renderSettings")) {
+        for n in scene
+            .many("renderSettings")
+            .iter()
+            .chain(menu.many("renderSettings"))
+        {
             s.settings.push(Settings {
                 name: n.name.clone(),
                 cull: n.str("cullParams").unwrap_or("").to_owned(),
@@ -463,8 +543,14 @@ impl Scene {
                 name: n.name.clone(),
                 color: n.strs("colorTargets").to_vec(),
                 depth: n.str("depthTarget").unwrap_or("").to_owned(),
-                clear_color: n.bool("clearsColor").unwrap_or(false).then(|| v4(n, "clearColor")),
-                clear_depth: n.bool("clearsDepth").unwrap_or(false).then(|| n.float("clearDepth").unwrap_or(1.0)),
+                clear_color: n
+                    .bool("clearsColor")
+                    .unwrap_or(false)
+                    .then(|| v4(n, "clearColor")),
+                clear_depth: n
+                    .bool("clearsDepth")
+                    .unwrap_or(false)
+                    .then(|| n.float("clearDepth").unwrap_or(1.0)),
                 camera: n.str("camera").unwrap_or("").to_owned(),
                 shapes: n.strs("shapes").to_vec(),
                 backgrounds: n.bool("useSceneBackgrounds").unwrap_or(false),
@@ -518,10 +604,16 @@ impl Scene {
     pub fn load_slider_params(&mut self, text: &str) {
         for line in text.lines() {
             let mut it = line.split_whitespace();
-            let (Some(key), Some(val)) = (it.next(), it.next()) else { continue };
+            let (Some(key), Some(val)) = (it.next(), it.next()) else {
+                continue;
+            };
             let Ok(v) = val.parse::<f32>() else { continue };
-            let Some((owner, rest)) = key.split_once('/') else { continue };
-            let Some((param, comp)) = rest.rsplit_once('_') else { continue };
+            let Some((owner, rest)) = key.split_once('/') else {
+                continue;
+            };
+            let Some((param, comp)) = rest.rsplit_once('_') else {
+                continue;
+            };
             let c = match comp {
                 "x" => 0,
                 "y" => 1,

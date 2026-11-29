@@ -92,7 +92,10 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn fail<T>(&self, message: impl Into<String>) -> Result<T, Error> {
-        Err(Error { at: self.at, message: message.into() })
+        Err(Error {
+            at: self.at,
+            message: message.into(),
+        })
     }
 
     fn take(&mut self, n: usize) -> Result<&[u8], Error> {
@@ -117,7 +120,11 @@ impl Reader<'_> {
     }
 
     fn f32s(&mut self, n: usize) -> Result<Vec<f32>, Error> {
-        Ok(self.take(4 * n)?.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect())
+        Ok(self
+            .take(4 * n)?
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect())
     }
 
     fn text(&mut self) -> Result<String, Error> {
@@ -152,7 +159,12 @@ impl Reader<'_> {
             Ty::Halves(k) => {
                 let n = self.count(2 * k as usize)?;
                 let b = self.take(2 * n * k as usize)?;
-                Value::Halves(b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(), k)
+                Value::Halves(
+                    b.chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect(),
+                    k,
+                )
             }
             Ty::SetVec => {
                 let i = self.u32()?;
@@ -167,19 +179,31 @@ impl Reader<'_> {
             Ty::Ints => {
                 let n = self.count(4)?;
                 Value::Ints(
-                    self.take(4 * n)?.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect(),
+                    self.take(4 * n)?
+                        .chunks_exact(4)
+                        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                        .collect(),
                 )
             }
             Ty::Shorts => {
                 let n = self.count(2)?;
-                Value::Shorts(self.take(2 * n)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+                Value::Shorts(
+                    self.take(2 * n)?
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect(),
+                )
             }
             Ty::Keys => {
                 let n = self.count(32)?;
                 let b = self.take(32 * n)?;
                 Value::Keys(
                     b.chunks_exact(32)
-                        .map(|k| std::array::from_fn(|i| u32::from_le_bytes(k[4 * i..4 * i + 4].try_into().unwrap())))
+                        .map(|k| {
+                            std::array::from_fn(|i| {
+                                u32::from_le_bytes(k[4 * i..4 * i + 4].try_into().unwrap())
+                            })
+                        })
                         .collect(),
                 )
             }
@@ -200,7 +224,11 @@ impl Reader<'_> {
         let Some(&(_, kname, fields)) = self.classes.iter().find(|c| c.0 == kind) else {
             return self.fail(format!("unknown kind {kind:#x}"));
         };
-        let mut node = Node { kind: kname, name: String::new(), fields: vec![] };
+        let mut node = Node {
+            kind: kname,
+            name: String::new(),
+            fields: vec![],
+        };
         loop {
             let tag = self.u32()? as i32;
             match tag {
@@ -219,7 +247,11 @@ impl Reader<'_> {
 
 /// Reads a whole file; anything after the root node is an error.
 pub fn read(data: &[u8]) -> Result<Node, Error> {
-    let mut r = Reader { d: data, at: 0, classes: schema::HUMAN_HEAD };
+    let mut r = Reader {
+        d: data,
+        at: 0,
+        classes: schema::HUMAN_HEAD,
+    };
     let n = r.node(0)?;
     if r.at != data.len() {
         return r.fail(format!("{} bytes after the scene", data.len() - r.at));

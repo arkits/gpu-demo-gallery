@@ -4,21 +4,34 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 
-
 pub type Error = Box<dyn std::error::Error>;
 
 const MAGIC: &[u8; 8] = b"NVVIEWR1";
 
 #[derive(Default)]
-pub struct Files(BTreeMap<String, Vec<u8>>);
+pub struct Files(
+    BTreeMap<String, Vec<u8>>,
+    std::cell::RefCell<std::collections::BTreeSet<String>>,
+);
 
 fn key(name: &str) -> String {
-    name.replace('\\', "/").trim_start_matches("./").to_ascii_lowercase()
+    name.replace('\\', "/")
+        .trim_start_matches("./")
+        .to_ascii_lowercase()
 }
 
 impl Files {
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.0.get(&key(path)).cloned()
+        let d = self.0.get(&key(path)).cloned();
+        if d.is_some() {
+            self.1.borrow_mut().insert(key(path));
+        }
+        d
+    }
+
+    /// Every name read so far.
+    pub fn reads(&self) -> Vec<String> {
+        self.1.borrow().iter().cloned().collect()
     }
 
     pub fn insert(&mut self, name: &str, data: Vec<u8>) {
@@ -93,12 +106,19 @@ impl Files {
     /// Every file under a folder but the programs and libraries.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_dir(dir: &std::path::Path) -> Result<Self, Error> {
-        fn walk(files: &mut Files, root: &std::path::Path, dir: &std::path::Path) -> Result<(), Error> {
+        fn walk(
+            files: &mut Files,
+            root: &std::path::Path,
+            dir: &std::path::Path,
+        ) -> Result<(), Error> {
             for item in std::fs::read_dir(dir)? {
                 let item = item?;
                 let path = item.path();
                 let meta = std::fs::metadata(&path)?;
-                let rel = path.strip_prefix(root)?.to_string_lossy().replace('\\', "/");
+                let rel = path
+                    .strip_prefix(root)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 let l = rel.to_ascii_lowercase();
                 if meta.is_dir() {
                     walk(files, root, &path)?;
