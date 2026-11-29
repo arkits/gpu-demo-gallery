@@ -188,6 +188,8 @@ fn post_fs(@builtin(position) screen: vec4<f32>) -> @location(0) vec4<f32> {
     let small_noise = textureSampleLevel(noise_tex, repeat_sampler, small_uv, 0.0).rgb;
     let noise = mix(small_noise, big_noise, 0.25);
     color = mix(color, color * (color + 2.0 * noise * (1.0 - color)), camera.vignette.w);
+    // The navigation fader draws loading_f as black at |_fadeAmt| opacity.
+    color *= 1.0 - camera.display.z;
     if camera.display.x > 0.5 {
         let linear = max(vec3(0.0), color);
         color = select(12.92 * linear, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,

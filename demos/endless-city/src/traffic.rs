@@ -397,6 +397,27 @@ impl Traffic {
         autocam.max_height = low + (high - low) * AUTOCAM_HEIGHT_MAX;
     }
 
+    /// 0x14035e1c0: restart the autocam spline at a camera pose, then move
+    /// its car by 0.01 seconds.
+    pub fn reset_autocam(&mut self, position: Vec3, heading: Vec3) {
+        let autocam = &mut self.splines[0];
+        autocam.target = autocam.target_point(position, heading);
+        autocam.car = position;
+        autocam.heading = heading;
+        autocam.car_direction = heading;
+        autocam.candidates.clear();
+        autocam.hits.clear();
+        autocam.points.clear();
+        autocam
+            .points
+            .extend((0..4).map(|i| position + heading * i as f32));
+        autocam.head = position + heading * 3.0;
+        autocam.param = 0.5;
+        autocam.avoidance = 1.0;
+        autocam.fresh = true;
+        autocam.advance(0.01);
+    }
+
     pub fn autocam(&self) -> &Spline {
         &self.splines[0]
     }

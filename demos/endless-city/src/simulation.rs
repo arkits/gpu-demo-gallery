@@ -4,7 +4,7 @@ use glam::{IVec2, Mat4, Vec3, Vec4};
 
 use crate::city::BLOCK_SIZE;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Navigation {
     Orbit,
     Flight,
@@ -38,6 +38,8 @@ const WIND_ROLL_AMT: f32 = 0.01;
 const WIND_ROLL_SPEED: f32 = 1.0;
 // The camera looks this far below the flight pitch (0x14054c014).
 const LOOK_PITCH_OFFSET: f32 = 0.1;
+// The navigation fader's speed, set in the viewer constructor (0x1403a14b0).
+const FADE_SPEED: f32 = 2.0;
 // NVFlightNavigator's constructor clamps both pitches to +/-63 degrees.
 const PITCH_LIMIT: f32 = f32::from_bits(0x3f8c_be4c);
 
@@ -189,6 +191,11 @@ pub struct Simulation {
     pub pitch: f32,
     pub roll: f32,
     pub dt: f32,
+    /// Black overlay from the navigation fader (`_fadeAmt` in loading.psh).
+    pub fade: f32,
+    /// Pose the autocam spline restarts from when the autopilot engages.
+    pub autocam_reset: Option<(Vec3, Vec3)>,
+    fade_target: Option<Navigation>,
     pub time: f32,
     pub daylight: f32,
     pub mode: u32,
@@ -218,6 +225,9 @@ impl Default for Simulation {
             yaw,
             pitch,
             roll: 0.0,
+            fade: 0.0,
+            autocam_reset: None,
+            fade_target: None,
             time: 0.0,
             dt: 0.0,
             daylight: 0.0,
@@ -291,33 +301,9 @@ impl Simulation {
             return;
         }
         match key.as_str() {
-            "f1" => {
-                self.orbit_target = self.eye + self.forward() * self.orbit_radius;
-                self.roll = 0.0;
-                self.navigation = Navigation::Orbit;
-            }
-            "f2" if self.navigation != Navigation::Flight => {
-                // 0x14037ec20 copies the current pose into the flight navigator
-                // and clears its turn rates and speeds (0x1401f7420).
-                let mut pitch = self.pitch + LOOK_PITCH_OFFSET;
-                if self.navigation == Navigation::Autopilot {
-                    pitch = LOOK_PITCH_OFFSET;
-                }
-                let flight = &mut self.flight;
-                flight.position = self.eye;
-                flight.yaw = self.yaw - std::f32::consts::PI;
-                flight.move_pitch = pitch;
-                flight.look_pitch = pitch;
-                flight.yaw_rate = 0.0;
-                flight.pitch_rate = 0.0;
-                flight.forward_speed = 0.0;
-                flight.side_speed = 0.0;
-                self.navigation = Navigation::Flight;
-            }
-            "f3" => {
-                self.roll = 0.0;
-                self.navigation = Navigation::Autopilot;
-            }
+            "f1" => self.request(Navigation::Orbit),
+            "f2" => self.request(Navigation::Flight),
+            "f3" => self.request(Navigation::Autopilot),
             "0" => {
                 self.mode = 0;
                 self.wire = false;
@@ -368,6 +354,70 @@ impl Simulation {
         }
     }
 
+    /// Entering or leaving the autopilot fades the screen to black and back
+    /// (fader at 0x3f0, speed 2, callback 0x1403886e0). Orbit and flight
+    /// switch to each other at once (0x140385ae0, 0x140385e40).
+    fn request(&mut self, target: Navigation) {
+        if target == self.navigation && self.fade_target.is_none() {
+            return;
+        }
+        if target == Navigation::Autopilot || self.navigation == Navigation::Autopilot {
+            self.fade_target = Some(target);
+        } else {
+            self.switch_to(target);
+        }
+    }
+
+    fn switch_to(&mut self, target: Navigation) {
+        match target {
+            Navigation::Orbit => {
+                self.orbit_target = self.eye + self.forward() * self.orbit_radius;
+                self.roll = 0.0;
+            }
+            Navigation::Flight => {
+                // 0x14037ec20 copies the current pose into the flight navigator
+                // and clears its turn rates and speeds (0x1401f7420). Leaving
+                // the autopilot levels the flight pitch.
+                let mut pitch = self.pitch + LOOK_PITCH_OFFSET;
+                if self.navigation == Navigation::Autopilot {
+                    pitch = LOOK_PITCH_OFFSET;
+                }
+                let flight = &mut self.flight;
+                flight.position = self.eye;
+                flight.yaw = self.yaw - std::f32::consts::PI;
+                flight.move_pitch = pitch;
+                flight.look_pitch = pitch;
+                flight.yaw_rate = 0.0;
+                flight.pitch_rate = 0.0;
+                flight.forward_speed = 0.0;
+                flight.side_speed = 0.0;
+            }
+            Navigation::Autopilot => {
+                // 0x140386960 restarts the autocam spline at the camera pose.
+                self.autocam_reset = Some((self.eye, self.forward()));
+                self.roll = 0.0;
+            }
+        }
+        self.navigation = target;
+    }
+
+    fn step_fade(&mut self, dt: f32) {
+        let Some(target) = self.fade_target else {
+            if self.fade > 0.0 {
+                self.fade = (self.fade - FADE_SPEED * dt).max(0.0);
+            }
+            return;
+        };
+        self.fade += FADE_SPEED * dt;
+        if self.fade >= 1.0 {
+            self.fade = 1.0;
+            self.fade_target = None;
+            if target != self.navigation {
+                self.switch_to(target);
+            }
+        }
+    }
+
     /// The autopilot camera rides the autocam spline's car (the spline at
     /// the head of the traffic flock), looking along its path.
     pub fn ride(&mut self, position: Vec3, heading: Vec3) {
@@ -389,6 +439,7 @@ impl Simulation {
         let dt = real_dt.min(0.1) as f32;
         self.dt = dt;
         self.time += dt;
+        self.step_fade(dt);
         let delta = if self.target_day { 1.0 } else { -1.0 };
         self.daylight = (self.daylight + dt * delta * 0.45).clamp(0.0, 1.0);
         if self.navigation == Navigation::Flight {
@@ -475,6 +526,24 @@ mod tests {
             up.dot(right) > 0.0,
             "a right turn tips the view's up vector to the right"
         );
+    }
+
+    #[test]
+    fn autopilot_fades_out_switches_and_fades_back() {
+        let mut sim = Simulation::default();
+        sim.key("f3", true);
+        let t = run(&mut sim, 0.3, 0.0);
+        assert_eq!(sim.navigation, Navigation::Flight);
+        assert!(sim.fade > 0.4 && sim.fade < 0.7);
+        let t = run(&mut sim, 0.25, t);
+        assert_eq!(sim.navigation, Navigation::Autopilot);
+        assert!(sim.autocam_reset.is_some());
+        run(&mut sim, 0.6, t);
+        assert_eq!(sim.fade, 0.0);
+        // Orbit and flight switch without a fade.
+        let mut sim = Simulation::default();
+        sim.key("f1", true);
+        assert_eq!(sim.navigation, Navigation::Orbit);
     }
 
     #[test]

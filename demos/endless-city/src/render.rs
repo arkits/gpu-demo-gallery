@@ -1919,6 +1919,9 @@ impl Renderer {
     /// Streams districts and moves the traffic for the current simulation step.
     pub fn advance(&mut self) {
         self.stream();
+        if let Some((position, heading)) = self.sim.autocam_reset.take() {
+            self.traffic.reset_autocam(position, heading);
+        }
         let boxes: Vec<&Boxes> = self.boxes.values().collect();
         self.traffic.update(
             self.sim.eye,
@@ -1988,7 +1991,12 @@ impl Renderer {
             day_fog,
             night_tint,
             day_tint,
-            gamma: [f32::from(!self.srgb), self.size.1 as f32, 0.0, 0.0],
+            gamma: [
+                f32::from(!self.srgb),
+                self.size.1 as f32,
+                self.sim.fade,
+                0.0,
+            ],
             vignette: self.vignette,
             focus: self.focus,
             view_proj_prev: self.view_proj_prev.unwrap_or(vp).to_cols_array(),
