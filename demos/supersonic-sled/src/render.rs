@@ -1716,6 +1716,16 @@ impl Renderer {
                 _ => {}
             }
         }
+        // Values the application sets (sled state, colour correction), by "cbuffer/variable".
+        for v in &src.vars {
+            if let Some(val) = fr.floats.get(&format!("{}/{}", src.cb, v.name)) {
+                let n = (v.size as usize)
+                    .min(16)
+                    .min(b.len().saturating_sub(v.offset as usize));
+                b[v.offset as usize..v.offset as usize + n]
+                    .copy_from_slice(&bytemuck::cast_slice(val)[..n]);
+            }
+        }
         b
     }
 
@@ -2079,7 +2089,28 @@ impl Renderer {
                                 .and_then(|p| p.str("texture").or(p.str("geometry")))
                                 .map(str::to_string);
                             if let ResKind::Buffer { .. } = r.kind {
-                                entries_data.push((r.binding, Res::Storage));
+                                // BufferParam: a geometry channel read by vertex id.
+                                let bp = pref
+                                    .iter()
+                                    .find(|p| {
+                                        p.kind == "BufferParam"
+                                            && p.str("paramName") == Some(r.name.as_str())
+                                    })
+                                    .map(|p| {
+                                        (
+                                            p.str("geometry").unwrap_or("").to_string(),
+                                            p.str("channelName").unwrap_or("").to_string(),
+                                        )
+                                    });
+                                let found = bp.and_then(|(g, ch)| {
+                                    self.mesh(scene, &g).map(|(mi, _)| (mi, ch))
+                                });
+                                match found {
+                                    Some((mi, ch)) if self.meshes[mi].streams.contains_key(&ch) => {
+                                        entries_data.push((r.binding, Res::Stream(mi, ch)))
+                                    }
+                                    _ => entries_data.push((r.binding, Res::Storage)),
+                                }
                                 continue;
                             }
                             match tex {
@@ -2141,6 +2172,7 @@ impl Renderer {
                     Res::Dummy(_) => wgpu::BindingResource::TextureView(
                         &dummies.iter().find(|d| d.0 == *b).unwrap().1,
                     ),
+                    Res::Stream(mi, ch) => self.meshes[*mi].streams[ch].buf.as_entire_binding(),
                     Res::Storage => dummies
                         .iter()
                         .find(|d| d.0 == *b)
@@ -2418,6 +2450,7 @@ impl Renderer {
 }
 
 enum Res {
+    Stream(usize, String),
     Cb((usize, usize)),
     Tex(String),
     Sampler(wgpu::Sampler),

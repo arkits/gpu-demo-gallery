@@ -39,6 +39,19 @@ fn main() {
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut demo = Demo::new(&fs, d, q, fmt, (w, h));
     demo.cams.select_preset(preset);
+    if std::env::var("WARN").is_ok() {
+        for w in &demo.r.warnings {
+            eprintln!("warn: {w}");
+        }
+        for n in demo
+            .r
+            .shape_names()
+            .iter()
+            .filter(|n| n.starts_with("pilot:"))
+        {
+            eprintln!("draw {n}");
+        }
+    }
     if let Ok(hide) = std::env::var("HIDE") {
         let names: Vec<String> = demo.r.shape_names();
         for n in names {

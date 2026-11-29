@@ -515,6 +515,13 @@ impl World {
         self.colliders.insert(c);
     }
 
+    pub fn sled_velocity(&self) -> Vec3 {
+        self.sled
+            .chassis
+            .map(|c| gv(self.bodies[self.actors[c].body].linvel()))
+            .unwrap_or(Vec3::ZERO)
+    }
+
     pub fn reset(&mut self) {
         for a in &self.actors {
             if let Some(b) = self.bodies.get_mut(a.body) {

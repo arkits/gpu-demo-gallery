@@ -37,6 +37,7 @@ pub struct Demo {
     prev_cams: HashMap<String, CamMats>,
     depth: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub held: HashSet<Key>,
+    engine_on: f32,
 }
 
 /// Shadow rigs (`0x424290`): joint and radius the sun's shadow map is fitted to.
@@ -66,6 +67,8 @@ impl Demo {
             h.add_tree(t, None);
         }
         h.set_bind_pose();
+        // The pilot rides in the seat (`0x4adf80`).
+        h.reparent("DudeGroup", "s_p:sled:seat");
         let mut r = Renderer::new(device, queue, format, size);
         r.build(fs, &scene, &h, false);
         let mut cams = CameraManager::default();
@@ -132,6 +135,7 @@ impl Demo {
             prev_cams: HashMap::new(),
             depth: None,
             held: HashSet::new(),
+            engine_on: 0.0,
         }
     }
 
@@ -158,6 +162,27 @@ impl Demo {
         }
     }
 
+    /// Constant-buffer values the SledController sets each frame (`0x497300`, `0x4a4f90`).
+    fn sled_params(&mut self) {
+        let v = self.sim.sled_velocity();
+        let s = &self.sim.sled;
+        self.floats.insert(
+            "g_Particle_CB/g_sledVelThrust".into(),
+            [v.x, v.y, v.z, s.thrust],
+        );
+        self.floats.insert(
+            "g_Particle_CB/g_isConeBrokenOff".into(),
+            [1.0, 0.0, 0.0, 0.0],
+        );
+        // The engine lights 1.95 s into the run and stays lit (`0x4a4f90`).
+        let on = ((self.time as f32 - 1.95) / 0.1).clamp(0.0, 1.0);
+        self.engine_on = self.engine_on.max(on);
+        self.floats.insert(
+            "g_JetFlame_CB/isEngineOn".into(),
+            [self.engine_on, 0.0, 0.0, 0.0],
+        );
+    }
+
     fn follow_pos(&self, f: Follow) -> Vec3 {
         match f {
             Follow::Dude => self.h.world("pilot:tp_Spine3").w_axis.truncate(),
@@ -177,6 +202,7 @@ impl Demo {
             brake: self.held.contains(&Key::Down),
         };
         self.sim.step(dt as f32, &input, &mut self.h);
+        self.sled_params();
         self.h.update();
         // Cameras.
         let track = self.h.world("s_p:sled:Chasis").w_axis.z;

@@ -180,6 +180,49 @@ impl Hierarchy {
         }
     }
 
+    /// Move `child` under `parent`, keeping its local matrix (NVNode add child).
+    /// Children must come after their parents for `update`; `child` is moved to the end
+    /// with its subtree if needed.
+    pub fn reparent(&mut self, child: &str, parent: &str) {
+        let (Some(c), Some(p)) = (self.get(child), self.get(parent)) else {
+            return;
+        };
+        self.xf[c].parent = Some(p);
+        if p > c {
+            // Rebuild the order: parents first.
+            let n = self.xf.len();
+            let mut order = Vec::with_capacity(n);
+            let mut placed = vec![false; n];
+            fn place(i: usize, xf: &[Xf], placed: &mut Vec<bool>, order: &mut Vec<usize>) {
+                if placed[i] {
+                    return;
+                }
+                if let Some(p) = xf[i].parent {
+                    place(p, xf, placed, order);
+                }
+                placed[i] = true;
+                order.push(i);
+            }
+            for i in 0..n {
+                place(i, &self.xf, &mut placed, &mut order);
+            }
+            let mut remap = vec![0; n];
+            for (new, &old) in order.iter().enumerate() {
+                remap[old] = new;
+            }
+            let old = std::mem::take(&mut self.xf);
+            let mut slots: Vec<Option<Xf>> = old.into_iter().map(Some).collect();
+            for &o in &order {
+                let mut x = slots[o].take().unwrap();
+                x.parent = x.parent.map(|q| remap[q]);
+                self.xf.push(x);
+            }
+            for v in self.by_name.values_mut() {
+                *v = remap[*v];
+            }
+        }
+    }
+
     /// Record the loaded pose as the bind pose.
     pub fn set_bind_pose(&mut self) {
         self.update();
