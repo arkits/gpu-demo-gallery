@@ -16,6 +16,7 @@ pub struct Simulation {
     pub yaw: f32,
     pub pitch: f32,
     pub time: f32,
+    pub dt: f32,
     pub daylight: f32,
     pub mode: u32,
     pub tessellate: bool,
@@ -46,6 +47,7 @@ impl Default for Simulation {
             yaw,
             pitch,
             time: 0.0,
+            dt: 0.0,
             daylight: 0.0,
             mode: 0,
             tessellate: true,
@@ -175,6 +177,7 @@ impl Simulation {
             .last_time
             .replace(now)
             .map_or(0.0, |last| (now - last).clamp(0.0, 0.1)) as f32;
+        self.dt = dt;
         self.time += dt;
         let delta = if self.target_day { 1.0 } else { -1.0 };
         self.daylight = (self.daylight + dt * delta * 0.45).clamp(0.0, 1.0);

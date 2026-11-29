@@ -12,6 +12,9 @@ struct Camera {
     display: vec4<f32>,
     vignette: vec4<f32>,
     focus: vec4<f32>,
+    view_proj_prev: mat4x4<f32>,
+    // velocityScale, maxBlur, numMotionBlurTaps, frame seconds (time.w)
+    motion: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var scene: texture_2d<f32>;
@@ -98,10 +101,31 @@ fn fxaa(uv: vec2<f32>, pixel_size: vec2<f32>) -> vec3<f32> {
     return mix(lowpass, scene_at(uv + normal_step * offset), weight);
 }
 
-fn depth_of_field(uv: vec2<f32>, aspect: f32, distance: f32, color: vec3<f32>) -> vec3<f32> {
+// directonalBlur from pp.psh: numTaps samples spread symmetrically along the
+// screen velocity; short blurs keep FXAA on every tap.
+fn directional_blur(uv: vec2<f32>, velocity: vec2<f32>, taps: i32, pixel_size: vec2<f32>) -> vec3<f32> {
+    let step_uv = velocity / f32(taps);
+    var sum = vec4(0.0, 0.0, 0.0, 0.001);
+    for (var i = -taps + 1; i < taps; i += 2) {
+        let tap = uv + f32(i) * step_uv;
+        var color: vec3<f32>;
+        if taps < 3 {
+            color = fxaa(tap, pixel_size);
+        } else {
+            color = scene_at(tap);
+        }
+        sum += vec4(color, 1.0);
+    }
+    return sum.xyz / sum.w;
+}
+
+fn blurriness(distance: f32) -> f32 {
     let start = camera.focus.x;
     let limit = mix(start * camera.focus.y, start + camera.focus.y, 0.75);
-    let strength = smoothstep(start, limit, distance);
+    return smoothstep(start, limit, distance);
+}
+
+fn depth_of_field(uv: vec2<f32>, aspect: f32, strength: f32, color: vec3<f32>) -> vec3<f32> {
     if strength < 0.1 { return color; }
     let offsets = array(
         vec2(-0.22225, -0.17114), vec2(-0.57942, -0.44617), vec2(0.39146, 0.60719),
@@ -126,10 +150,31 @@ fn post_fs(@builtin(position) screen: vec4<f32>) -> @location(0) vec4<f32> {
     let color_enabled = camera.settings.y == 0.0 || (camera.settings.y == 1.0 && uv.x <= 0.5);
     let position = world_at(screen.xy, d, size);
     let distance = length(position - camera.eye_time.xyz);
-    var color = fxaa(uv, 1.0 / size);
-    if color_enabled {
-        color = depth_of_field(uv, aspect, distance, color);
+    let sharp = fxaa(uv, 1.0 / size);
+
+    // Motion blur: reproject this pixel with last frame's view-projection.
+    let prev = camera.view_proj_prev * vec4(position, 1.0);
+    let prev_uv = prev.xy / prev.w * vec2(0.5, -0.5) + 0.5;
+    let frame_scale = max(saturate(60.0 * camera.motion.w), 1e-4);
+    var velocity = (uv - prev_uv) * camera.motion.x / frame_scale;
+    var speed = length(velocity);
+    let max_speed = camera.motion.y;
+    if speed > max_speed {
+        velocity = max_speed * normalize(velocity);
+        speed = max_speed;
     }
+    let taps = i32(camera.motion.z * saturate(2.0 * speed / max_speed));
+    var moving = sharp;
+    if taps > 1 {
+        moving = directional_blur(uv, velocity, taps, 1.0 / size);
+    }
+
+    let strength = blurriness(distance);
+    var focused = sharp;
+    if color_enabled {
+        focused = depth_of_field(uv, aspect, strength, sharp);
+    }
+    var color = mix(focused, moving, saturate(100.0 * speed / (0.01 + strength)));
     let art_uv = vec2(uv.x, 1.0 - uv.y);
     if color_enabled {
         let radius = camera.vignette.z;

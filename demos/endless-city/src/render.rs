@@ -47,6 +47,8 @@ struct Frame {
     gamma: [f32; 4],
     vignette: [f32; 4],
     focus: [f32; 4],
+    view_proj_prev: [f32; 16],
+    motion: [f32; 4],
 }
 
 #[repr(C)]
@@ -95,6 +97,8 @@ pub struct Renderer {
     atmosphere: [[f32; 4]; 5],
     vignette: [f32; 4],
     focus: [f32; 4],
+    motion: [f32; 4],
+    view_proj_prev: Option<Mat4>,
     shadow_proj: wgpu::Buffer,
     resources: wgpu::BindGroup,
     detail_group: Option<wgpu::BindGroup>,
@@ -689,6 +693,7 @@ fn sliders(
         [f32; 4],
         AoParameters,
         [f32; 2],
+        [f32; 4],
     ),
     Error,
 > {
@@ -853,6 +858,14 @@ fn sliders(
         get("g_ppParams/blurSize")?[0],
         get("g_ppParams/fxaa_edge_sensitivity")?[0],
     ];
+    // post_startup.txt runs `slider g_ppParams/velocityScale 0.4` after the
+    // saved sliders load; _worldMoveOffset stays zero.
+    let motion = [
+        0.4,
+        get("g_ppParams/maxBlur")?[0],
+        get("g_ppParams/numMotionBlurTaps")?[0],
+        0.0,
+    ];
     let indexed = |field| {
         std::array::from_fn(|i| {
             rows.get(format!("{field}[{i}]").as_str())
@@ -920,6 +933,7 @@ fn sliders(
             get("g_tessCB/tessEdgeLengthScale")?[0],
             get("g_tessCB/tessMaxFactor")?[0],
         ],
+        motion,
     ))
 }
 
@@ -1039,7 +1053,8 @@ impl Renderer {
             false,
         )?;
         let fog_noise = fog_volume(&device, &queue, assets.get("noisevolume1.vol")?)?;
-        let (atmosphere, materials, light_styles, vignette, focus, ao, tess) = sliders(&assets)?;
+        let (atmosphere, materials, light_styles, vignette, focus, ao, tess, motion) =
+            sliders(&assets)?;
         let tessellation = Tessellation::new(&device, &city.parts, tess[0], tess[1].min(18.0))?;
         let materials = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Original material settings"),
@@ -1486,6 +1501,8 @@ impl Renderer {
             atmosphere,
             vignette,
             focus,
+            motion,
+            view_proj_prev: None,
             shadow_proj,
             resources,
             detail_group,
@@ -1913,7 +1930,10 @@ impl Renderer {
             gamma: [f32::from(!self.srgb), self.size.1 as f32, 0.0, 0.0],
             vignette: self.vignette,
             focus: self.focus,
+            view_proj_prev: self.view_proj_prev.unwrap_or(vp).to_cols_array(),
+            motion: [self.motion[0], self.motion[1], self.motion[2], self.sim.dt],
         };
+        self.view_proj_prev = Some(vp);
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         let shadow_proj = sun_view_projection(self.sim.eye, self.sim.forward());
