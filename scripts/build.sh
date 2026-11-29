@@ -89,6 +89,8 @@ shot cascades 'sunset moss multistream' 900
 # Supersonic Sled: SECONDS CAMERA (100 = automatic cameras), thrust held.
 shot supersonic-sled 8 100
 shot endless-city 0
+# Design Garage: SCENE (256 path-traced iterations).
+shot design-garage 'Scene 2'
 # Stone Giant: SECONDS (the idle view after the loading screens).
 shot stone-giant 30
 shot gsync-pendulum 2.75
