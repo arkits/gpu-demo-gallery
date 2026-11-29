@@ -1,0 +1,40 @@
+[package]
+name = "apollo-11"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = "0.34.3"
+half = "2"
+log = "0.4"
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
+wgpu = "30.0.2"
+
+[dev-dependencies]
+png = "0.18"
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+png = "0.18"
+pollster = "1"
+rodio = { version = "0.21", default-features = false, features = ["playback", "vorbis"] }
+winit = "0.30"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["webgpu", "wgsl"] }
+
+[profile.release]
+debug = 1
+
+[profile.dev]
+opt-level = 1

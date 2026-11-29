@@ -1,0 +1,10 @@
+/target
+/dist
+/data
+.DS_Store
+/.wrangler
+*.pak
+*.uasset
+*.umap
+*.xz
+*.png
