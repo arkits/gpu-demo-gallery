@@ -21,6 +21,8 @@ pub struct Part {
     pub center: Vec3,
     pub radius: f32,
     pub tess_factor: f32,
+    /// Object-space bounds, used for the traffic collision boxes.
+    pub bounds: (Vec3, Vec3),
 }
 
 pub struct City {
@@ -306,6 +308,13 @@ impl City {
                 .find(|node| node.text("paramName") == "diffuseColor")
                 .map_or(Vec3::splat(0.217637), |node| vector(node, "value"));
             let id = geometry_parts.len();
+            let bounds = mesh.vertices.iter().fold(
+                (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+                |(lo, hi), v| {
+                    let p = Vec3::from(v.position);
+                    (lo.min(p), hi.max(p))
+                },
+            );
             geometry_parts.push(Part {
                 mesh,
                 map,
@@ -314,6 +323,7 @@ impl City {
                 center: vector(shape, "sphereCenter"),
                 radius: (shape.num("sphereRadius", 0) as f32).max(0.5),
                 tess_factor: tess_factors.get(shape_name).copied().unwrap_or(1.0),
+                bounds,
             });
             part_ids.insert(shape_name.to_owned(), id);
             Ok(id)

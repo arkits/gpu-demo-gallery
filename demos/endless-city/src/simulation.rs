@@ -200,9 +200,6 @@ pub struct Simulation {
     keys: BTreeSet<String>,
     target_day: bool,
     last_time: Option<f64>,
-    auto_distance: f32,
-    auto_origin: Vec3,
-    auto_axis: Vec3,
     orbit_target: Vec3,
     orbit_radius: f32,
     flight: Flight,
@@ -233,9 +230,6 @@ impl Default for Simulation {
             keys: BTreeSet::new(),
             target_day: false,
             last_time: None,
-            auto_distance: 0.0,
-            auto_origin: eye,
-            auto_axis: direction(yaw, 0.0),
             orbit_target: target,
             orbit_radius: radius,
             // post_startup.txt switches to the flight navigator after the reset.
@@ -321,9 +315,6 @@ impl Simulation {
                 self.navigation = Navigation::Flight;
             }
             "f3" => {
-                self.auto_distance = 0.0;
-                self.auto_origin = self.eye;
-                self.auto_axis = direction(self.yaw, 0.0);
                 self.roll = 0.0;
                 self.navigation = Navigation::Autopilot;
             }
@@ -377,22 +368,17 @@ impl Simulation {
         }
     }
 
-    fn update_auto(&mut self, blend: f32) {
-        let d = self.auto_distance;
-        let right = self.auto_axis.cross(Vec3::Y);
-        let path = |d: f32| {
-            let turn = 38.0 * (d * 0.011).sin() + 26.0 * (d * 0.004).sin();
-            let lift = 27.0 * (d * 0.009).sin() + 16.0 * (d * 0.005).sin();
-            self.auto_origin + self.auto_axis * d + right * turn + Vec3::Y * lift
-        };
-        let eye = path(d);
-        self.eye = self.eye.lerp(eye, blend);
-        let forward = (path(d + 50.0) - eye - Vec3::Y * 15.0).normalize();
-        let desired = forward.x.atan2(forward.z);
-        let turn = (desired - self.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-            - std::f32::consts::PI;
-        self.yaw += turn * blend;
-        self.pitch += (forward.y.asin() - self.pitch) * blend;
+    /// The autopilot camera rides the autocam spline's car (the spline at
+    /// the head of the traffic flock), looking along its path.
+    pub fn ride(&mut self, position: Vec3, heading: Vec3) {
+        if self.navigation != Navigation::Autopilot || heading.length_squared() < 1e-8 {
+            return;
+        }
+        let heading = heading.normalize();
+        self.eye = position;
+        self.yaw = heading.x.atan2(heading.z);
+        self.pitch = heading.y.clamp(-1.0, 1.0).asin();
+        self.roll = 0.0;
     }
 
     pub fn step(&mut self, now: f64) {
@@ -405,10 +391,7 @@ impl Simulation {
         self.time += dt;
         let delta = if self.target_day { 1.0 } else { -1.0 };
         self.daylight = (self.daylight + dt * delta * 0.45).clamp(0.0, 1.0);
-        if self.navigation == Navigation::Autopilot {
-            self.auto_distance += dt * 40.0;
-            self.update_auto(1.0 - (-dt * 2.6).exp());
-        } else if self.navigation == Navigation::Flight {
+        if self.navigation == Navigation::Flight {
             if real_dt > 0.0 {
                 self.flight.step(real_dt, self.keys.contains("shift"));
             }

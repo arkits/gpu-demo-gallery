@@ -8,6 +8,7 @@ mod render;
 mod simulation;
 mod ssao;
 mod tessellation;
+mod traffic;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;

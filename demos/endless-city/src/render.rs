@@ -11,9 +11,10 @@ use crate::{
     dds::DetailMaps,
     geometry::{Mesh, Vertex},
     metrics::{Hud, Metrics},
-    simulation::Simulation,
+    simulation::{Navigation, Simulation},
     ssao::{AoParameters, Occlusion},
     tessellation::{MAX_JOBS, TessInputs, Tessellation},
+    traffic::{Boxes, Traffic},
 };
 
 const MATERIAL_BUFFER: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -27,6 +28,9 @@ const SHADOW_GRANULARITY: f32 = 1.0;
 // 0x140387cb0 sizes SunCamShape to 1.5 times the largest LSystem extent
 // (minExtents -178 -5 -178, maxExtents 180 180 180), on all six planes.
 const SHADOW_HALF_EXTENT: f32 = 1.5 * 358.0;
+// lsystem.nma minExtents and maxExtents.
+const LSYSTEM_MIN: Vec3 = Vec3::new(-178.0, -5.0, -178.0);
+const LSYSTEM_MAX: Vec3 = Vec3::new(180.0, 180.0, 180.0);
 // SunCamShape_ShadowCamOrienterParams/direction and g_DirLightShadow0Params/direction.
 const SUN_DIRECTION: Vec3 = Vec3::new(1.0, -1.0, 1.0);
 const STREAM_RADIUS: i32 = 2;
@@ -86,6 +90,8 @@ pub struct Renderer {
     pub sim: Simulation,
     city: City,
     districts: HashMap<IVec2, District>,
+    boxes: HashMap<IVec2, Boxes>,
+    traffic: Traffic,
     parts: Vec<GpuMesh>,
     tessellation: Tessellation,
     tess_city_pipeline: wgpu::RenderPipeline,
@@ -1487,6 +1493,11 @@ impl Renderer {
         let mut renderer = Self {
             device,
             queue,
+            traffic: {
+                let sim = Simulation::default();
+                Traffic::new(LSYSTEM_MIN, LSYSTEM_MAX, sim.eye, sim.forward())
+            },
+            boxes: HashMap::new(),
             sim: Simulation::default(),
             city,
             districts: HashMap::new(),
@@ -1567,6 +1578,8 @@ impl Renderer {
         let initial = self.districts.is_empty();
         self.districts
             .retain(|key, _| (*key - center).abs().max_element() <= STREAM_RADIUS);
+        self.boxes
+            .retain(|key, _| (*key - center).abs().max_element() <= STREAM_RADIUS);
         let mut missing = Vec::new();
         for z in -STREAM_RADIUS..=STREAM_RADIUS {
             for x in -STREAM_RADIUS..=STREAM_RADIUS {
@@ -1579,7 +1592,31 @@ impl Renderer {
         missing.sort_by_key(|(distance, key)| (*distance, key.y, key.x));
         let limit = if initial { missing.len() } else { 3 };
         for (_, key) in missing.into_iter().take(limit) {
-            self.districts.insert(key, self.city.expand(key));
+            let district = self.city.expand(key);
+            let origin = Mat4::from_translation(Self::block_origin(key));
+            let boxes = district
+                .parts
+                .iter()
+                .filter(|placed| placed.part != self.city.car)
+                .map(|placed| {
+                    let (lo, hi) = self.city.parts[placed.part].bounds;
+                    let model = origin * placed.transform;
+                    let corners = (0..8).map(|i| {
+                        let pick = |bit, a: f32, b: f32| if i & bit == 0 { a } else { b };
+                        model.transform_point3(Vec3::new(
+                            pick(1, lo.x, hi.x),
+                            pick(2, lo.y, hi.y),
+                            pick(4, lo.z, hi.z),
+                        ))
+                    });
+                    corners.fold(
+                        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+                        |(a, b), p| (a.min(p), b.max(p)),
+                    )
+                })
+                .collect();
+            self.boxes.insert(key, Boxes::new(boxes));
+            self.districts.insert(key, district);
         }
     }
 
@@ -1668,11 +1705,11 @@ impl Renderer {
                 let distance = (position + offset).distance(eye);
                 levels[track + 2] = levels[track + 2].max(0.16 / (1.0 + distance / 25.0).powi(2));
             }
-            for lane in 0..8 {
-                let (car, _) = traffic(self.sim.time, offset, lane);
-                let distance = car.distance(eye);
-                levels[1] = levels[1].max(0.40 / (1.0 + distance / 9.0).powi(2));
-            }
+        }
+        let riding = self.sim.navigation == Navigation::Autopilot;
+        for spline in &self.traffic.splines[usize::from(riding)..] {
+            let distance = spline.car.distance(eye);
+            levels[1] = levels[1].max(0.40 / (1.0 + distance / 9.0).powi(2));
         }
         for (value, goal) in self.audio_levels.iter_mut().zip(levels) {
             *value += (goal - *value) * 0.15;
@@ -1848,29 +1885,53 @@ impl Renderer {
                     lights.push(light);
                 }
             }
-            if self.city.car < self.city.parts.len() {
-                for lane in 0..8 {
-                    let (p, rotation) = traffic(self.sim.time, block, lane);
-                    if p.distance_squared(eye) > 300.0 * 300.0 || !visible(p, 2.0) {
-                        continue;
-                    }
-                    instances[self.city.car].push(Instance {
-                        model: Mat4::from_rotation_translation(rotation, p).to_cols_array(),
-                        color: [0.4, 0.4, 0.4, 1.0],
-                        flags: [-1.0, 0.0, 0.0, 2.0],
-                        block: [0.0; 2],
-                        _padding: [0.0; 2],
-                    });
-                    let light = p + rotation * Vec3::new(0., 0.22, -1.5);
-                    lights.push(self.point_light(light, 3, true, lane as usize));
+        }
+        if self.city.car < self.city.parts.len() {
+            // The autopilot camera sits in the autocam car, so it is hidden then.
+            let riding = self.sim.navigation == Navigation::Autopilot;
+            for (index, spline) in self.traffic.splines.iter().enumerate() {
+                if riding && index == 0 {
+                    continue;
                 }
+                let p = spline.car;
+                if p.distance_squared(eye) > 960.0 * 960.0 || !visible(p, 2.0) {
+                    continue;
+                }
+                // The car's -Z axis follows the spline (0x140358d20 look-at).
+                let forward = -spline.car_direction;
+                let right = Vec3::Y.cross(forward).normalize_or(Vec3::X);
+                let up = forward.cross(right);
+                let rotation = Quat::from_mat3(&glam::Mat3::from_cols(right, up, forward));
+                instances[self.city.car].push(Instance {
+                    model: Mat4::from_rotation_translation(rotation, p).to_cols_array(),
+                    color: [0.4, 0.4, 0.4, 1.0],
+                    flags: [-1.0, 0.0, 0.0, 2.0],
+                    block: [0.0; 2],
+                    _padding: [0.0; 2],
+                });
+                let light = p + rotation * Vec3::new(0., 0.22, -1.5);
+                lights.push(self.point_light(light, 3, true, index));
             }
         }
         (instances, lights)
     }
 
-    pub fn render(&mut self, view: &wgpu::TextureView, metrics: Option<&Metrics>) {
+    /// Streams districts and moves the traffic for the current simulation step.
+    pub fn advance(&mut self) {
         self.stream();
+        let boxes: Vec<&Boxes> = self.boxes.values().collect();
+        self.traffic.update(
+            self.sim.eye,
+            self.sim.forward(),
+            self.sim.dt,
+            boxes.as_slice(),
+        );
+        let autocam = self.traffic.autocam();
+        self.sim.ride(autocam.car, autocam.car_direction);
+    }
+
+    pub fn render(&mut self, view: &wgpu::TextureView, metrics: Option<&Metrics>) {
+        self.advance();
         self.update_audio();
         let (grouped, mut lights) = self.placements();
         let is_sprite = |light: &Light| light.position[3] == 0.0;
@@ -2201,14 +2262,6 @@ impl Renderer {
         }
         self.queue.submit([encoder.finish()]);
     }
-}
-
-fn traffic(time: f32, block: Vec3, lane: u32) -> (Vec3, Quat) {
-    let phase = lane as f32 * 47.1 + block.x * 0.10 + block.z * 0.13;
-    let angle = (time * 0.10 + phase).rem_euclid(std::f32::consts::TAU);
-    let altitude = 38.0 + lane as f32 * 11.0 + (angle * 2.0).sin() * 4.0;
-    let pos = block + Vec3::new(109.0 * angle.cos(), altitude, 109.0 * angle.sin());
-    (pos, Quat::from_rotation_y(-angle))
 }
 
 pub struct Player {

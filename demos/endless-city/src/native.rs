@@ -238,6 +238,9 @@ fn capture(assets: Assets, out: &Path, seconds: f32, keys: &str) -> Result<(), E
     let frames = (seconds * 60.0).round() as u32;
     for frame in 0..frames {
         renderer.sim.step(f64::from(frame) / 60.0);
+        if frame + 1 < frames {
+            renderer.advance();
+        }
     }
     let extent = wgpu::Extent3d {
         width: w,
