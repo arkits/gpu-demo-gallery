@@ -8,6 +8,7 @@
 //! (the actors' frames are the rest pose). Steps are fixed 1/120 s (`0x67c290`),
 //! gravity (0, −9.81, 0) (`0x428f40`).
 
+use crate::destruct::Piece;
 use crate::nma::Node;
 use crate::scene::Scene;
 use crate::sliders::Sliders;
@@ -63,6 +64,8 @@ pub struct Actor {
     pub rest: rm::Pose,
     /// The actor's pose relative to its body (parts merged into the rigid sled).
     pub rel: rm::Pose,
+    /// Breakable scenery: which of the SledController's lists holds the actor.
+    pub piece: Option<Piece>,
 }
 
 pub struct SledController {
@@ -99,6 +102,7 @@ pub struct World {
     pub by_name: HashMap<String, usize>,
     pub sled: SledController,
     pub track_joint: Option<ImpulseJointHandle>,
+    pub destruct: crate::destruct::State,
     accum: f32,
     rng: u32,
 }
@@ -154,6 +158,7 @@ impl World {
                 chassis: None,
             },
             track_joint: None,
+            destruct: Default::default(),
             accum: 0.0,
             rng: 1,
         };
@@ -179,7 +184,14 @@ impl World {
             let dynamic_scene = ss.name == "sled_SimScene";
             for a in ss.nodes("actors") {
                 let is_static = a.num("isStatic").unwrap_or(0.0) != 0.0;
-                if !is_static && !dynamic_scene {
+                // Dynamic scenery is breakable when it is in one of the controller's
+                // lists (`0x4a6270`); the other dynamic actors are not simulated here.
+                let piece = if is_static || dynamic_scene {
+                    None
+                } else {
+                    Piece::classify(&ss.name, &a.name)
+                };
+                if !is_static && !dynamic_scene && piece.is_none() {
                     continue;
                 }
                 if is_static && std::env::var("SLED_NOSTATIC").is_ok() {
@@ -194,11 +206,18 @@ impl World {
                 let merged = dynamic_scene && rigid_sled;
                 let body = if is_static {
                     RigidBodyBuilder::fixed()
+                } else if piece.is_some() {
+                    // Disabled pieces are kinematic (`0x691fb0`) and stay at rest.
+                    RigidBodyBuilder::kinematic_position_based()
                 } else {
                     RigidBodyBuilder::dynamic()
                 }
                 .pose(if merged { rm::Pose::identity() } else { p })
-                .linear_damping(a.f32_or("LinearDamping", 0.0))
+                .linear_damping(match piece {
+                    // Rubble scene pieces get 0.2 (`0x436900` from `0x4a6270`).
+                    Some(_) if ss.name == "rubble_SimScene" => 0.2,
+                    _ => a.f32_or("LinearDamping", 0.0),
+                })
                 .angular_damping(a.f32_or("angularDamping", 0.05))
                 .additional_solver_iterations(
                     a.f32_or("solverIterationCount", 4.0).max(4.0) as usize - 4,
@@ -244,7 +263,15 @@ impl World {
                         _ => continue,
                     };
                     let (rest, sf, df) = material(ss, s.str("material").unwrap_or(""));
-                    let groups = if dynamic_scene {
+                    let groups = if piece.is_some() {
+                        // Pieces miss the sled: the port's sled rides a joint that
+                        // contacts with debris would upset [I].
+                        InteractionGroups::new(
+                            Group::GROUP_5,
+                            Group::ALL ^ Group::GROUP_2,
+                            InteractionTestMode::And,
+                        )
+                    } else if dynamic_scene {
                         InteractionGroups::new(
                             Group::GROUP_2,
                             Group::ALL ^ Group::GROUP_2,
@@ -262,7 +289,13 @@ impl World {
                         .build();
                     w.colliders.insert_with_parent(c, bh, &mut w.bodies);
                 }
-                if !is_static && !merged {
+                if piece == Some(Piece::Arch) {
+                    // The arch's sleep velocities are set to 10 (`0x4a7200`, `0x4a7270`).
+                    let act = w.bodies[bh].activation_mut();
+                    act.normalized_linear_threshold = 10.0;
+                    act.angular_threshold = 10.0;
+                }
+                if !is_static && !merged && piece.is_none() {
                     let m = w.bodies[bh].mass();
                     if m < MIN_MASS {
                         w.bodies[bh].set_additional_mass(MIN_MASS - m, true);
@@ -278,6 +311,7 @@ impl World {
                     offset: mat(&offset) * world,
                     rest: if merged { rm::Pose::identity() } else { p },
                     rel,
+                    piece,
                 });
                 w.by_name.insert(a.name.clone(), i);
             }
@@ -535,6 +569,66 @@ impl World {
         }
         self.sled.thrust = 0.0;
         self.sled.brake = 0.0;
+        // `0x4a37d0`: every piece disabled again, the event flags cleared.
+        for i in 0..self.actors.len() {
+            if self.actors[i].piece.is_some() {
+                self.set_enabled(i, false);
+                let b = &mut self.bodies[self.actors[i].body];
+                b.set_position(self.actors[i].rest, true);
+                b.set_next_kinematic_position(self.actors[i].rest);
+            }
+        }
+        self.destruct = Default::default();
+    }
+
+    /// `0x422c60` setEnabled: off is kinematic where it stands (`0x691fb0`).
+    pub fn set_enabled(&mut self, i: usize, on: bool) {
+        let b = &mut self.bodies[self.actors[i].body];
+        if on {
+            b.set_body_type(RigidBodyType::Dynamic, true);
+        } else {
+            let p = *b.position();
+            b.set_body_type(RigidBodyType::KinematicPositionBased, true);
+            b.set_linvel(rm::Vector::ZERO, false);
+            b.set_angvel(rm::Vector::ZERO, false);
+            b.set_next_kinematic_position(p);
+        }
+    }
+
+    pub fn enabled(&self, i: usize) -> bool {
+        self.bodies[self.actors[i].body].is_dynamic()
+    }
+
+    /// NX_SMOOTH_IMPULSE (mode 3): a velocity change of impulse / mass.
+    pub fn impulse(&mut self, i: usize, j: Vec3) {
+        let b = &mut self.bodies[self.actors[i].body];
+        let m = b.mass();
+        if m > 0.0 {
+            let v0 = gv(b.linvel());
+            b.set_linvel(v(v0 + j / m), true);
+        }
+    }
+
+    /// NX_FORCE (mode 0) for this frame's steps.
+    pub fn force(&mut self, i: usize, f: Vec3) {
+        self.bodies[self.actors[i].body].add_force(v(f), true);
+    }
+
+    pub fn position(&self, i: usize) -> Vec3 {
+        gv(self.bodies[self.actors[i].body].translation())
+    }
+
+    pub fn linvel(&self, i: usize) -> Vec3 {
+        gv(self.bodies[self.actors[i].body].linvel())
+    }
+
+    pub fn set_linvel(&mut self, i: usize, l: Vec3) {
+        self.bodies[self.actors[i].body].set_linvel(v(l), true);
+    }
+
+    /// The SledController's random number in [lo, hi] (`0x46b4a0`).
+    pub fn rand_range(&mut self, lo: f32, hi: f32) -> f32 {
+        self.rand(lo, hi)
     }
 
     fn rand(&mut self, lo: f32, hi: f32) -> f32 {
@@ -612,6 +706,7 @@ impl World {
     pub fn step(&mut self, dt: f32, input: &Input, h: &mut Hierarchy) {
         if dt > 0.0 {
             self.sled_forces(dt, input);
+            crate::destruct::update(self, dt);
             self.accum += dt;
             let mut n = 0;
             while self.accum >= STEP && n < 12 {

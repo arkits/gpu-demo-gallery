@@ -126,6 +126,13 @@ pub const SOUNDS: &[Def] = &[
         looped: false,
         at_sled: true,
     },
+    // The bridge collapse (`0x506a30`), played at (0, -90, 6558).
+    Def {
+        file: "audio/collision/Bridge Collapse General v0928.wav",
+        param: "bridgeFall",
+        looped: false,
+        at_sled: true,
+    },
 ];
 
 const AMBIENT: usize = 0;
@@ -141,6 +148,9 @@ const BRAKE: usize = 14;
 const BOOM: usize = 15;
 const MED: usize = 16;
 const HIGH: usize = 17;
+const BRIDGE_FALL: usize = 18;
+/// Where the bridge collapse sounds (`0x506a30`).
+pub const BRIDGE_FALL_AT: [f32; 3] = [0.0, -90.0, 6558.0];
 
 /// What the platform should play this frame.
 #[derive(Default, Clone)]
@@ -172,6 +182,8 @@ pub struct State {
     pub high_speed: f32,
     /// Distance from the camera to the sled.
     pub distance: f32,
+    /// The bridge started to go this frame: the camera's distance to the collapse sound.
+    pub bridge_fall: Option<f32>,
 }
 
 impl Mixer {
@@ -270,6 +282,9 @@ impl Mixer {
         }
         if crossed(343.0) {
             start.push((BOOM, lv(self, BOOM)));
+        }
+        if let Some(d) = s.bridge_fall {
+            start.push((BRIDGE_FALL, self.level(BRIDGE_FALL, d)));
         }
         self.prev_speed = s.speed;
         self.bird_timer -= dt;

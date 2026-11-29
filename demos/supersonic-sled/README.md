@@ -42,8 +42,11 @@ four shadow rigs, colour correction from the sliders, the sky, the heightfield t
 (drawn without tessellation), the sled's physics (thrust ramp, drag, brakes, the skids held
 to the track), the pilot's body and face clips and the clip state machine, the cameras and
 their speed-triggered cuts, the jet flame cones, the spline thrust fire, brake sparks, the
-thrust smoke with the CUDA stable-fluids grid it rides on (on the CPU here) and the sounds, and the HUD (thrust, brakes, speedometer, run time, the camera, controls,
-boosters and replay tabs, laid out and scaled as the original's NVGUI does).
+thrust smoke with the CUDA stable-fluids grid it rides on (on the CPU here) and the sounds, the HUD (thrust, brakes, speedometer, run time, the camera, controls,
+boosters and replay tabs, laid out and scaled as the original's NVGUI does), and the
+breakable scenery: above 600 m/s the shack, the bridge, its rubble and track sections
+come apart behind the sled, the canyon wall drops rocks, and above 750 m/s the rock arch
+can fall, each with its dust, following the controller's triggers and pushes.
 The shipped `args.txt` asks for no sled-dust particles, so like the original there is
 no sled dust. The original could not be run here for comparison (it needs a CUDA GPU and
 renders black under CrossOver), so the smoke follows the decompiled code unchecked.
@@ -51,11 +54,12 @@ renders black under CrossOver), so the smoke follows the decompiled code uncheck
 Not ported yet, so different from the original:
 
 - Hull/domain shader tessellation of the terrain; the untessellated mesh is drawn.
-- The emitter particles other than brake sparks and the thrust smoke (impact, debris,
-  steam, booster, eject, bridge/shack/arch dust, explosion); the low-resolution particle
-  path (off in the shipped `args.txt`).
-- Destruction: the shack, arch, bridge and crates do not break (PhysX fracture and the
-  CUDA debris kernel), and the explosion, eject, boosters and ragdoll.
+- The emitter particles other than brake sparks, the thrust smoke and the bridge, shack
+  and arch dust (impact, debris, steam, booster, eject, explosion); the low-resolution
+  particle path (off in the shipped `args.txt`).
+- The CUDA debris (the small chips thrown out by the shack, arch, bridge and crates), the
+  crates and barrels, the bridge demolition charge (the "!" button), the explosion,
+  eject, boosters and ragdoll. The sled cannot fall through a broken bridge.
 - Foliage instancing (grass, bushes, large cacti).
 - Parts of the on-screen interface: the top menu bar, the replay and booster/eject
   buttons (drawn but inert), the debris, tessellation and replay sliders, the
@@ -65,6 +69,12 @@ Not ported yet, so different from the original:
 
 PhysX 2.8 rigid bodies and joints are rebuilt on rapier; the sled is one rigid body on a
 slide along the track (the original holds four skids to the track with point-on-line
-constraints), so it cannot derail.
+constraints), so it cannot derail. Falling pieces do not hit the sled, which keeps the
+slide steady; the original lets them.
+
+The original's depth-resolve pass, as the files describe it, converts depth with the
+supersample camera's projection, which makes every view depth a tenth of the real one.
+The soft-particle test would then hide smoke and dust in front of anything farther than
+a few metres; the port uses the main camera there.
 
 How the original works: [docs/ENGINE.md](docs/ENGINE.md).

@@ -5,6 +5,7 @@ pub mod app;
 pub mod audio;
 pub mod bc;
 pub mod camera;
+pub mod destruct;
 pub mod fluid;
 pub mod gui;
 pub mod image;

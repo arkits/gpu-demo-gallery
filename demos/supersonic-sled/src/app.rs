@@ -23,6 +23,17 @@ pub enum Key {
 /// Files read after start-up (sounds, menus) that the content pack must carry.
 pub const EXTRA_FILES: &[&str] = &[];
 
+/// The rubble shapes the SledController hides at start and shows when the bridge starts
+/// to go (`0x4a6270`: list `+0x3ac`, `0x4a7770`).
+const RUBBLE_SHAPES: [&str; 6] = [
+    "br_p:br:RubbleShape_br_p:br:bridge_I_beams_0",
+    "br_p:br:Rubble136Shape_br_p:br:bridge_I_beams_0",
+    "br_p:br:Rubble282Shape_br_p:br:bridge_I_beams_0",
+    "br_p:br:RubbleShape_br_p:br:bridge_I_beams_1",
+    "br_p:br:Rubble136Shape_br_p:br:bridge_I_beams_1",
+    "br_p:br:Rubble282Shape_br_p:br:bridge_I_beams_1",
+];
+
 /// Sound files are read at start-up through the same file access.
 pub fn sound_files() -> impl Iterator<Item = &'static str> {
     crate::audio::SOUNDS.iter().map(|d| d.file)
@@ -115,12 +126,11 @@ impl Demo {
         cams.select_preset(0);
         cams.auto();
         let floats = sliders.color_correct();
-        // Shapes owned by application systems: bridge rubble (placed when the bridge
-        // collapses), billboard foliage (instanced from models/*.txt), CUDA debris.
+        // Shapes owned by application systems: the bridge rubble (shown once the bridge
+        // goes, `0x4a6270` / `0x4a7770`), billboard foliage (instanced from
+        // models/*.txt), CUDA debris.
         let mut hidden = HashSet::new();
-        if let Some(r) = scene.file_shapes.get("combined_rubble.nmb.gz") {
-            hidden.extend(r.iter().cloned());
-        }
+        hidden.extend(RUBBLE_SHAPES.iter().map(|s| s.to_string()));
         for top in scene.list("shapes") {
             top.walk(&mut |n| {
                 if n.kind == "Shape" {
@@ -349,6 +359,22 @@ impl Demo {
                 e.on = brake && speed > 1.0;
             }
         }
+        // Dust where breakable pieces go (`0x4a7770` → `0x52b520` bridge, `0x52b3e0`
+        // shack, `0x52b2a0` arch), from the pools `args.txt` sizes.
+        use crate::destruct::Piece;
+        use crate::scene::arg;
+        for &(piece, pos) in &self.sim.destruct.events {
+            let (style, a) = match piece {
+                Piece::Bridge => (8, arg::BRIDGE_PARTICLES),
+                Piece::Shack => (9, arg::SHACK_PARTICLES),
+                Piece::Arch => (10, arg::ARCH_PARTICLES),
+                _ => continue,
+            };
+            let n = self.scene.args.nums(a);
+            let limit = n.first().copied().unwrap_or(0.0).max(0.0) as usize;
+            let slots = n.get(1).copied().unwrap_or(0.0).max(0.0) as usize;
+            self.particles.trigger(style, pos, slots, limit, self.time);
+        }
         let engine = self.h.world("s_p:sled:Mid_Engine");
         let h = &self.h;
         // Emitters sit at the node's pivot (`0x514b60`: world × local offset `+0x1d4`).
@@ -380,9 +406,14 @@ impl Demo {
         self.smoke.records(&mut recs);
         self.particles.gather(self.cam_pos, &recs);
         if let Ok(st) = std::env::var("PTEST") {
-            let c = self.h.world("s_p:sled:Chasis").w_axis;
+            let mut c = self.h.world("s_p:sled:Chasis").w_axis;
+            c.y += 6.0;
+            if let Ok(v) = std::env::var("PTESTPOS") {
+                let v: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                c = glam::Vec4::new(v[0], v[1], v[2], 1.0);
+            }
             let p = &mut self.particles;
-            p.pos = vec![[c.x, c.y + 6.0, c.z, 3.0]];
+            p.pos = vec![[c.x, c.y, c.z, 3.0]];
             p.vel = vec![[0.0; 4]];
             p.rnd = vec![[0.5; 4]];
             p.var = vec![[st.parse().unwrap_or(0.0), 10.0, 0.5, 1.0]];
@@ -410,19 +441,23 @@ impl Demo {
         }
         let s = &self.sim.sled;
         let chassis = self.h.world("s_p:sled:Chasis").w_axis.truncate();
-        let st = crate::audio::State {
-            engine_on: self.engine_on > 0.5,
-            thrust_frac: if s.max_thrust > 0.0 {
-                (s.thrust / s.max_thrust).clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-            speed,
-            braking: brake,
-            low_speed: s.low_speed,
-            high_speed: s.high_speed,
-            distance: (self.cam_pos - chassis).length(),
-        };
+        let st =
+            crate::audio::State {
+                engine_on: self.engine_on > 0.5,
+                thrust_frac: if s.max_thrust > 0.0 {
+                    (s.thrust / s.max_thrust).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                speed,
+                braking: brake,
+                low_speed: s.low_speed,
+                high_speed: s.high_speed,
+                distance: (self.cam_pos - chassis).length(),
+                bridge_fall: self.sim.destruct.bridge_fall.then(|| {
+                    (self.cam_pos - glam::Vec3::from(crate::audio::BRIDGE_FALL_AT)).length()
+                }),
+            };
         self.audio.update(dt, &st);
     }
 
@@ -445,6 +480,13 @@ impl Demo {
             brake: self.held.contains(&Key::Down),
         };
         self.sim.step(dt as f32, &input, &mut self.h);
+        for s in RUBBLE_SHAPES {
+            if self.sim.destruct.bridge_broken {
+                self.hidden.remove(s);
+            } else {
+                self.hidden.insert(s.to_string());
+            }
+        }
         self.sled_params();
         if input.thrust || self.launch_time > 0.0 {
             self.launch_time += dt;

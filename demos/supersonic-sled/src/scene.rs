@@ -91,6 +91,10 @@ pub mod arg {
     pub const MAX_DRAWN_PARTICLES: usize = 8;
     pub const THRUST_SMOKE_PARTICLES: usize = 9;
     pub const SLED_DUST_PARTICLES: usize = 11;
+    /// `# emitters, # particles per emitter` of the triggered dust styles.
+    pub const SHACK_PARTICLES: usize = 16;
+    pub const ARCH_PARTICLES: usize = 17;
+    pub const BRIDGE_PARTICLES: usize = 18;
     pub const HEIGHTFIELDS_X: usize = 33;
     pub const HEIGHTFIELD_RES: usize = 34;
     pub const SLED_MODEL: usize = 35;
@@ -346,7 +350,14 @@ impl Scene {
         };
         passes.push(blit);
         if let Some(i) = passes.iter().position(|p| p.name == "depthResolvePass") {
-            let dr = passes.remove(i);
+            let mut dr = passes.remove(i);
+            // Its `proj_inv` must invert the projection that drew `bigRenderDepthTarget`:
+            // the main camera's. With the file's `supersampleCam` (near 0.1) view depths
+            // come out a tenth of the real ones and the soft-particle test drops every
+            // particle in front of anything farther than a few metres [I].
+            if let Some(f) = dr.fields.iter_mut().find(|f| f.0 == "camera") {
+                f.1 = vec![Item::Str("MainCamShapeShape".into())];
+            }
             let at = passes
                 .iter()
                 .position(|p| p.name == "ParticlesRenderPassDownsampleDepth")

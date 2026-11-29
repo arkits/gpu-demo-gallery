@@ -107,6 +107,16 @@ fn main() {
         } else if t >= thrust_from && !demo.held.contains(&Key::Up) {
             demo.key(Key::Up, true);
         }
+        if let Some(r) = std::env::var("RESET")
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+        {
+            if (t - r).abs() < dt / 2.0 {
+                demo.key(Key::Up, false);
+                demo.key(Key::Enter, true);
+                demo.key(Key::Enter, false);
+            }
+        }
         if let Ok(c) = std::env::var("CAM") {
             let v: Vec<f32> = c.split(',').filter_map(|x| x.parse().ok()).collect();
             let follow = demo.h.world("s_p:sled:Chasis").w_axis.truncate();
@@ -139,6 +149,88 @@ fn main() {
                 "t={t:5.2} pos=({:7.2},{:7.2},{:8.2}) speed={:6.1} thrust={:7.0}",
                 p.x, p.y, p.z, demo.sim.sled.speed, demo.sim.sled.thrust
             );
+            let w = &demo.sim;
+            let on: Vec<String> = ["Bridge", "Rubble", "Track", "Shack", "Slot", "Arch"]
+                .iter()
+                .map(|k| {
+                    let (n, e) = (0..w.actors.len())
+                        .filter(|&i| format!("{:?}", w.actors[i].piece) == format!("Some({k})"))
+                        .fold((0, 0), |(n, e), i| (n + 1, e + w.enabled(i) as usize));
+                    format!("{k} {e}/{n}")
+                })
+                .collect();
+            eprintln!(
+                "      pieces: {} | emitters {} particles {}",
+                on.join(", "),
+                demo.particles.emitters.len(),
+                demo.particles.count()
+            );
+        }
+    }
+    if std::env::var("PDUMP").is_ok() {
+        let p = &demo.particles;
+        for i in 0..p.pos.len() {
+            if p.var[i][0] as usize == 9 || p.var[i][0] as usize == 8 {
+                eprintln!("p {:?} v {:?} var {:?}", p.pos[i], p.vel[i], p.var[i]);
+            }
+        }
+    }
+    if let Ok(name) = std::env::var("FDUMP") {
+        let t = &demo.r.textures[&name];
+        eprintln!("{name} {:?} {:?}", t.format, t.size);
+        let (w, h) = t.size;
+        let bpp = t.format.block_copy_size(None).unwrap_or(4);
+        let row = (w * bpp).div_ceil(256) * 256;
+        let d = &demo.r.device;
+        let buf = d.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = d.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            t.tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        demo.r.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        d.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = buf.slice(..).get_mapped_range().unwrap();
+        for fy in [0.1f32, 0.3, 0.5, 0.7, 0.9] {
+            let mut line = String::new();
+            for fx in [0.1f32, 0.3, 0.5, 0.7, 0.9] {
+                let (x, y) = ((fx * w as f32) as u32, (fy * h as f32) as u32);
+                let o = (y * row + x * bpp) as usize;
+                let v = if bpp == 2 {
+                    let b = u16::from_le_bytes([data[o], data[o + 1]]) as u32;
+                    let (sg, e, m) = ((b >> 15) & 1, (b >> 10) & 31, b & 1023);
+                    let x = if e == 0 {
+                        (m as f32) * 2f32.powi(-24)
+                    } else if e == 31 {
+                        f32::INFINITY
+                    } else {
+                        f32::from_bits(((e + 112) << 23) | (m << 13))
+                    };
+                    if sg == 1 { -x } else { x }
+                } else {
+                    f32::from_le_bytes(data[o..o + 4].try_into().unwrap())
+                };
+                line += &format!("{v:10.2}");
+            }
+            eprintln!("{line}");
         }
     }
     supersonic_sled::shot::save(&demo.r.device, &demo.r.queue, &target, &out);

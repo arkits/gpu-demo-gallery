@@ -135,6 +135,9 @@ pub struct Emitter {
     pos: Vec3,
     vel: Vec3,
     slots: Vec<P>,
+    /// Triggered emitters (`NVParticleEmitter`, `0x514240`) stand at a fixed point with
+    /// a fixed number of particles and are dropped once their particles have died.
+    fixed: Option<(Vec3, usize)>,
 }
 
 pub struct Particles {
@@ -215,6 +218,7 @@ impl Particles {
                 pos: Vec3::ZERO,
                 vel: Vec3::ZERO,
                 slots: Vec::new(),
+                fixed: None,
             });
         }
         Particles {
@@ -241,7 +245,31 @@ impl Particles {
         Vec4::new(self.rand(), self.rand(), self.rand(), self.rand())
     }
 
+    /// A triggered emitter of `style` at `pos` with `slots` particles, unless `limit`
+    /// emitters of the style are alive (`0x52b2a0`/`0x52b3e0`/`0x52b520`, `0x515160`).
+    pub fn trigger(&mut self, style: usize, pos: Vec3, slots: usize, limit: usize, t: f64) {
+        let live = self
+            .emitters
+            .iter()
+            .filter(|e| e.fixed.is_some() && e.style == style)
+            .count();
+        if live + 1 > limit {
+            return;
+        }
+        self.emitters.push(Emitter {
+            node: String::new(),
+            style,
+            on: true,
+            last_on: t,
+            pos,
+            vel: Vec3::ZERO,
+            slots: Vec::new(),
+            fixed: Some((pos, slots)),
+        });
+    }
+
     pub fn reset(&mut self) {
+        self.emitters.retain(|e| e.fixed.is_none());
         self.fire.clear();
         for e in &mut self.emitters {
             e.slots.clear();
@@ -287,7 +315,15 @@ impl Particles {
         self.update_fire(dt, engine, thrust);
         for k in 0..self.emitters.len() {
             self.update_emitter(k, dt, t, world);
+            if self.emitters[k].fixed.is_some() {
+                self.emitters[k].on = false;
+            }
         }
+        let styles = &self.styles;
+        self.emitters.retain(|e| {
+            let st = &styles[e.style];
+            e.fixed.is_none() || t <= e.last_on + (st.duration.max(0.0) + st.life.x) as f64
+        });
     }
 
     /// `0x51cba0`: spawn `dt * Output` particles (stochastic rounding) on random curves
@@ -337,8 +373,12 @@ impl Particles {
     }
 
     fn update_emitter(&mut self, k: usize, dt: f32, t: f64, world: &dyn Fn(&str) -> Option<Mat4>) {
-        let Some(m) = world(&self.emitters[k].node) else {
-            return;
+        let m = match self.emitters[k].fixed {
+            Some((p, _)) => Mat4::from_translation(p),
+            None => match world(&self.emitters[k].node) {
+                Some(m) => m,
+                None => return,
+            },
         };
         let st = self.styles[self.emitters[k].style];
         let e = &mut self.emitters[k];
@@ -350,7 +390,10 @@ impl Particles {
         if e.on {
             e.last_on = t;
         }
-        let slots = ((st.output.x.max(0.0) * 64.0) as usize).clamp(1, 256);
+        let slots = match e.fixed {
+            Some((_, n)) => n.max(1),
+            None => ((st.output.x.max(0.0) * 64.0) as usize).clamp(1, 256),
+        };
         if e.slots.is_empty() {
             // `ParticleMgrPrepare_k`: parked far away, ages staggered over the life.
             let mut v = Vec::with_capacity(slots);

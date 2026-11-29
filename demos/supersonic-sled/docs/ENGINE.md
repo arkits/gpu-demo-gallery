@@ -53,6 +53,37 @@ the demo's files, as used by this port. `[I]` marks what is inferred rather than
 - The terrain heightfield: 10 × 40 tiles of 660 m from `UnifiedMainStrip.dds` (R32F),
   height = 1485·d^(1/2.2) − 1298.1.
 
+## Breakable scenery
+
+- The shack, bridge, rubble and arch are pre-broken PhysX actors (`enabled 0`, density 1).
+  `shack_SimScene` and `rubble_SimScene` stay separate scenes, the others are merged
+  (`0x421b40`). `0x4a6270` sorts the dynamic actors into the controller's lists by a
+  case-insensitive substring test (`0x678c70`): `br_p:br:BridgeElement` / `Rubble`
+  (`+0x364`), rubble-scene `Rubble` (`+0x37c`, linear damping 0.2), `bridge_track`
+  (`+0x394`), `p_sk:shack:` (`+0x3c4`), `p_sk:Splinter` (`+0x3dc`), `arch:arch:slot`
+  (`+0x3f4`), `arch:arch:arch` (`+0x40c`, sleep velocities 10), barrels, crates.
+- `setEnabled` (`0x422c60`, applied in `0x691fb0`): off raises `NX_AF_DISABLE_COLLISION`
+  and `NX_BF_KINEMATIC`; on clears both. Pieces stay where they are while disabled.
+- `0x4a7770`, every frame (speed = |chassis velocity|, z = sled z, dt = frame time):
+  - speed ≥ 600: bridge pieces with z − sled z < −25 are enabled with an impulse
+    (±50 dt, ±50 dt, 10 · speed · dt) and a 20 % chance of bridge dust (`0x52b520`); the
+    first one also shows the rubble shapes (`+0x3ac`) and plays the collapse sound at
+    (0, −90, 6558) (`0x506a30`). Rubble: (±50 dt, (−0.2…1) · 50 dt, 2 · speed · dt).
+    Track sections 50 m behind: (0, −200 dt, 0). Shack pieces 25–50 m behind:
+    (±75 dt, (0…1) · 150 dt, 5 · speed · dt), 70 % shack dust (`0x52b3e0`).
+  - speed > 750, 2600 < z < 6000, chance 0.4 dt a frame (`0x4a7610`): arch dust at
+    every piece, 0.25 s later all arch pieces enabled with a force (±10000, 0, ±10000);
+    for 15 s velocities are kept non-rising and under 50 m/s, then the pieces freeze.
+  - speed > 400, 2000 < z < 11000, chance 0.8 dt ("Collapsing canyon"): the canyon wall
+    rocks get (2r, −1000, 3r) and freeze after 30 s.
+- Dust emitters are `NVParticleEmitter`s (`0x514240`) of styles 8–10 at the piece, from
+  pools of `args.txt` size (emitters, particles each), at most that many alive per style
+  (`0x515160`). Reset (`0x4a37d0`) disables every piece and clears the events.
+- The bridge demolition (`+0x4c4`, from the "!" button and hotkeys): seven blasts 0.1 s
+  apart push bridge pieces from a random element, then everything is enabled
+  (`0x497300`, `0x4ad250`); skids over a fallen track section or past z = 11852.5 leave
+  the track. Not ported.
+
 ## Cameras
 
 - Presets and events from the model files; events fire when the sled passes a z

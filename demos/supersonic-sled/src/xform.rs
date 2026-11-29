@@ -150,8 +150,12 @@ impl Hierarchy {
             return;
         }
         if let Some(&i) = self.by_name.get(&n.name) {
-            // Duplicates across files are identical; keep the first.
-            let _ = i;
+            // A name defined again keeps its first definition, but the new definition's
+            // children join it: `combined_rubble` hangs its pieces under its own
+            // `BridgeGroup`, the root `combined_bridge` already defines.
+            for c in n.nodes("children") {
+                self.add_tree(c, Some(i));
+            }
             return;
         }
         let i = self.xf.len();
