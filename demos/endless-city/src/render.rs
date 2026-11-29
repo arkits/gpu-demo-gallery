@@ -19,7 +19,16 @@ use crate::{
 const MATERIAL_BUFFER: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const SHADOW_SIZE: u32 = 2048;
+// startup.txt sets g_overrideShadowmapSize 4096 for sunShadowmap.
+const SHADOW_SIZE: u32 = 4096;
+// g_shadowCamForwardBias in startup.txt and g_shadowCamGranularity's default.
+const SHADOW_FORWARD_BIAS: f32 = 100.0;
+const SHADOW_GRANULARITY: f32 = 1.0;
+// 0x140387cb0 sizes SunCamShape to 1.5 times the largest LSystem extent
+// (minExtents -178 -5 -178, maxExtents 180 180 180), on all six planes.
+const SHADOW_HALF_EXTENT: f32 = 1.5 * 358.0;
+// SunCamShape_ShadowCamOrienterParams/direction and g_DirLightShadow0Params/direction.
+const SUN_DIRECTION: Vec3 = Vec3::new(1.0, -1.0, 1.0);
 const STREAM_RADIUS: i32 = 2;
 
 #[repr(C)]
@@ -666,6 +675,7 @@ struct Materials {
     speckle_scale_bias: [f32; 4],
     under_day: [f32; 4],
     under_night: [f32; 4],
+    sun_filter: [f32; 4],
 }
 
 fn sliders(
@@ -829,6 +839,7 @@ fn sliders(
         },
         under_day: glow("")?,
         under_night: glow("Night")?,
+        sun_filter: [sun("spread")?[0], 0.0, 0.0, 0.0],
     };
     let vignette = [
         get("g_ppParams/vignetteAmt")?[0],
@@ -1905,14 +1916,7 @@ impl Renderer {
         };
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
-        let ahead = self.sim.eye + self.sim.forward() * 100.0;
-        let sun = Vec3::new(-1.0, 1.0, -1.0).normalize();
-        let shadow_proj = Mat4::from_cols(
-            Vec4::X / 240.0,
-            Vec4::Y / 240.0,
-            -Vec4::Z / 969.0,
-            Vec4::new(0.0, 0.0, -1.0 / 969.0, 1.0),
-        ) * crate::simulation::view(ahead + sun * 440.0, -sun);
+        let shadow_proj = sun_view_projection(self.sim.eye, self.sim.forward());
         self.queue.write_buffer(
             &self.shadow_proj,
             0,
@@ -2261,4 +2265,33 @@ impl Player {
         );
         self.renderer.queue.present(frame);
     }
+}
+
+/// Sun camera from 0x140388b00. The orienter turns -Z onto the light direction
+/// (0x140029610). The camera sits on the ground point g_shadowCamForwardBias ahead
+/// of the eye, with its light-space x and y floored to whole shadow-map texels.
+fn sun_view_projection(eye: Vec3, forward: Vec3) -> Mat4 {
+    let orientation = Quat::from_rotation_arc(Vec3::NEG_Z, SUN_DIRECTION.normalize());
+    let center = Vec3::new(
+        eye.x + forward.x * SHADOW_FORWARD_BIAS,
+        0.0,
+        eye.z + forward.z * SHADOW_FORWARD_BIAS,
+    );
+    let local = orientation.inverse() * center;
+    let step = SHADOW_GRANULARITY * 2.0 * SHADOW_HALF_EXTENT / SHADOW_SIZE as f32;
+    let snapped = Vec3::new(
+        (local.x / step).floor() * step,
+        (local.y / step).floor() * step,
+        local.z,
+    );
+    let view = Mat4::from_rotation_translation(orientation, orientation * snapped).inverse();
+    // 0x1400f3d60 with near -r and far r maps view z from r to -r onto depth 0 to 1.
+    let r = SHADOW_HALF_EXTENT;
+    let projection = Mat4::from_cols(
+        Vec4::X / r,
+        Vec4::Y / r,
+        Vec4::new(0.0, 0.0, -0.5 / r, 0.0),
+        Vec4::new(0.0, 0.0, 0.5, 1.0),
+    );
+    projection * view
 }

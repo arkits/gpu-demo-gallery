@@ -6,7 +6,7 @@ The grammar evaluator uses the original per-district seed offsets, branch-local 
 
 The tessellation compute shader calculates the original screen-space edge factors, applies the authored factor for each shape, and partitions triangles using Direct3D fractional-odd spacing. The vertex shader applies the original object-space displacement and floater animation. Bounded batches keep the generated vertices within the storage buffer limits on native and WebGPU. A batch that would exceed the limit uses a reduced factor.
 
-The G-buffer stores material response, normals, and depth. Ambient occlusion uses 16 rays per half-resolution pixel from the authored kernel and two depth-aware blur passes. The deferred shaders apply the original material sliders, atlas, speckle texture, sky cubemaps, local light parameters, and beam noise texture. Point lights test sphere depth against the scene, and point sprites use four depth samples for partial occlusion before compositing. The postprocess applies FXAA, distance blur, vignette, and grain.
+The G-buffer stores material response, normals, and depth. Ambient occlusion uses 16 rays per half-resolution pixel from the authored kernel and two depth-aware blur passes. The deferred shaders apply the original material sliders, atlas, speckle texture, sky cubemaps, local light parameters, and beam noise texture. The sun shadow camera follows the original: a 4096-texel orthographic cube sized to 1.5 times the largest L-system extent, centered on the ground point 100 units ahead of the eye, and with its light-space position floored to whole texels. The directional light filters it with 16 Poisson taps and fades it toward the edges of the volume. Point lights test sphere depth against the scene, and point sprites use four depth samples for partial occlusion before compositing. The postprocess applies FXAA, distance blur, vignette, and grain.
 
 Both players share the navigation, soundtrack, and proximity-weighted car and building ambience. The corner display reports frame cadence, mean frame time, submitted scene triangles including generated tessellation, and active light entries. Scene triangle counts exclude shadow, lighting, and postprocessing passes.
 
@@ -29,6 +29,7 @@ npx -y rea-agents@6.10.1 decompile-all /path/to/bin/EndlessCity.exe --provider g
 | `0x6e5360`, `0x6de890`, `0x6e5f10` | Production depth, local evaluation limits, and level-aware rules |
 | `0x6e6460`, `0x6e9700`, `0x6df720` | Box and rotation placement, and attachment transforms |
 | `0x703b10` | Music and traffic sound loading |
+| `0x140387cb0`, `0x140388b00`, `0x140029610` (x64) | Sun shadow volume size, per-frame texel snapping, and the shadow camera orienter |
 | `0x70a040`, `0x707e10`, `0x6f0900` | Startup scripts, navigators, and the original default camera pose |
 
 ## Parity status

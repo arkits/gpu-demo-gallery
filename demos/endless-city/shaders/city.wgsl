@@ -62,6 +62,7 @@ struct Materials {
     speckle_scale_bias: vec4<f32>,
     under_day: vec4<f32>,
     under_night: vec4<f32>,
+    sun_filter: vec4<f32>,
 };
 @group(0) @binding(11) var<uniform> materials: Materials;
 @group(0) @binding(12) var ambient_night: texture_cube<f32>;
@@ -266,13 +267,33 @@ fn shadow_tess_vs(@location(0) record: vec2<u32>, @builtin(vertex_index) index: 
     return shadow_proj * vec4(domain_vertex(record, index).world, 1.0);
 }
 
+// PoissonShadow16 from shaders.xsh, applied as in dirLight.psh.
+const POISSON_16 = array<vec2<f32>, 16>(
+    vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725),
+    vec2(-0.094184101, -0.92938870), vec2(0.34495938, 0.29387760),
+    vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464),
+    vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379),
+    vec2(0.44323325, -0.97511554), vec2(0.53742981, -0.47373420),
+    vec2(-0.26496911, -0.41893023), vec2(0.79197514, 0.19090188),
+    vec2(-0.24188840, 0.99706507), vec2(-0.81409955, 0.91437590),
+    vec2(0.19984126, 0.78641367), vec2(0.14383161, -0.14100790),
+);
+
 fn sun_visibility(world: vec3<f32>) -> f32 {
     let c = shadow_proj * vec4(world, 1.0);
+    let a = abs(c.xyz);
+    if a.x > 1.0 || a.y > 1.0 || a.z > 1.0 {
+        return 1.0;
+    }
+    let edge = min(min(1.0 - a.x, 1.0 - a.y), (1.0 - a.z) * 2.0);
     let uv = c.xy * vec2(0.5, -0.5) + 0.5;
-    let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
     let depth = c.z + materials.sun_shadow.x;
-    let shadow = textureSampleCompare(sun_map, sun_sampler, uv, depth);
-    return mix(1.0, shadow, pow(smoothstep(0.0, materials.sun_shadow.z * 0.5, edge), materials.sun_shadow.w) * step(c.z, 1.0) * step(0.0, c.z));
+    var sum = 0.0;
+    for (var i = 0u; i < 16u; i++) {
+        sum += textureSampleCompareLevel(sun_map, sun_sampler, uv + POISSON_16[i] * materials.sun_filter.x, depth);
+    }
+    let shadow = sum / 16.0 + saturate(1e10 * saturate(depth - 1.0));
+    return mix(1.0, shadow, pow(smoothstep(0.0, materials.sun_shadow.z, edge), materials.sun_shadow.w));
 }
 
 fn grunge(v: Fragment, id: u32) -> vec4<f32> {
