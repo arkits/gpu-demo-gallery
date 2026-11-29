@@ -40,6 +40,8 @@ const WIND_ROLL_SPEED: f32 = 1.0;
 const LOOK_PITCH_OFFSET: f32 = 0.1;
 // The navigation fader's speed, set in the viewer constructor (0x1403a14b0).
 const FADE_SPEED: f32 = 2.0;
+// The logo and flight-hint faders run at 3 per second (0x1403a14b0).
+const GUI_FADER_SPEED: f32 = 3.0;
 // NVFlightNavigator's constructor clamps both pitches to +/-63 degrees.
 const PITCH_LIMIT: f32 = f32::from_bits(0x3f8c_be4c);
 
@@ -196,6 +198,10 @@ pub struct Simulation {
     /// Pose the autocam spline restarts from when the autopilot engages.
     pub autocam_reset: Option<(Vec3, Vec3)>,
     fade_target: Option<Navigation>,
+    /// GUI faders (speed 3): the logo slides in once the city is ready and
+    /// the flight hint shows while flying.
+    pub logo_slide: f32,
+    pub message_slide: f32,
     pub time: f32,
     pub daylight: f32,
     pub mode: u32,
@@ -228,6 +234,8 @@ impl Default for Simulation {
             fade: 0.0,
             autocam_reset: None,
             fade_target: None,
+            logo_slide: 0.0,
+            message_slide: 0.0,
             time: 0.0,
             dt: 0.0,
             daylight: 0.0,
@@ -440,6 +448,14 @@ impl Simulation {
         self.dt = dt;
         self.time += dt;
         self.step_fade(dt);
+        self.logo_slide = (self.logo_slide + GUI_FADER_SPEED * dt).min(1.0);
+        let hint = self.navigation == Navigation::Flight && self.fade_target.is_none();
+        let step = if hint {
+            GUI_FADER_SPEED
+        } else {
+            -GUI_FADER_SPEED
+        } * dt;
+        self.message_slide = (self.message_slide + step).clamp(0.0, 1.0);
         let delta = if self.target_day { 1.0 } else { -1.0 };
         self.daylight = (self.daylight + dt * delta * 0.45).clamp(0.0, 1.0);
         if self.navigation == Navigation::Flight {

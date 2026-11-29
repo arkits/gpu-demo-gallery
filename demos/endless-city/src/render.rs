@@ -10,6 +10,7 @@ use crate::{
     city::{BLOCK_SIZE, City, District},
     dds::DetailMaps,
     geometry::{Mesh, Vertex},
+    gui::Gui,
     metrics::{Hud, Metrics},
     simulation::{Navigation, Simulation},
     ssao::{AoParameters, Occlusion},
@@ -129,6 +130,9 @@ pub struct Renderer {
     shadow: wgpu::TextureView,
     post: Post,
     hud: Hud,
+    gui: Gui,
+    /// Window pixels per original GUI pixel (the display scale factor).
+    pub ui_scale: f32,
     size: (u32, u32),
     audio_levels: [f32; 5],
     srgb: bool,
@@ -1113,6 +1117,7 @@ impl Renderer {
         });
         let shadow = depth_texture(&device, "Sun shadow", (SHADOW_SIZE, SHADOW_SIZE), true);
         let hud = Hud::new(&device, format, &tessellation.budget);
+        let gui = Gui::new(&device, &queue, format, &assets);
         let post = Post::new(&device, &frame, format, size, noise.clone(), &repeat);
         let occlusion = Occlusion::new(&device, &ao, &frame, &post.depth, &post.normal, size);
         let visible = wgpu::ShaderStages::VERTEX_FRAGMENT;
@@ -1538,6 +1543,8 @@ impl Renderer {
             shadow,
             post,
             hud,
+            gui,
+            ui_scale: 1.0,
             size,
             audio_levels: [0.65, 0.0, 0.0, 0.0, 0.0],
             srgb: format.is_srgb(),
@@ -1599,20 +1606,13 @@ impl Renderer {
                 .iter()
                 .filter(|placed| placed.part != self.city.car)
                 .map(|placed| {
+                    // 0x14036cac0 transforms only the two bounding corners
+                    // and takes their per-axis minimum and maximum.
                     let (lo, hi) = self.city.parts[placed.part].bounds;
                     let model = origin * placed.transform;
-                    let corners = (0..8).map(|i| {
-                        let pick = |bit, a: f32, b: f32| if i & bit == 0 { a } else { b };
-                        model.transform_point3(Vec3::new(
-                            pick(1, lo.x, hi.x),
-                            pick(2, lo.y, hi.y),
-                            pick(4, lo.z, hi.z),
-                        ))
-                    });
-                    corners.fold(
-                        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
-                        |(a, b), p| (a.min(p), b.max(p)),
-                    )
+                    let a = model.transform_point3(lo);
+                    let b = model.transform_point3(hi);
+                    (a.min(b), a.max(b))
                 })
                 .collect();
             self.boxes.insert(key, Boxes::new(boxes));
@@ -2005,6 +2005,13 @@ impl Renderer {
         self.view_proj_prev = Some(vp);
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+        self.gui.update(
+            &self.queue,
+            self.size,
+            self.ui_scale,
+            self.sim.logo_slide,
+            self.sim.message_slide,
+        );
         let shadow_proj = sun_view_projection(self.sim.eye, self.sim.forward());
         self.queue.write_buffer(
             &self.shadow_proj,
@@ -2264,6 +2271,8 @@ impl Renderer {
             pass.set_pipeline(&self.post.pipeline);
             pass.set_bind_group(0, &self.post.resources, &[]);
             pass.draw(0..3, 0..1);
+            self.gui
+                .draw(&mut pass, self.sim.logo_slide, self.sim.message_slide);
             if hud.is_some() {
                 self.hud.draw(&mut pass);
             }

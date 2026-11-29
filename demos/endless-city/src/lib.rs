@@ -2,6 +2,7 @@ mod assets;
 mod city;
 mod dds;
 mod geometry;
+mod gui;
 mod metrics;
 mod nma;
 mod render;

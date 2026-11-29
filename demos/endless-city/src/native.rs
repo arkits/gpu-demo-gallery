@@ -92,6 +92,9 @@ impl App {
             (size.width.max(1), size.height.max(1)),
             assets,
         ))?);
+        if let Some(player) = &mut self.player {
+            player.renderer.ui_scale = window.scale_factor() as f32;
+        }
         if self.sound_enabled {
             self.sound = match Sound::open(&self.data) {
                 Ok(sound) => Some(sound),
@@ -137,7 +140,10 @@ impl ApplicationHandler for App {
         };
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => player.resize(size.width, size.height),
+            WindowEvent::Resized(size) => {
+                player.renderer.ui_scale = window.scale_factor() as f32;
+                player.resize(size.width, size.height);
+            }
             WindowEvent::Focused(false) => {
                 player.renderer.sim.release_all();
                 self.capture(false);

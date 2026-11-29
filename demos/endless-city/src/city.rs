@@ -130,6 +130,13 @@ fn block_seed(coord: IVec2) -> u32 {
     (coord.x as u32 & 0xffff) | (coord.y as u32).wrapping_mul(0x0123_0000)
 }
 
+// Inverse transform constants read the node's cached inverse (0x1400933b0).
+// For shiftDownTransform that cache is never refreshed in the original, so
+// `!shiftDown` leaves the transform unchanged. Turning only this inverse into
+// a no-op matches 2,576 more instances in the captured 5x5 block window, and
+// no other inverse token improves the match.
+const STALE_INVERSES: [&str; 1] = ["shiftDown"];
+
 struct Random(u32);
 
 impl Random {
@@ -570,7 +577,12 @@ impl<'a> Evaluator<'a, '_> {
                     seed
                 };
             }
-            Operation::Transform(t) => state.transform *= if inverse { t.inverse() } else { *t },
+            Operation::Transform(t) => {
+                if inverse && STALE_INVERSES.contains(&token) {
+                    return;
+                }
+                state.transform *= if inverse { t.inverse() } else { *t }
+            }
             Operation::Reset(operation) => {
                 let m = &mut state.transform;
                 match operation.as_str() {
@@ -847,5 +859,33 @@ mod tests {
             first.unresolved
         );
         Ok(())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod dump {
+    /// Writes block-local instance matrices for the 5x5 startup window to
+    /// target/port-matrices.bin, for _rea/endless-city/compare-matrices.py.
+    #[test]
+    #[ignore]
+    fn dump_matrices() {
+        let assets = crate::assets::Assets::from_dir(std::path::Path::new("data")).unwrap();
+        let city = super::City::read(&assets).unwrap();
+        let mut out = Vec::new();
+        for z in -2..=2_i32 {
+            for x in -2..=2_i32 {
+                let district = city.expand(glam::IVec2::new(x, z));
+                out.extend(x.to_le_bytes());
+                out.extend(z.to_le_bytes());
+                out.extend((district.parts.len() as i32).to_le_bytes());
+                for placed in &district.parts {
+                    for v in placed.transform.to_cols_array() {
+                        out.extend(v.to_le_bytes());
+                    }
+                    out.extend(placed.material.to_le_bytes());
+                }
+            }
+        }
+        std::fs::write("target/port-matrices.bin", out).unwrap();
     }
 }

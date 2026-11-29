@@ -129,6 +129,7 @@ async function boot() {
   const observer = new ResizeObserver(() => {
     resizeCanvas();
     player.resize(canvas.width, canvas.height);
+    player.set_ui_scale(canvas.width / Math.max(1, canvas.clientWidth));
   });
   observer.observe(canvas);
   const draw = (now) => {

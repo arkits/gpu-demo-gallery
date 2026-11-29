@@ -155,8 +155,13 @@ fn post_fs(@builtin(position) screen: vec4<f32>) -> @location(0) vec4<f32> {
     // Motion blur: reproject this pixel with last frame's view-projection.
     let prev = camera.view_proj_prev * vec4(position, 1.0);
     let prev_uv = prev.xy / prev.w * vec2(0.5, -0.5) + 0.5;
-    let frame_scale = max(saturate(60.0 * camera.motion.w), 1e-4);
-    var velocity = (uv - prev_uv) * camera.motion.x / frame_scale;
+    // pp.psh divides by saturate(60 * time.w); the original never renders a
+    // zero-length frame, so the first frame here simply has no blur.
+    let frame_scale = saturate(60.0 * camera.motion.w);
+    var velocity = vec2(0.0);
+    if frame_scale > 0.0 {
+        velocity = (uv - prev_uv) * camera.motion.x / frame_scale;
+    }
     var speed = length(velocity);
     let max_speed = camera.motion.y;
     if speed > max_speed {

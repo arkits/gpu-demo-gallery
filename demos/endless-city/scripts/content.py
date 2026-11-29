@@ -132,6 +132,10 @@ def main():
                 detail_size += len(raw)
             elif path.name == "noisevolume1.vol":
                 scene[path.name] = decode(*member)
+            elif path.name in ("logo.tga", "menu_flight_msg.tga"):
+                # GUI images keep their stored orientation on screen.
+                img = Image.open(io.BytesIO(decode(*member))).convert("RGBA")
+                scene[f"ui/{path.stem}.png"] = png(img)
             elif path.stem in TEXTURES or path.name in ("cloud.tga", "car_color.dds", "noise.tga"):
                 img = Image.open(io.BytesIO(decode(*member))).convert("RGBA")
                 if path.suffix == ".tga":

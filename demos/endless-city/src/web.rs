@@ -49,6 +49,11 @@ impl WebPlayer {
         self.0.resize(width, height);
     }
 
+    /// Canvas pixels per CSS pixel, used to size the original GUI images.
+    pub fn set_ui_scale(&mut self, scale: f32) {
+        self.0.renderer.ui_scale = scale.max(0.25);
+    }
+
     pub fn frame(&mut self, now: f64) {
         self.0.frame(now);
     }
