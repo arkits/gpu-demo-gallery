@@ -845,7 +845,12 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
     if let Some(e) = cx.err.take() {
         return Err(e);
     }
-    let code = std::mem::take(&mut cx.out);
+    let mut code = std::mem::take(&mut cx.out);
+    if let (Ok(filter), Ok(expr)) = (std::env::var("STONE_GIANT_PSTEST"), std::env::var("STONE_GIANT_PSEXPR")) {
+        if mode == Mode::Fragment && sh.rdef.cbs.iter().any(|c| c.name == filter) {
+            code = code.replace("return;", &format!("o0 = {expr}; return;"));
+        }
+    }
 
     let g = group(mode);
     let mut w = String::new();
@@ -950,7 +955,7 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                 writeln!(w, "@group({tg}) @binding(3) var<storage, read> domain: Domains;").unwrap();
                 writeln!(w, "const PC_REGS: u32 = {pcs}u;").unwrap();
                 // pc(reg): this DS's patch-constant register, from the HS outputs.
-                w.push_str("fn pc(reg: u32) -> vec4<f32> {\n  var r = vec4<f32>(0.0);\n  switch reg {\n");
+                w.push_str("var<private> pc_local: u32;\nfn pc(reg: u32) -> vec4<f32> {\n  var r = vec4<f32>(0.0);\n  switch reg {\n");
                 let mut regs: BTreeMap<u32, Vec<(usize, u32, u32)>> = BTreeMap::new();
                 for e in &sh.pcsg {
                     let k = key(e);
@@ -963,7 +968,7 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                 for (reg, comps) in &regs {
                     write!(w, "    case {reg}u: {{").unwrap();
                     for (c, sreg, sc) in comps {
-                        write!(w, " r.{} = patch_in.d[patch_id * PC_REGS + {sreg}u].{};", C[*c], C[*sc as usize]).unwrap();
+                        write!(w, " r.{} = patch_in.d[pc_local * PC_REGS + {sreg}u].{};", C[*c], C[*sc as usize]).unwrap();
                     }
                     w.push_str(" }\n");
                 }
@@ -1049,7 +1054,7 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                 }
             } else {
                 w.push_str("@vertex\nfn main(@builtin(vertex_index) vid: u32) -> VOut {\n");
-                w.push_str("  let dp = domain.d[vid];\n  patch_id = dp.pid;\n  patch_base = dp.pid * 3u;\n");
+                w.push_str("  let dp = domain.d[vid];\n  patch_id = dp.pid;\n  pc_local = dp.pad;\n  patch_base = dp.pid * 3u;\n");
                 w.push_str("  vDomain = vec4<f32>(dp.u, dp.v, 1.0 - dp.u - dp.v, 0.0);\n  vPrim = dp.pid;\n");
             }
             w.push_str("  body();\n  var out: VOut;\n");
@@ -1099,6 +1104,9 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
             w.push_str("@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n");
             w.push_str("  if gid.x >= hs.patches { return; }\n  patch_id = hs.first + gid.x;\n  patch_base = patch_id * 3u;\n  vPrim = patch_id;\n");
             w.push_str("  body();\n");
+            if std::env::var_os("STONE_GIANT_HSTEST").is_some() {
+                w.push_str("  o0 = vec4<f32>(5.0, f32(hs.patches), f32(hs.first), 7.0);\n");
+            }
             for r in 0..link.pc.regs {
                 if r < max_out {
                     writeln!(w, "  patch_out.d[gid.x * PC_REGS + {r}u] = o{r};").unwrap();
@@ -1159,6 +1167,7 @@ pub fn translate(sh: &Shader, mode: Mode, link: &Link) -> Result<Output, String>
                 }
             }
             w.push_str("  body();\n  var out: FOut;\n");
+
             for e in &sh.osgn {
                 if e.name.eq_ignore_ascii_case("SV_Target") {
                     writeln!(w, "  out.t{} = o{};", e.index, e.reg).unwrap();

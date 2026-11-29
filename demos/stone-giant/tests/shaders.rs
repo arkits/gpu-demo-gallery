@@ -40,8 +40,8 @@ fn translate_all() {
                 let parsed: Vec<Option<dxbc::Shader>> =
                     p.stages.iter().map(|s| (!s.code.is_empty()).then(|| dxbc::parse(&s.code).unwrap())).collect();
                 let vs = parsed[0].as_ref();
-                let hs = parsed[1].as_ref();
-                let ds = parsed[2].as_ref();
+                let hs = parsed[2].as_ref();
+                let ds = parsed[1].as_ref();
                 let ps = parsed[4].as_ref();
                 let mut link = wgsl::Link::default();
                 if let Some(ps) = ps {

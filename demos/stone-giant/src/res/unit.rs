@@ -56,13 +56,15 @@ pub struct Skin {
     pub nodes: Vec<u32>,
 }
 
+/// A drawn mesh. `mesh_ref` and `skin_ref` index the resource list the reader
+/// builds (0x480040): 0 is null, then the meshes, then the skins.
 #[derive(Clone, Debug)]
 pub struct MeshInstance {
     pub name: u32,
-    pub a: u32,
     pub node: u32,
-    pub mesh: u32,
-    pub skin: u32,
+    pub mesh_ref: u32,
+    pub skin_ref: u32,
+    pub flags: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -202,10 +204,10 @@ pub fn parse(d: &[u8]) -> Result<Unit, String> {
     };
     u.instances = r.list(|r| MeshInstance {
         name: r.u32(),
-        a: r.u32(),
         node: r.u32(),
-        mesh: r.u32(),
-        skin: r.u32(),
+        mesh_ref: r.u32(),
+        skin_ref: r.u32(),
+        flags: r.u32(),
     });
     u.actors = r.list(|r| Actor {
         name: r.u32(),
@@ -247,6 +249,12 @@ pub fn parse(d: &[u8]) -> Result<Unit, String> {
 }
 
 impl Unit {
+    pub fn instance_mesh(&self, i: &MeshInstance) -> Option<usize> {
+        (i.mesh_ref as usize).checked_sub(1).filter(|&m| m < self.meshes.len())
+    }
+    pub fn instance_skin(&self, i: &MeshInstance) -> Option<usize> {
+        (i.skin_ref as usize).checked_sub(1 + self.meshes.len()).filter(|&s| s < self.skins.len())
+    }
     pub fn node(&self, name: u32) -> Option<usize> {
         self.node_names.iter().position(|&n| n == name)
     }
