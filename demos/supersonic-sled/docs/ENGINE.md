@@ -97,6 +97,22 @@ the demo's files, as used by this port. `[I]` marks what is inferred rather than
 - `Particles.vsh` draws `_meshQuad` instanced, reading position/size, velocity, random
   and style/distance/age/life buffers by instance id.
 
+## Interface
+
+- Menus loaded at start (`0x465940`): logo (corner 3), thrust, brakes, speedometer, time
+  (2), replay, boosters, controls, cameras (1); sliders and info screens hidden. Corners
+  (`0x4b6540`, y down): 0 upper left, 1 lower left, 2 upper right, 3 lower right, the
+  root's position is the offset. Everything is scaled by min(1, max(0.25, width / 2558))
+  (`0x4b5b70`, `setScale` `0x5f67d0`); `clipRect` roots fill the screen.
+- Layout managers: dumb, corner (`0x5f1fc0`), horizontal stack (`0x5ef7d0`) in an
+  auto-sized panel, advancing by width + padding.
+- HUD updates: needle = speed (`0x4b6cb0`, `speedo_needle.vsh`), thrust pointer
+  x + thrust · 376 / 31896 (`0x4bba60`), brakes pointer y + 268 · (1 + b / 1000) with the
+  brake value b ramping to -1000 at -300/s (`0x4bbc30`, `0x497300`), time "%.2f" from
+  z = 0.5 to the finish at z = 11276, disqualified past 11858.5 (`0x4b6a10`, `0x497300`).
+  Buttons: three-state strips (`button_tex.psh`), the current camera highlighted
+  (`0x4b6020`). Labels use the NVText font (`_NVText.tga`, cells (c − 1) / 16, `0x57e7c0`).
+
 ## Sound
 
 FMOD with 3D inverse roll-off; volumes and distances from `Sound_dataParams` sliders.

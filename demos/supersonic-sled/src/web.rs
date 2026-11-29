@@ -159,6 +159,12 @@ impl WebPlayer {
             .collect()
     }
 
+    /// A mouse or touch press/release at canvas pixel (`x`, `y`) from the top left.
+    pub fn pointer(&mut self, x: f32, y: f32, down: bool) {
+        let size = (self.config.width, self.config.height);
+        self.demo.click(glam::Vec3::new(x, y, 0.0), down, size);
+    }
+
     /// A key by its DOM `KeyboardEvent.key`; returns whether the demo used it.
     pub fn key(&mut self, name: &str, down: bool) -> bool {
         match key_of(name) {

@@ -26,7 +26,13 @@ fn main() {
     let out = a.get(1).cloned().unwrap_or("target/run.png".into());
     let secs: f64 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(5.0);
     let preset: usize = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
-    let (w, h) = (1280u32, 720u32);
+    let (w, h): (u32, u32) = std::env::var("SIZE")
+        .ok()
+        .and_then(|s| {
+            let v: Vec<u32> = s.split("x").filter_map(|x| x.parse().ok()).collect();
+            (v.len() == 2).then(|| (v[0], v[1]))
+        })
+        .unwrap_or((1280, 720));
     let dfs = DirFs::new(std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/data"
@@ -118,6 +124,13 @@ fn main() {
                 shadow_rig: "Dude".into(),
                 ..Default::default()
             };
+        }
+        if let Ok(c) = std::env::var("CLICK") {
+            let v: Vec<f32> = c.split(',').filter_map(|x| x.parse().ok()).collect();
+            if v.len() == 3 && (t - v[2] as f64).abs() < dt / 2.0 {
+                demo.click(glam::Vec3::new(v[0], v[1], 0.0), true, (w, h));
+                demo.click(glam::Vec3::new(v[0], v[1], 0.0), false, (w, h));
+            }
         }
         demo.frame(dt, &view, (w, h));
         if i % 60 == 0 {

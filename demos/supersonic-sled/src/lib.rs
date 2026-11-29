@@ -6,6 +6,7 @@ pub mod audio;
 pub mod bc;
 pub mod camera;
 pub mod fluid;
+pub mod gui;
 pub mod image;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;

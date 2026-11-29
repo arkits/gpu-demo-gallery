@@ -29,6 +29,7 @@ install folder (the one with `bin`, `models`, `shaders`, `textures`, `audio`, `u
 | ↓ (hold) | Brakes |
 | ← → | Cameras: automatic, pilot, two chase cameras, shack, arch, bridge |
 | Enter | Back to the start |
+| Mouse | The on-screen camera buttons; thrust, brake and reset buttons |
 | Space | Pause |
 | m | Mute |
 | F11 (native), f (page) | Full screen |
@@ -41,7 +42,8 @@ four shadow rigs, colour correction from the sliders, the sky, the heightfield t
 (drawn without tessellation), the sled's physics (thrust ramp, drag, brakes, the skids held
 to the track), the pilot's body and face clips and the clip state machine, the cameras and
 their speed-triggered cuts, the jet flame cones, the spline thrust fire, brake sparks, the
-thrust smoke with the CUDA stable-fluids grid it rides on (on the CPU here) and the sounds.
+thrust smoke with the CUDA stable-fluids grid it rides on (on the CPU here) and the sounds, and the HUD (thrust, brakes, speedometer, run time, the camera, controls,
+boosters and replay tabs, laid out and scaled as the original's NVGUI does).
 The shipped `args.txt` asks for no sled-dust particles, so like the original there is
 no sled dust. The original could not be run here for comparison (it needs a CUDA GPU and
 renders black under CrossOver), so the smoke follows the decompiled code unchecked.
@@ -55,7 +57,9 @@ Not ported yet, so different from the original:
 - Destruction: the shack, arch, bridge and crates do not break (PhysX fracture and the
   CUDA debris kernel), and the explosion, eject, boosters and ragdoll.
 - Foliage instancing (grass, bushes, large cacti).
-- The on-screen interface (speedometer, timer, buttons) and the attract-mode autoplay
+- Parts of the on-screen interface: the top menu bar, the replay and booster/eject
+  buttons (drawn but inert), the debris, tessellation and replay sliders, the
+  disqualified, best-times, hotkeys and about screens; and the attract-mode autoplay
   presets.
 - Collision sounds; which loop plays when is reconstructed from the sounds' names.
 

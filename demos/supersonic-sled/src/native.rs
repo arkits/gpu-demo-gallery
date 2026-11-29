@@ -81,6 +81,7 @@ struct Gfx {
     config: wgpu::SurfaceConfiguration,
     demo: Demo,
     sound: Option<Sound>,
+    cursor: (f32, f32),
 }
 
 struct App {
@@ -155,6 +156,7 @@ impl ApplicationHandler for App {
             config,
             demo,
             sound,
+            cursor: (0.0, 0.0),
         });
         self.last = Instant::now();
     }
@@ -189,6 +191,18 @@ impl ApplicationHandler for App {
                         g.demo.key(k, event.state == ElementState::Pressed);
                     }
                 }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                g.cursor = (position.x as f32, position.y as f32);
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: winit::event::MouseButton::Left,
+                ..
+            } => {
+                let size = (g.config.width, g.config.height);
+                let p = glam::Vec3::new(g.cursor.0, g.cursor.1, 0.0);
+                g.demo.click(p, state == ElementState::Pressed, size);
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();

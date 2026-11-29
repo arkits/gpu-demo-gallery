@@ -124,6 +124,12 @@
         e.preventDefault();
       }
     };
+    const pointer = (down) => (e) => {
+      const r = canvas.getBoundingClientRect();
+      player.pointer((e.clientX - r.left) * scale(), (e.clientY - r.top) * scale(), down);
+    };
+    canvas.addEventListener("pointerdown", pointer(true));
+    addEventListener("pointerup", pointer(false));
     addEventListener("keydown", key(true));
     addEventListener("keyup", key(false));
     window.demo = { player };

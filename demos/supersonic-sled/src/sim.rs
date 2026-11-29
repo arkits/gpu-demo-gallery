@@ -78,6 +78,8 @@ pub struct SledController {
     pub accel: f32,
     pub max_thrust: f32,
     pub speed: f32,
+    /// Brake value, ramping to -1000 while the brake is held (`sled + 0x4ac`).
+    pub brake: f32,
     pub chassis: Option<usize>,
 }
 
@@ -148,6 +150,7 @@ impl World {
                 accel: 0.0,
                 max_thrust: 0.0,
                 speed: 0.0,
+                brake: 0.0,
                 chassis: None,
             },
             track_joint: None,
@@ -531,6 +534,7 @@ impl World {
             }
         }
         self.sled.thrust = 0.0;
+        self.sled.brake = 0.0;
     }
 
     fn rand(&mut self, lo: f32, hi: f32) -> f32 {
@@ -590,8 +594,17 @@ impl World {
             );
         }
         b.add_force(v(fwd * thrust), true);
-        if input.brake && s.speed > 0.1 {
-            b.add_force(v(-vel / s.speed * s.low_speed_thrust), true);
+        // Brakes (`0x497300`): the value ramps at -300/s to -1000; each of the four
+        // skids gets dt · value against its velocity, and stops below 0.5 m/s.
+        if input.brake {
+            s.brake = (s.brake - 300.0 * dt).clamp(-1000.0, 0.0);
+            if s.speed <= 0.5 {
+                b.set_linvel(rm::Vector::ZERO, true);
+            } else {
+                b.add_force(v(vel / s.speed * (4.0 * s.brake)), true);
+            }
+        } else {
+            s.brake = 0.0;
         }
         let _ = self.rand(0.0, 1.0);
     }

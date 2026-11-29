@@ -54,6 +54,15 @@ pub struct Demo {
     pub particles: crate::particles::Particles,
     /// The CUDA smoke and dust (`0x4637f0`).
     pub smoke: crate::fluid::Smoke,
+    /// The on-screen interface.
+    pub gui: Option<crate::gui::Gui>,
+    /// Run clock (`sled + 0x4f8`): starts past z = 0.5, stops at the finish line.
+    pub run_time: f64,
+    run_started: bool,
+    run_finished: bool,
+    disqualified: bool,
+    /// A control held with the mouse (thrust or brake button).
+    mouse_key: Option<Key>,
 }
 
 /// Shadow rigs (`0x424290`): joint and radius the sun's shadow map is fitted to.
@@ -166,6 +175,12 @@ impl Demo {
             audio: crate::audio::Mixer::new(&sliders_for_audio),
             sounds: sound_files().map(|f| fs.read(f)).collect(),
             cam_pos: Vec3::ZERO,
+            gui: None,
+            run_time: 0.0,
+            run_started: false,
+            run_finished: false,
+            disqualified: false,
+            mouse_key: None,
             smoke: crate::fluid::Smoke::new(
                 &sliders_for_audio,
                 (0, 0),
@@ -181,6 +196,12 @@ impl Demo {
         };
         demo.clips = clips;
         demo.smoke = demo.new_smoke();
+        demo.gui = Some(crate::gui::Gui::new(
+            fs,
+            &demo.r.device,
+            &demo.r.queue,
+            format,
+        ));
         demo
     }
 
@@ -236,11 +257,65 @@ impl Demo {
                 self.smoke = self.new_smoke();
                 self.engine_on = 0.0;
                 self.time = 0.0;
+                self.run_time = 0.0;
+                self.run_started = false;
+                self.run_finished = false;
+                self.disqualified = false;
                 if self.cams.sequence.is_some() {
                     self.cams.auto();
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A mouse button at `p` (pixels from the top left): the camera buttons pick a camera,
+    /// thrust and brake act while held, reset restarts (`SSSGUI*PanelEventSink`).
+    pub fn click(&mut self, p: Vec3, down: bool, size: (u32, u32)) {
+        if !down {
+            if let Some(k) = self.mouse_key.take() {
+                self.key(k, false);
+            }
+            return;
+        }
+        let Some(gui) = &mut self.gui else { return };
+        let Some(id) = gui.button_at(glam::Vec2::new(p.x, p.y), size) else {
+            return;
+        };
+        match id.as_str() {
+            "auto" => self.cams.auto(),
+            "thrust" => {
+                self.key(Key::Up, true);
+                self.mouse_key = Some(Key::Up);
+            }
+            "brake" => {
+                self.key(Key::Down, true);
+                self.mouse_key = Some(Key::Down);
+            }
+            "reset" => self.key(Key::Enter, true),
+            name => {
+                if let Some(i) = self.cams.presets.iter().position(|c| c.name == name) {
+                    self.cams.select_preset(i);
+                }
+            }
+        }
+    }
+
+    /// Run clock and finish flags (`0x4a4f90`, `0x497300`).
+    fn run_clock(&mut self, dt: f64) {
+        if self.run_started && !self.run_finished {
+            self.run_time += dt;
+        }
+        let z = self.h.world("s_p:sled:Chasis").w_axis.z;
+        if 11276.0 < z {
+            self.run_finished = true;
+            self.run_started = false;
+        }
+        if !self.run_started && !self.run_finished && 0.5 < z {
+            self.run_started = true;
+        }
+        if self.run_finished && 11858.5 < z {
+            self.disqualified = true;
         }
     }
 
@@ -408,6 +483,7 @@ impl Demo {
         }
         self.h.update();
         self.effects(dt as f32, input.brake);
+        self.run_clock(dt);
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let mut cm = HashMap::new();
         for c in self.scene.list("cameras") {
@@ -459,6 +535,32 @@ impl Demo {
             arrays: &self.arrays,
         };
         self.r.render(&fr, target, &self.depth.as_ref().unwrap().1);
+        let mut hilite = vec![if self.cams.sequence.is_some() {
+            "auto".to_string()
+        } else {
+            self.cams
+                .presets
+                .get(self.cams.preset)
+                .map(|p| p.name.clone())
+                .unwrap_or_default()
+        }];
+        if self.held.contains(&Key::Up) {
+            hilite.push("thrust".into());
+        }
+        if self.held.contains(&Key::Down) {
+            hilite.push("brake".into());
+        }
+        let st = crate::gui::State {
+            speed: self.sim.sled.speed,
+            thrust: self.sim.sled.thrust,
+            brake: self.sim.sled.brake,
+            time: self.run_time,
+            disqualified: self.disqualified,
+            hilite,
+        };
+        if let Some(g) = &mut self.gui {
+            g.draw(&self.r.device, &self.r.queue, target, size, &st);
+        }
         self.prev_cams = cm;
     }
 }
