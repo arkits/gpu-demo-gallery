@@ -2,6 +2,7 @@
 //! FDeferredShadingSceneRenderer as compiled into lunar.exe, running the
 //! cooked material and global shaders.
 
+pub mod frame;
 pub mod global;
 pub mod lighting;
 pub mod post;

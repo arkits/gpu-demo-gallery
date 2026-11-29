@@ -280,7 +280,7 @@ impl Value {
 /// engine version; these properties hold natively serialized structs.
 fn array_struct_kind(prop: &str) -> Option<&'static str> {
     Some(match prop {
-        "VertexData" | "Points" | "Vertices" => "Vector",
+        "VertexData" | "Vertices" => "Vector",
         "Colors" | "LinearColors" => "LinearColor",
         _ => return None,
     })

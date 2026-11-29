@@ -80,6 +80,20 @@ impl Gpu {
         })
     }
 
+    pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Gpu {
+        let bc = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        Gpu { device, queue, bc }
+    }
+
+    /// Features the renderer uses when the adapter has them.
+    pub fn wanted_features(adapter: &wgpu::Adapter) -> wgpu::Features {
+        adapter.features()
+            & (wgpu::Features::TEXTURE_COMPRESSION_BC
+                | wgpu::Features::FLOAT32_FILTERABLE
+                | wgpu::Features::DEPTH32FLOAT_STENCIL8
+                | wgpu::Features::RG11B10UFLOAT_RENDERABLE)
+    }
+
     pub fn buffer(&self, label: &str, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
         use wgpu::util::DeviceExt;
         let mut d = data.to_vec();
