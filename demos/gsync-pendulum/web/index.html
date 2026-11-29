@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11120f">
+  <link rel="icon" href="data:,">
+  <title>G-SYNC Pendulum · GPU Demo Gallery</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main>
+  <header>
+    <a href="https://gpu-demo-gallery.pages.dev/">← GPU Demo Gallery</a>
+    <h1>G-SYNC Pendulum</h1>
+    <button id="fullscreen" type="button">Fullscreen</button>
+  </header>
+  <section id="stage" aria-label="Pendulum viewport">
+    <canvas id="scene" width="1280" height="720" aria-label="Interactive 3D scene of a brass pendulum in a marble gazebo"></canvas>
+    <p id="status" role="status">Loading the original scene…</p>
+    <button id="exit-fullscreen" type="button">Exit fullscreen</button>
+  </section>
+  <div id="controls" inert>
+    <fieldset>
+      <legend>Display simulation</legend>
+      <div class="buttons" id="sync">
+        <button data-sync="off" aria-pressed="true">No VSync</button>
+        <button data-sync="fixed" aria-pressed="false">VSync</button>
+        <button data-sync="variable" aria-pressed="false">Variable refresh</button>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Source frame rate <output id="fps">—</output></legend>
+      <div class="buttons" id="rates">
+        <button data-rate="40" aria-pressed="false">40</button>
+        <button data-rate="50" aria-pressed="false">50</button>
+        <button data-rate="60" aria-pressed="false">60</button>
+        <button data-rate="40–60" aria-pressed="false">40–60</button>
+        <button data-rate="35–50" aria-pressed="true">35–50</button>
+      </div>
+      <details>
+        <summary>Custom range</summary>
+        <label>Min <input id="low" type="range" min="20" max="144" value="35"><output id="min-value">35</output></label>
+        <label>Max <input id="high" type="range" min="20" max="144" value="50"><output id="max-value">50</output></label>
+      </details>
+    </fieldset>
+    <fieldset>
+      <legend>Camera</legend>
+      <div class="buttons">
+        <button data-action="focus">Focus</button>
+        <button data-action="orbit">Orbit</button>
+        <button data-toggle="zoom" aria-pressed="false">Mouse zoom</button>
+      </div>
+      <label>Spin speed <input id="spin" type="range" min="0" max="1.5" step="0.01" value="0"></label>
+    </fieldset>
+    <fieldset>
+      <legend>Scene</legend>
+      <div class="buttons">
+        <button data-toggle="samples" aria-pressed="true">Supersample</button>
+        <button data-toggle="pattern" aria-pressed="false">Test pattern</button>
+        <button data-toggle="sign" aria-pressed="false">Pendulum sign</button>
+        <button data-action="reset">Reset swing</button>
+      </div>
+    </fieldset>
+  </div>
+  <footer>
+    <p>The sync modes simulate display behavior. Actual refresh follows your browser and display.</p>
+    <a href="https://github.com/arkits/gpu-demo-gallery/tree/main/demos/gsync-pendulum">Source and native controls ↗</a>
+  </footer>
+</main>
+<script type="module" src="./player.js"></script>
+</body>
+</html>

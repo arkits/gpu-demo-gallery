@@ -142,7 +142,8 @@ and dependent reads), combiners from Principles of Shading.
 | Design Garage | Ray tracer on CUDA and OptiX; 937 MB of scenes |
 | Supersonic Sled | CUDA, PhysX, Direct3D 11 tessellation; 111 MiB |
 | Alien vs. Triangles, Endless City, FaceWorks | Tessellation; 240 to 294 MiB; contents of the `.npk` are scrambled [V] |
-| G-SYNC Pendulum | Exists to show a monitor feature; OptiX; `.npk` scrambled [V] |
+
+The [G-SYNC Pendulum port](../demos/gsync-pendulum) reads the original scene from `demo.npk` and simulates the display modes.
 
 ## 3. Approaches
 
