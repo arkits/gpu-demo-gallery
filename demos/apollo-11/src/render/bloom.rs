@@ -22,6 +22,19 @@ use super::program::{PipeKey, States};
 use crate::gpu::Gpu;
 use crate::ue::global::GlobalShaders;
 
+/// FPostProcessSettings::LensFlareTints defaults (0x94c690): colour, and in
+/// .w the flare's position along the axis through the centre.
+const LENS_FLARE_TINTS: [[f32; 4]; 8] = [
+    [1.0, 0.8, 0.4, 0.6],
+    [1.0, 1.0, 0.6, 0.53],
+    [0.8, 0.8, 1.0, 0.46],
+    [0.5, 1.0, 0.4, 0.39],
+    [0.5, 0.8, 1.0, 0.31],
+    [0.9, 1.0, 0.8, 0.27],
+    [1.0, 0.8, 0.4, 0.22],
+    [0.9, 0.7, 0.7, 0.15],
+];
+
 /// FRCPassPostProcessWeightedSampleSum maximum samples at SM5.
 const MAX_SAMPLES: usize = 32;
 /// r.FastBlurThreshold default.
@@ -95,6 +108,11 @@ pub struct Bloom {
     reduce: GlobalProgram,
     eye_adapt: GlobalProgram,
     filters: RefCell<HashMap<(usize, u32), std::rc::Rc<GlobalProgram>>>,
+    lens_blur: GlobalProgram,
+    flare_base: GlobalProgram,
+    flares: GlobalProgram,
+    /// GEngine->DefaultBokehTexture (LensFlareBokehShape unset)
+    bokeh: Option<wgpu::TextureView>,
     rect: wgpu::Buffer,
     linear: wgpu::Sampler,
     point: wgpu::Sampler,
@@ -137,6 +155,10 @@ impl Bloom {
             reduce: GlobalProgram::new(gpu, &g, "FPostProcessVS", Some("FPostProcessHistogramReducePS"))?,
             eye_adapt: GlobalProgram::new(gpu, &g, "FPostProcessVS", Some("FPostProcessEyeAdaptationPS"))?,
             filters: Default::default(),
+            lens_blur: GlobalProgram::new(gpu, &g, "FPostProcessLensBlurVS", Some("FPostProcessLensBlurPS"))?,
+            flare_base: GlobalProgram::new(gpu, &g, "FPostProcessVS", Some("FPostProcessLensFlareBasePS"))?,
+            flares: GlobalProgram::new(gpu, &g, "FPostProcessVS", Some("FPostProcessLensFlaresPS"))?,
+            bokeh: None,
             rect: global::rect_buffer(gpu),
             linear: gpu.device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
@@ -151,6 +173,15 @@ impl Bloom {
             eye_index: 0,
             globals: g,
         })
+    }
+
+    /// Loads the default bokeh shape (BaseEngine.ini DefaultBokehTextureName).
+    pub fn load_bokeh(&mut self, gpu: &Gpu, a: &crate::ue::Assets) {
+        self.bokeh = a
+            .object("/Engine/EngineMaterials/DefaultBokeh.DefaultBokeh")
+            .ok()
+            .and_then(|(p, i)| crate::ue::tex::load(&p, i).ok())
+            .map(|t| crate::gpu::upload(gpu, &t, 0).create_view(&Default::default()));
     }
 
     /// The exposure target the tonemapper and bloom setup read this frame.
@@ -236,6 +267,26 @@ impl Bloom {
         tex: (f32, f32),
         missing: &mut Vec<String>,
     ) {
+        self.draw_ex(gpu, enc, dummies, prog, inp, out, dst, src, tex, None, true, missing);
+    }
+
+    /// `draw` with a blend state and clear choice.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_ex(
+        &self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        dummies: &Dummies,
+        prog: &GlobalProgram,
+        inp: Inputs,
+        out: &Target,
+        dst: [f32; 4],
+        src: [f32; 4],
+        tex: (f32, f32),
+        blend: Option<wgpu::BlendState>,
+        clear: bool,
+        missing: &mut Vec<String>,
+    ) {
         let (ow, oh) = (out.w as f32, out.h as f32);
         let rect_ub = gpu.uniform("DrawRectangle", &global::draw_rect_params(dst[0], dst[1], dst[2], dst[3], src[0], src[1], src[2], src[3], (ow, oh), tex));
         let inp = inp.ub("FDrawRectangleParameters", &rect_ub);
@@ -244,17 +295,18 @@ impl Bloom {
             vertex: global::rect_layout(),
             colors: vec![out.tex.format()],
             depth: None,
-            states: States { cull: None, depth_write: false, depth_compare: wgpu::CompareFunction::Always, ..Default::default() },
+            states: States { cull: None, depth_write: false, depth_compare: wgpu::CompareFunction::Always, blend, ..Default::default() },
             topology: wgpu::PrimitiveTopology::TriangleStrip,
         };
         let pipe = prog.prog.pipeline(gpu, &key);
+        let load = if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load };
         let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(&prog.prog.label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &out.view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
@@ -400,12 +452,132 @@ impl Bloom {
                 self.blur_pass(gpu, enc, dummies, &bx, acc.as_ref(), &by, size_scale, tint.to_array(), true, fast, missing);
                 acc = Some(by);
             }
-            acc.map(|a| a.view.clone())
+            // RenderBloom's tail: lens flares over the bloom (r.LensFlareQuality 2:
+            // the bokeh source is the setup output)
+            let tint = s.v4("LensFlareTint") * s.f("LensFlareIntensity");
+            match acc {
+                Some(bloom) if tint.truncate().length_squared() >= 1e-5 && std::env::var_os("APOLLO_NO_FLARES").is_none() => Some(self.lens_flares(gpu, enc, dummies, s, &t.setup, &bloom, missing)),
+                other => other.map(|a| a.view.clone()),
+            }
         } else {
             None
         };
         self.t = Some(t);
         bloom
+    }
+
+    /// FRCPassPostProcessLensBlur (Process 0x1043880) then
+    /// FRCPassPostProcessLensFlares (Process 0x1043bb0); returns bloom + flares.
+    #[allow(clippy::too_many_arguments)]
+    fn lens_flares(
+        &mut self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        dummies: &Dummies,
+        s: &PostSettings,
+        source: &Target,
+        bloom: &Target,
+        missing: &mut Vec<String>,
+    ) -> wgpu::TextureView {
+        let additive = wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+        };
+        // LensFlareBokehSize > 0.3: the bokeh pass; its size scale is then 2
+        let bokeh_size = s.f("LensFlareBokehSize");
+        let bokeh = bokeh_size > 0.3 && std::env::var_os("APOLLO_NO_BOKEH").is_none();
+        let size_scale = if bokeh { 2.0 } else { 1.0 };
+        let (sw, sh) = (source.w, source.h);
+        let flare_src = if bokeh {
+            if !self.pool.contains_key(&(sw, sh, 100)) {
+                let t = target(gpu, "LensBlur", sw, sh, wgpu::TextureFormat::Rgba16Float, false);
+                self.pool.insert((sw, sh, 100), t);
+            }
+            let out = self.pool[&(sw, sh, 100)].clone();
+            // FRCPassPostProcessLensBlur(LensFlareBokehSize, LensFlareThreshold):
+            // the kernel is BokehSize% of the source width in pixels
+            let kernel = bokeh_size * 0.01 * sw as f32;
+            let fs = (sw as f32, sh as f32);
+            let mut inp = Self::pp(Inputs::new(), "PostprocessInput0", fs, fs, fs)
+                .ts("PostprocessInput0", &source.view, &self.linear)
+                .tex("PostprocessInput0Unknown", &source.view)
+                .c("TileCountAndSize", &[f32::from_bits(sw), f32::from_bits(sh), f32::from_bits(1), f32::from_bits(1)])
+                .c("KernelSize", &[kernel, kernel, 0.0, 0.0])
+                .c("ColorScale", &[1.0 / (kernel * kernel).max(1.0), s.f("LensFlareThreshold"), 0.0, 0.0]);
+            let black;
+            let lens = match &self.bokeh {
+                Some(b) => b,
+                None => {
+                    black = dummies.view(gpu, "texture_2d<f32>");
+                    &black
+                }
+            };
+            inp = inp.ts("LensTexture", lens, &self.linear);
+            let groups = self.lens_blur.bind(gpu, dummies, &inp, missing);
+            let key = PipeKey {
+                vertex: Vec::new(),
+                colors: vec![out.tex.format()],
+                depth: None,
+                states: States { cull: None, depth_write: false, depth_compare: wgpu::CompareFunction::Always, blend: Some(additive), ..Default::default() },
+                topology: wgpu::PrimitiveTopology::TriangleList,
+            };
+            let pipe = self.lens_blur.prog.pipeline(gpu, &key);
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("LensBlur"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &out.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            p.set_pipeline(&pipe);
+            p.set_bind_group(0, &groups[0], &[]);
+            p.set_bind_group(1, &groups[1], &[]);
+            // RHIDrawPrimitive(PT_TriangleList, 0, 2, (tiles + 3) / 4): one quad
+            // per instance, though the shader places four per instance, so
+            // every fourth tile gets its sprite (as the original draws it)
+            p.draw(0..6, 0..(sw * sh).div_ceil(4));
+            drop(p);
+            out
+        } else {
+            source.clone()
+        };
+        if std::env::var_os("APOLLO_SHOW_LENSBLUR").is_some() {
+            return flare_src.view.clone();
+        }
+        // output: the bloom's size and format
+        let (bw, bh) = (bloom.w, bloom.h);
+        if !self.pool.contains_key(&(bw, bh, 101)) {
+            let t = target(gpu, "LensFlares", bw, bh, self.format, false);
+            self.pool.insert((bw, bh, 101), t);
+        }
+        let out = self.pool[&(bw, bh, 101)].clone();
+        let bs = (bw as f32, bh as f32);
+        let inp = Self::pp(Inputs::new(), "PostprocessInput0", bs, bs, bs).ts("PostprocessInput0", &bloom.view, &self.linear).tex("PostprocessInput0Unknown", &bloom.view);
+        self.draw(gpu, enc, dummies, &self.flare_base, inp, &out, [0.0, 0.0, bs.0, bs.1], [0.0, 0.0, bs.0, bs.1], bs, missing);
+        let fs = (flare_src.w as f32, flare_src.h as f32);
+        let intensity = s.f("LensFlareIntensity") * std::env::var("APOLLO_FLARE_GAIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+        let tint = s.v4("LensFlareTint");
+        for t in LENS_FLARE_TINTS {
+            let scale = (t[3] * 7.0 - 3.5) * size_scale;
+            let color = [t[0] * intensity * tint.x * 0.25, t[1] * intensity * tint.y * 0.25, t[2] * intensity * tint.z * 0.25, intensity * tint.w * t[3]];
+            // input 0 is the bloom, input 1 the flare source
+            let inp = Self::pp(Inputs::new(), "PostprocessInput1", fs, fs, bs)
+                .ts("PostprocessInput1", &flare_src.view, &self.linear)
+                .tex("PostprocessInput1Unknown", &flare_src.view)
+                .ts("PostprocessInput0", &bloom.view, &self.linear)
+                .c("PostprocessInput0Size", &[bs.0, bs.1, 1.0 / bs.0, 1.0 / bs.1])
+                .c("FlareColor", &color)
+                .c("TexScale", &[1.0, 1.0, 0.0, 0.0]);
+            let dst = [bs.0 * 0.5 - bs.0 * 0.5 * scale, bs.1 * 0.5 - bs.1 * 0.5 * scale, bs.0 * scale, bs.1 * scale];
+            self.draw_ex(gpu, enc, dummies, &self.flares, inp, &out, dst, [0.0, 0.0, fs.0, fs.1], fs, Some(additive), false, missing);
+        }
+        out.view.clone()
     }
 
     fn pool_target(&mut self, gpu: &Gpu, w: u32, h: u32, slot: usize) {

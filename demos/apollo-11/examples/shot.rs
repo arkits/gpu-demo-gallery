@@ -65,8 +65,9 @@ fn main() {
     if !demo.frame.missing.is_empty() {
         eprintln!("missing: {:?}", demo.frame.missing);
     }
-    if std::env::var_os("SETTINGS").is_some() {
-        let mut v: Vec<_> = demo.frame.settings.values.iter().filter(|(k, _)| k.contains("Exposure") || k.contains("Bloom") || k.contains("LensFlare") || k.contains("Histogram")).collect();
+    if let Ok(f) = std::env::var("SETTINGS") {
+        let pats: Vec<&str> = if f == "1" { vec!["Exposure", "Bloom", "LensFlare", "Histogram"] } else { f.split(',').collect() };
+        let mut v: Vec<_> = demo.frame.settings.values.iter().filter(|(k, _)| pats.iter().any(|p| k.contains(p))).collect();
         v.sort_by(|a, b| a.0.cmp(b.0));
         for (k, x) in v {
             eprintln!("  {k} = {x:?}");

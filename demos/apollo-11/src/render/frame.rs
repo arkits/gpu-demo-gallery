@@ -55,6 +55,8 @@ pub struct Frame {
     pub globals: std::rc::Rc<GlobalShaders>,
     pub bloom: super::bloom::Bloom,
     pub taa: super::taa::Taa,
+    /// tonemapper output when the scene colour fringe follows (PF_B8G8R8A8 LDR)
+    ldr: Option<wgpu::Texture>,
     /// set by the caller when the camera cut this frame (TAA history reset)
     pub camera_cut: bool,
     last_time: Option<f32>,
@@ -121,7 +123,8 @@ impl Frame {
             depth_copy: DepthCopy::new(g),
             post: Post::new(g, &globals)?,
             bloom: {
-                let b = super::bloom::Bloom::new(g, globals.clone())?;
+                let mut b = super::bloom::Bloom::new(g, globals.clone())?;
+                b.load_bokeh(g, a);
                 // a new D3D11 render target reads 0: adaptation starts from the
                 // maximum brightness
                 b.reset_exposure(g, 0.0);
@@ -129,6 +132,7 @@ impl Frame {
             },
             last_time: None,
             taa: super::taa::Taa::new(g, &globals)?,
+            ldr: None,
             camera_cut: true,
             targets: Targets::new(g, w, h),
             lt: LightTargets::new(g, w, h),
@@ -243,7 +247,25 @@ impl Frame {
         self.last_time = Some(time);
         let bloom = if std::env::var_os("APOLLO_NO_BLOOM").is_some() { None } else { self.bloom.run(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, (w, h), dt, &mut missing) };
         let eye = self.bloom.eye_view();
-        self.post.tonemap(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, bloom.as_ref(), &eye, (w, h), out, out_format, origin, self.frame, &mut missing);
+        if Post::fringe_enabled(&self.settings) && std::env::var_os("APOLLO_NO_FRINGE").is_none() {
+            if self.ldr.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
+                self.ldr = Some(self.r.gpu.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("Tonemap LDR"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                }));
+            }
+            let ldr = self.ldr.as_ref().unwrap().create_view(&Default::default());
+            self.post.tonemap(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, bloom.as_ref(), &eye, (w, h), &ldr, wgpu::TextureFormat::Rgba8Unorm, [0, 0], self.frame, &mut missing);
+            self.post.fringe(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &ldr, (w, h), out, out_format, origin, &mut missing);
+        } else {
+            self.post.tonemap(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, bloom.as_ref(), &eye, (w, h), out, out_format, origin, self.frame, &mut missing);
+        }
         self.r.tess.upload(&self.r.gpu);
         self.r.gpu.queue.submit([enc.finish()]);
         missing.sort();

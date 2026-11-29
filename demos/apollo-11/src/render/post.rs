@@ -58,6 +58,8 @@ const DEFAULTS: &[(&str, &[f32])] = &[
     ("HistogramLogMin", &[-8.0]),
     ("HistogramLogMax", &[4.0]),
     ("LensFlareIntensity", &[1.0]),
+    ("LensFlareTint", &[1.0, 1.0, 1.0, 1.0]),
+    ("LensFlareThreshold", &[8.0]),
     ("VignetteIntensity", &[0.0]),
     ("VignetteColor", &[0.0, 0.0, 0.0, 1.0]),
     ("GrainJitter", &[0.0]),
@@ -336,6 +338,8 @@ pub fn film_constants(s: &PostSettings, bitmask: u32) -> [[f32; 4]; 8] {
 pub struct Post {
     pub lut_prog: GlobalProgram,
     pub tonemap: GlobalProgram,
+    /// FRCPassPostProcessSceneColorFringe (Process 0x105e950), after the tonemapper
+    pub fringe: GlobalProgram,
     pub lut: wgpu::Texture,
     /// one slice of `lut`: the WebGPU backend of wgpu 30 drops a colour
     /// attachment's depth slice, so slices are drawn here and copied in
@@ -376,6 +380,12 @@ impl Post {
                 g,
                 "FPostProcessTonemapVS",
                 Some("FPostProcessTonemapPS0"),
+            )?,
+            fringe: GlobalProgram::new(
+                gpu,
+                g,
+                "FPostProcessSceneColorFringeVS",
+                Some("FPostProcessSceneColorFringePS"),
             )?,
             lut: mk(
                 "CombineLUTs",
@@ -729,6 +739,89 @@ impl Post {
             multiview_mask: None,
         });
         // letterboxed view (camera bConstrainAspectRatio): black around it
+        p.set_viewport(viewport[0] as f32, viewport[1] as f32, w, h, 0.0, 1.0);
+        p.set_pipeline(&pipe);
+        p.set_bind_group(0, &groups[0], &[]);
+        p.set_bind_group(1, &groups[1], &[]);
+        p.set_vertex_buffer(0, self.rect.slice(..));
+        p.draw(0..4, 0..1);
+    }
+
+    /// Scene colour fringe (0x105e950): runs when SceneFringeIntensity > 0.01
+    /// and r.SceneColorFringeQuality > 0 (1 in this build).
+    pub fn fringe_enabled(s: &PostSettings) -> bool {
+        s.f("SceneFringeIntensity") > 0.01
+    }
+
+    /// FPostProcessSceneColorFringeVS/PS from the tonemapped `ldr` (size
+    /// `size`) onto `out` at `viewport`. FringeUVParams = (1, 1 - f / 2,
+    /// 1 - f, 0) with f = SceneFringeIntensity / 100 (per-channel UV scales
+    /// about the centre); FringeColorParams = the saturation matrix rows
+    /// (b, a, a), (a, b, a), (a, a, b) with a = (1 - s) / 3, b = 2s / 3 + 1/3.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fringe(
+        &self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        dummies: &Dummies,
+        s: &PostSettings,
+        ldr: &wgpu::TextureView,
+        size: (u32, u32),
+        out: &wgpu::TextureView,
+        out_format: wgpu::TextureFormat,
+        viewport: [u32; 2],
+        missing: &mut Vec<String>,
+    ) {
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        let rect_ub = gpu.uniform(
+            "DrawRectangle",
+            &global::draw_rect_params(0.0, 0.0, w, h, 0.0, 0.0, w, h, (w, h), (w, h)),
+        );
+        let f = s.f("SceneFringeIntensity") * 0.01;
+        let sat = s.f("SceneFringeSaturation");
+        let a = (1.0 - sat) / 3.0;
+        let b = sat * 2.0 / 3.0 + 1.0 / 3.0;
+        let sz = [w, h, 1.0 / w, 1.0 / h];
+        let inp = Inputs::new()
+            .ub("FDrawRectangleParameters", &rect_ub)
+            .ts("PostprocessInput0", ldr, &self.linear)
+            .c("ViewportSize", &sz)
+            .c("ViewportRect", &[0.0, 0.0, w, h])
+            .c("ScreenPosToPixel", &[w * 0.5, -h * 0.5, w * 0.5 - 0.5, h * 0.5 - 0.5])
+            .c("PostprocessInput0Size", &sz)
+            .c("PostprocessInput0MinMax", &[0.5 / w, 0.5 / h, (w - 0.5) / w, (h - 0.5) / h])
+            .c("FringeUVParams", &[1.0, 1.0 - f * 0.5, 1.0 - f, 0.0])
+            .c("FringeColorParams", &[b, a, a, 0.0, a, b, a, 0.0, a, a, b, 0.0]);
+        let groups = self.fringe.bind(gpu, dummies, &inp, missing);
+        let key = PipeKey {
+            vertex: global::rect_layout(),
+            colors: vec![out_format],
+            depth: None,
+            states: States {
+                cull: None,
+                depth_write: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                ..Default::default()
+            },
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+        };
+        let pipe = self.fringe.prog.pipeline(gpu, &key);
+        let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("SceneColorFringe"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: out,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
         p.set_viewport(viewport[0] as f32, viewport[1] as f32, w, h, 0.0, 1.0);
         p.set_pipeline(&pipe);
         p.set_bind_group(0, &groups[0], &[]);

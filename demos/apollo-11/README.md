@@ -18,9 +18,11 @@ cascaded shadow maps for the sun with the engine's split, texel-snapping and dep
 rules, the deferred light pass, the colour-grading LUT blend and the tonemapper with
 the level's post-process volumes (film curve, vignette, grain, the lunar LUT).
 Temporal AA (two jittered samples, camera-motion reprojection), the histogram eye
-adaptation and the five-stage bloom run as the executable sets them up, with their
-constants (Gaussian kernels, TAA filter weights, camera motion, exposure parameters)
-computed the same way.
+adaptation, the five-stage bloom, the lens flares (bokeh-sprite lens blur and the
+eight tinted ghosts) and the scene colour fringe after the tonemapper run as the
+executable sets them up, with their constants (Gaussian kernels, TAA filter weights,
+camera motion, exposure parameters, flare tints, fringe UV scales and saturation
+matrix) computed the same way.
 Tessellated materials (the lander's foil, the suits) run their hull and domain
 shaders too: WebGPU has no tessellation stage, so the vertex and hull shaders run as
 compute passes and D3D11's fixed-function tessellator is reimplemented in a compute
@@ -50,15 +52,20 @@ the folder holding `Lunar/` and `Engine/` in `data/`.
 
 Not ported yet, so frames differ from the original:
 
-- VXGI (the bounce light that is the demo's subject), and the light propagation
-  volumes the device profile also turns on. The scene is lit by the sun alone.
-- Screen-space reflections, depth of field, lens flares, chromatic fringe.
+- VXGI (the bounce light that is the demo's subject). The scene is lit by the sun
+  alone.
+- Screen-space ambient occlusion (r.AmbientOcclusionLevels 3, intensity 0.4) and
+  camera motion blur (amount 0.5).
 - The interface and everything the Blueprints drive: illumination modes, the Neil
   Armstrong toggle, the inspection camera and highlight shots, the easter egg level.
   The Blueprints are Kismet bytecode; the port does not yet run it.
 - The sky sphere's stars.
 - The easter egg's aliens and monolith stay hidden, as their Blueprints' BeginPlay
   leaves them until the egg is found.
+
+The level's post-process volume sets the light propagation volume's intensity, the
+screen-space reflection intensity and the depth of field scale to 0, so the original
+runs none of those either.
 
 The landing radio recording the level's AmbientSound starts with the level plays
 alongside (Ogg Vorbis from the cooked SoundWave; rodio natively, Web Audio in the

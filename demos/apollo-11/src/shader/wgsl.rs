@@ -835,14 +835,19 @@ impl<'a> Ctx<'a> {
             }
             op::UDIV => {
                 // udiv quot, rem, a, b
+                // both results from the original sources (a destination may alias one)
                 let a = self.src(&o[2], Ty::U);
                 let b = self.src(&o[3], Ty::U);
+                self.line(&format!("{{ let ua = {a}; let ub = {b};"));
+                self.depth += 1;
                 if o[0].ty != ot::NULL {
-                    self.store(&o[0], format!("select({a} / max({b}, vec4<u32>(1u)), vec4<u32>(0xffffffffu), {b} == vec4<u32>(0u))"), Ty::U, false);
+                    self.store(&o[0], "select(ua / max(ub, vec4<u32>(1u)), vec4<u32>(0xffffffffu), ub == vec4<u32>(0u))".into(), Ty::U, false);
                 }
                 if o[1].ty != ot::NULL {
-                    self.store(&o[1], format!("select({a} % max({b}, vec4<u32>(1u)), vec4<u32>(0xffffffffu), {b} == vec4<u32>(0u))"), Ty::U, false);
+                    self.store(&o[1], "select(ua % max(ub, vec4<u32>(1u)), vec4<u32>(0xffffffffu), ub == vec4<u32>(0u))".into(), Ty::U, false);
                 }
+                self.depth -= 1;
+                self.line("}");
             }
             op::UBFE | op::IBFE => {
                 // D3D: width = src0 & 31, offset = src1 & 31; width 0 -> 0;
