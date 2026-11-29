@@ -42,6 +42,7 @@ impl Gpu {
             wgpu::Features::DEPTH32FLOAT_STENCIL8,
             wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
             wgpu::Features::RG11B10UFLOAT_RENDERABLE,
+            wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER,
         ] {
             if have.contains(f) {
                 want |= f;
@@ -94,7 +95,8 @@ impl Gpu {
             & (wgpu::Features::TEXTURE_COMPRESSION_BC
                 | wgpu::Features::FLOAT32_FILTERABLE
                 | wgpu::Features::DEPTH32FLOAT_STENCIL8
-                | wgpu::Features::RG11B10UFLOAT_RENDERABLE)
+                | wgpu::Features::RG11B10UFLOAT_RENDERABLE
+                | wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER)
     }
 
     pub fn buffer(&self, label: &str, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {

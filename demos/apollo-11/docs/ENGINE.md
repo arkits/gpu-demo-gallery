@@ -84,17 +84,35 @@ AddPostProcessingPasses (0x103cee0) with this content's settings:
    low-pass weights at a quarter of the distance. CameraMotion holds the coefficients
    of the camera velocity (from the current and previous view-projection) the shader
    evaluates per pixel from its depth. History resets on camera cuts.
-2. SceneColorHalfRes: downsample (quality 1).
-3. Eye adaptation: FPostProcessHistogramCS (32x32 texels per group, a 64-bin log2
+2. Motion blur (enabled by 0x1025ff0: MotionBlurAmount 0.5, MotionBlurMax 5,
+   r.MotionBlurQuality 4, no camera cut). The velocity target is cleared and nothing
+   draws into it, so the setup pass (0x105e190) flags every half-resolution texel for
+   camera motion; its second target is the half colour with linear depth in w.
+   QuarterResVelocity (downsample quality 0), a Gaussian soft edge of
+   r.MotionBlurSoftEdgeSize 1, FPostProcessMotionBlurPS4 (parameters 0x1079500:
+   PrevViewProjMatrix = translation by the view origin's change times last frame's
+   jittered view-rotation-projection; MotionBlurParameters = (s/m, -s/m h/w, 2m,
+   -2m w/h), s = 0.5 x MotionBlurTimeScale x amount, m = max / 100;
+   MotionBlurTimeScale = 1 / (30 max(dt, 1/120))), then the recombine at full size.
+   The PS skips texels moving under about two pixels.
+3. SceneColorHalfRes: downsample (quality 1).
+4. Eye adaptation: FPostProcessHistogramCS (32x32 texels per group, a 64-bin log2
    histogram per group, from HistogramLogMin/Max), the reduce pass (second row carries
    last frame's exposure), FPostProcessEyeAdaptationPS into a 1x1 target, adapting at
    AutoExposureSpeedUp/Down between the brightness limits; the level overrides none
    but AutoExposureBias.
-4. Bloom (0x1036a30): BloomSetup (threshold on exposure-scaled luminance), four
+5. Bloom (0x1036a30): BloomSetup (threshold on exposure-scaled luminance), four
    further half downsamples, then five separable Gaussian stages (Bloom5Size on the
    smallest to Bloom1Size on the setup output), each adding the previous, tints scaled
    by 1/5. The radius is axis size x BloomSize x 0.02 texels, at most 32 bilinear
    samples; past r.FastBlurThreshold (7) the horizontal pass runs at half width.
+   Lens flares follow on the bloom.
+
+Screen-space AO runs before lighting (0x101caa0: r.AmbientOcclusionLevels 3, r.HBAOEnable
+0) and feeds BasePassAO (AmbientOcclusionStaticFraction 1), the ambient cubemap and
+the light propagation volume. This level's volume sets no ambient cubemap and an LPV
+intensity of 0, and the base pass writes no light, so the AO has nothing to darken
+until the VXGI pass is ported.
 
 ## Tessellation
 

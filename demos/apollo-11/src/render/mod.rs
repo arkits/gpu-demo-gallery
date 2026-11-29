@@ -6,6 +6,7 @@ pub mod decals;
 pub mod frame;
 pub mod global;
 pub mod lighting;
+pub mod motion_blur;
 pub mod post;
 pub mod program;
 pub mod shadows;

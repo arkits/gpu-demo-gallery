@@ -41,14 +41,14 @@ const MAX_SAMPLES: usize = 32;
 const FAST_BLUR_THRESHOLD: f32 = 7.0;
 
 #[derive(Clone)]
-struct Target {
-    tex: wgpu::Texture,
-    view: wgpu::TextureView,
-    w: u32,
-    h: u32,
+pub(super) struct Target {
+    pub tex: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub w: u32,
+    pub h: u32,
 }
 
-fn target(gpu: &Gpu, label: &str, w: u32, h: u32, format: wgpu::TextureFormat, storage: bool) -> Target {
+pub(super) fn target(gpu: &Gpu, label: &str, w: u32, h: u32, format: wgpu::TextureFormat, storage: bool) -> Target {
     let mut usage = wgpu::TextureUsages::TEXTURE_BINDING;
     usage |= if storage { wgpu::TextureUsages::STORAGE_BINDING } else { wgpu::TextureUsages::RENDER_ATTACHMENT };
     let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -113,9 +113,9 @@ pub struct Bloom {
     flares: GlobalProgram,
     /// GEngine->DefaultBokehTexture (LensFlareBokehShape unset)
     bokeh: Option<wgpu::TextureView>,
-    rect: wgpu::Buffer,
-    linear: wgpu::Sampler,
-    point: wgpu::Sampler,
+    pub(super) rect: wgpu::Buffer,
+    pub(super) linear: wgpu::Sampler,
+    pub(super) point: wgpu::Sampler,
     format: wgpu::TextureFormat,
     t: Option<Targets>,
     /// blur outputs by (width, height, stage * 2 + pass)
@@ -124,7 +124,7 @@ pub struct Bloom {
     /// keeps one and reads the old value through the reduce pass)
     pub eye: [wgpu::Texture; 2],
     pub eye_index: usize,
-    globals: std::rc::Rc<GlobalShaders>,
+    pub(super) globals: std::rc::Rc<GlobalShaders>,
 }
 
 impl Bloom {
@@ -242,7 +242,7 @@ impl Bloom {
         self.t = Some(Targets { w, h, half, setup, down, histogram, groups, reduce });
     }
 
-    fn filter(&self, gpu: &Gpu, n: usize, combine: u32) -> Result<std::rc::Rc<GlobalProgram>, String> {
+    pub(super) fn filter(&self, gpu: &Gpu, n: usize, combine: u32) -> Result<std::rc::Rc<GlobalProgram>, String> {
         if let Some(p) = self.filters.borrow().get(&(n, combine)) {
             return Ok(p.clone());
         }
@@ -254,7 +254,7 @@ impl Bloom {
     /// Draws a full-target rectangle with `prog` into `out` (DrawRectangle
     /// from `src` texels of a `tex`-sized input).
     #[allow(clippy::too_many_arguments)]
-    fn draw(
+    pub(super) fn draw(
         &self,
         gpu: &Gpu,
         enc: &mut wgpu::CommandEncoder,
@@ -272,7 +272,7 @@ impl Bloom {
 
     /// `draw` with a blend state and clear choice.
     #[allow(clippy::too_many_arguments)]
-    fn draw_ex(
+    pub(super) fn draw_ex(
         &self,
         gpu: &Gpu,
         enc: &mut wgpu::CommandEncoder,
@@ -321,7 +321,7 @@ impl Bloom {
     }
 
     /// FPostProcessPassParameters for one input and a full-target viewport.
-    fn pp<'a>(inp: Inputs<'a>, name: &'a str, size: (f32, f32), view: (f32, f32), out: (f32, f32)) -> Inputs<'a> {
+    pub(super) fn pp<'a>(inp: Inputs<'a>, name: &'a str, size: (f32, f32), view: (f32, f32), out: (f32, f32)) -> Inputs<'a> {
         let sname: &'a str = Box::leak(format!("{name}Size").into_boxed_str());
         let mname: &'a str = Box::leak(format!("{name}MinMax").into_boxed_str());
         inp.c("ViewportSize", &[out.0, out.1, 1.0 / out.0, 1.0 / out.1])
@@ -590,7 +590,7 @@ impl Bloom {
     /// with the source rectangle twice the destination, and its samples sit
     /// half a texel down; the vertical pass upsamples back, half a texel up.
     #[allow(clippy::too_many_arguments)]
-    fn blur_pass(
+    pub(super) fn blur_pass(
         &self,
         gpu: &Gpu,
         enc: &mut wgpu::CommandEncoder,

@@ -55,6 +55,7 @@ pub struct Frame {
     pub globals: std::rc::Rc<GlobalShaders>,
     pub bloom: super::bloom::Bloom,
     pub taa: super::taa::Taa,
+    pub motion_blur: super::motion_blur::MotionBlur,
     /// tonemapper output when the scene colour fringe follows (PF_B8G8R8A8 LDR)
     ldr: Option<wgpu::Texture>,
     /// set by the caller when the camera cut this frame (TAA history reset)
@@ -132,6 +133,7 @@ impl Frame {
             },
             last_time: None,
             taa: super::taa::Taa::new(g, &globals)?,
+            motion_blur: super::motion_blur::MotionBlur::new(g, &globals)?,
             ldr: None,
             camera_cut: true,
             targets: Targets::new(g, w, h),
@@ -197,7 +199,7 @@ impl Frame {
         }
         lighting::clear_attenuation(&mut enc, &self.lt);
         let mut missing = std::mem::take(&mut self.missing);
-        if let Some(sun) = &self.sun {
+        if let Some(sun) = self.sun.as_ref().filter(|_| std::env::var_os("APOLLO_NO_SUN").is_none()) {
             let rot = cam.view_rotation().inverse();
             let vf = ViewFrustum { origin: cam.location, right: rot.x_axis.truncate(), up: rot.y_axis.truncate(), forward: rot.z_axis.truncate(), m00: vm.proj.x_axis.x, m11: vm.proj.y_axis.y, near: cam.near };
             let cascades = shadows::cascades(&sun.csm, &vf, sun.direction, self.st.size);
@@ -241,10 +243,19 @@ impl Frame {
             let depth = self.lt.scene_depth.create_view(&Default::default());
             scv = self.taa.run(&self.r.gpu, &mut enc, &self.dummies, &scv, &depth, &eye, jitter, view_proj, self.camera_cut, (w, h), &mut missing);
         }
+        let cut = self.camera_cut;
         self.camera_cut = false;
         // the world's delta time (FSceneViewFamily::DeltaWorldTime)
         let dt = self.last_time.map_or(0.0, |l| (time - l).clamp(0.0, 0.1));
         self.last_time = Some(time);
+        if super::motion_blur::MotionBlur::enabled(&self.settings) {
+            if cut {
+                self.motion_blur.cut(vm.translated_world_to_clip, vm.view_origin);
+            } else {
+                let depth = self.lt.scene_depth.create_view(&Default::default());
+                scv = self.motion_blur.run(&self.r.gpu, &mut enc, &self.dummies, &self.bloom, &self.settings, &view_buf, &scv, &depth, vm.translated_world_to_clip, vm.view_origin, dt, (w, h), &mut missing);
+            }
+        }
         let bloom = if std::env::var_os("APOLLO_NO_BLOOM").is_some() { None } else { self.bloom.run(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, (w, h), dt, &mut missing) };
         let eye = self.bloom.eye_view();
         if Post::fringe_enabled(&self.settings) && std::env::var_os("APOLLO_NO_FRINGE").is_none() {

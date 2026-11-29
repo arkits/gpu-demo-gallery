@@ -19,10 +19,13 @@ rules, the deferred light pass, the colour-grading LUT blend and the tonemapper 
 the level's post-process volumes (film curve, vignette, grain, the lunar LUT).
 Temporal AA (two jittered samples, camera-motion reprojection), the histogram eye
 adaptation, the five-stage bloom, the lens flares (bokeh-sprite lens blur and the
-eight tinted ghosts) and the scene colour fringe after the tonemapper run as the
-executable sets them up, with their constants (Gaussian kernels, TAA filter weights,
-camera motion, exposure parameters, flare tints, fringe UV scales and saturation
-matrix) computed the same way.
+eight tinted ghosts), the camera motion blur (half-resolution setup, soft-edge
+velocity, the quality-4 gather, recombine) and the scene colour fringe after the
+tonemapper run as the executable sets them up, with their constants (Gaussian kernels, TAA filter weights,
+camera motion, exposure parameters, flare tints, motion blur scales normalized to
+30 Hz, fringe UV scales and saturation matrix) computed the same way. The Matinee
+cameras move slowly enough that the motion blur stays under its 2-pixel threshold
+for most of the sequence, as in the original.
 Tessellated materials (the lander's foil, the suits) run their hull and domain
 shaders too: WebGPU has no tessellation stage, so the vertex and hull shaders run as
 compute passes and D3D11's fixed-function tessellator is reimplemented in a compute
@@ -54,8 +57,10 @@ Not ported yet, so frames differ from the original:
 
 - VXGI (the bounce light that is the demo's subject). The scene is lit by the sun
   alone.
-- Screen-space ambient occlusion (r.AmbientOcclusionLevels 3, intensity 0.4) and
-  camera motion blur (amount 0.5).
+- Screen-space ambient occlusion (r.AmbientOcclusionLevels 3, intensity 0.4). In
+  the original it only darkens light that comes before the deferred lights (the base
+  pass's own output, which is black here, and the indirect light), so it changes
+  nothing until VXGI is in.
 - The interface and everything the Blueprints drive: illumination modes, the Neil
   Armstrong toggle, the inspection camera and highlight shots, the easter egg level.
   The Blueprints are Kismet bytecode; the port does not yet run it.
