@@ -20,6 +20,7 @@ pub struct Part {
     pub smoke: bool,
     pub center: Vec3,
     pub radius: f32,
+    pub tess_factor: f32,
 }
 
 pub struct City {
@@ -49,6 +50,7 @@ enum Operation {
         threshold: u32,
         reverse: bool,
         less: Vec<String>,
+        greater: Vec<String>,
     },
     Rotate {
         axis: Vec3,
@@ -63,17 +65,22 @@ enum Operation {
         max: Vec3,
         rot_min: Vec3,
         rot_max: Vec3,
+        scale_min: Vec3,
+        scale_max: Vec3,
+        uniform_scale: bool,
         count: [u32; 3],
+        max_count: Option<[u32; 3]>,
         random: u32,
+        max_random: u32,
         edge: Option<[u32; 3]>,
         brick_x: bool,
         brick_z: bool,
         same_seed: bool,
     },
     AttachTransform(String),
-    AttachPlace(String),
+    AttachPlace(String, bool),
     Shape {
-        meshes: Vec<usize>,
+        meshes: Vec<(usize, Mat4)>,
         points: Vec<Attachment>,
     },
     Light(bool),
@@ -91,10 +98,12 @@ struct Rule {
 #[derive(Clone, Copy)]
 struct State<'a> {
     transform: Mat4,
-    attachment: Option<(Mat4, &'a [Attachment])>,
+    attachment: Option<&'a [Attachment]>,
     material: i32,
     depth: u32,
     limit: u32,
+    limit_start: u32,
+    parent_seed: Option<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -111,6 +120,12 @@ pub struct District {
     pub spots: Vec<(Mat4, i32)>,
     pub sounds: Vec<(Vec3, usize)>,
     pub unresolved: BTreeSet<String>,
+}
+
+// GenerateBlockTask (0x6fd640) folds signed X into the low halfword and
+// multiplies signed Z by the original tile stride before offsetting every seed.
+fn block_seed(coord: IVec2) -> u32 {
+    (coord.x as u32 & 0xffff) | (coord.y as u32).wrapping_mul(0x0123_0000)
 }
 
 struct Random(u32);
@@ -146,8 +161,11 @@ impl Random {
         (self.next().wrapping_shl(2) as f64 / 4294967296.0) as f32
     }
 
-    fn vec(&mut self, min: Vec3, max: Vec3) -> Vec3 {
-        min + (max - min) * Vec3::new(self.unit(), self.unit(), self.unit())
+    fn vec_zyx(&mut self, min: Vec3, max: Vec3) -> Vec3 {
+        let z = self.unit();
+        let y = self.unit();
+        let x = self.unit();
+        min + (max - min) * Vec3::new(x, y, z)
     }
 }
 
@@ -227,6 +245,15 @@ impl City {
         };
         let parts: Node = scene("models/parts.nma")?;
         let background: Node = scene("models/background.nma")?;
+        let shape_params = std::str::from_utf8(assets.get("models/basesliders_shape_params.txt")?)?;
+        let tess_factors: HashMap<_, f32> = shape_params
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                let shape = words.next()?.strip_suffix("/shapeTessFactor")?;
+                Some((shape, words.next()?.parse().ok()?))
+            })
+            .collect();
         let lsystem: Node = scene("models/lsystem.nma")?;
         let lists: [Node; 2] = [
             scene("models/partslist.nma")?,
@@ -286,6 +313,7 @@ impl City {
                 smoke: shape.text("renderSettings") == "rs_smoke",
                 center: vector(shape, "sphereCenter"),
                 radius: (shape.num("sphereRadius", 0) as f32).max(0.5),
+                tess_factor: tess_factors.get(shape_name).copied().unwrap_or(1.0),
             });
             part_ids.insert(shape_name.to_owned(), id);
             Ok(id)
@@ -317,13 +345,10 @@ impl City {
                 ),
                 "LocalEvalLimit" => Operation::Limit(number("evalLevels"), number("maxEvalLevels")),
                 "LevelAwareProduction" => Operation::Level {
-                    threshold: if number("reverseEvalLevelCount") > 0 {
-                        number("reverseEvalLevelCount")
-                    } else {
-                        number("evalLevel")
-                    },
-                    reverse: number("reverseEvalLevelCount") > 0,
+                    threshold: number("evalLevel"),
+                    reverse: boolean("reverseEvalLevelCount", false),
                     less: words(node.text("definitionLess")),
+                    greater: words(node.text("definitionGreater")),
                 },
                 "RotationPlacer" => Operation::Rotate {
                     axis: vector(node, "axis").normalize_or_zero(),
@@ -338,8 +363,17 @@ impl City {
                     max: vector(node, "max"),
                     rot_min: vector(node, "minRotation") * std::f32::consts::PI / 180.0,
                     rot_max: vector(node, "maxRotation") * std::f32::consts::PI / 180.0,
+                    scale_min: node
+                        .get("minScale")
+                        .map_or(Vec3::ONE, |_| vector(node, "minScale")),
+                    scale_max: node
+                        .get("maxScale")
+                        .map_or(Vec3::ONE, |_| vector(node, "maxScale")),
+                    uniform_scale: boolean("uniformScale", false),
                     count: n3("regularCount"),
+                    max_count: node.get("maxRegularCount").map(|_| n3("maxRegularCount")),
                     random: number("randomCount"),
+                    max_random: number("maxRandomCount"),
                     edge: node.get("edgeWidth").map(|_| n3("edgeWidth")),
                     brick_x: boolean("brickX", false),
                     brick_z: boolean("brickZ", false),
@@ -348,9 +382,10 @@ impl City {
                 "AttachmentTransformConstant" => {
                     Operation::AttachTransform(node.text("attachmentPoint").to_owned())
                 }
-                "AttachmentPlacer" => {
-                    Operation::AttachPlace(node.text("attachmentPointName").to_owned())
-                }
+                "AttachmentPlacer" => Operation::AttachPlace(
+                    node.text("attachmentPointName").to_owned(),
+                    boolean("sameRandomSeed", false),
+                ),
                 "ShapeConstant" if name == "pointLightLight" => Operation::Light(false),
                 "ShapeConstant" if name == "pointLightSprite" => Operation::Light(true),
                 "ShapeConstant" if name == "spotLightLight" => Operation::Spot,
@@ -363,8 +398,13 @@ impl City {
                         })
                     });
                     let meshes = selected
-                        .map(|n| add_part(n))
-                        .collect::<Result<Vec<_>, _>>()?;
+                        .map(|name| {
+                            let local = transforms
+                                .get(shapes[*name].text("transform"))
+                                .map_or(Mat4::IDENTITY, |node| transform(node));
+                            Ok((add_part(name)?, local))
+                        })
+                        .collect::<Result<Vec<_>, Error>>()?;
                     let mut points = Vec::new();
                     if let Some(root) = transforms.get(node.text("attachmentRootTransform")) {
                         gather_points(root.nodes("children"), Mat4::IDENTITY, &mut points);
@@ -379,25 +419,20 @@ impl City {
                 },
                 other => return Err(format!("Unknown L-system operation {other}").into()),
             };
-            rules.insert(
-                name.to_owned(),
-                Rule {
-                    operation,
-                    words: words(node.text("definition")),
-                    count_as_level: boolean(
-                        "countAsLevel",
-                        matches!(
-                            node.kind.as_str(),
-                            "Production"
-                                | "LevelAwareProduction"
-                                | "RandomPicker"
-                                | "AttachmentPlacer"
-                                | "BoxPlacer"
-                                | "RotationPlacer"
-                        ),
-                    ),
-                },
-            );
+            rules.entry(name.to_owned()).or_insert(Rule {
+                operation,
+                words: words(node.text("definition")),
+                count_as_level: boolean("countAsLevel", false),
+            });
+        }
+        // The original compiles its token lists before selecting a random
+        // alternative. Unknown names never consume slots in a random picker.
+        let known: BTreeSet<_> = rules.keys().cloned().collect();
+        for rule in rules.values_mut() {
+            if matches!(rule.operation, Operation::Pick) {
+                rule.words
+                    .retain(|word| known.contains(word.trim_start_matches('!')));
+            }
         }
         let car_name = shapes.iter().find(|(name, shape)| {
             name.starts_with("CarBaked:")
@@ -424,15 +459,16 @@ impl City {
             out: &mut district,
             calls: 0,
             rng: Random(0),
-            block_seed: (coord.x as u32).wrapping_mul(73856093)
-                ^ (coord.y as u32).wrapping_mul(19349663),
+            block_seed: block_seed(coord),
         };
         let mut state = State {
             transform: Mat4::IDENTITY,
             attachment: None,
-            material: 0,
+            material: 1,
             depth: 0,
             limit: self.levels,
+            limit_start: 0,
+            parent_seed: None,
         };
         evaluator.apply(&self.root, &mut state, 0);
         district
@@ -467,17 +503,22 @@ impl<'a> Evaluator<'a, '_> {
         let mut stack = Vec::new();
         for word in words {
             match word.as_str() {
-                "[" => stack.push(*state),
+                "[" => {
+                    stack.push((*state, self.rng.0));
+                    state.parent_seed = Some(self.rng.0);
+                }
                 "]" => {
-                    if let Some(prior) = stack.pop() {
+                    if let Some((prior, seed)) = stack.pop() {
                         *state = prior;
+                        self.rng.0 = seed;
                     }
                 }
                 token => self.apply(token, state, nesting),
             }
         }
-        if let Some(prior) = stack.first() {
-            *state = *prior;
+        if let Some(&(prior, seed)) = stack.first() {
+            *state = prior;
+            self.rng.0 = seed;
         }
     }
 
@@ -510,54 +551,59 @@ impl<'a> Evaluator<'a, '_> {
                 }
             }
             Operation::Seed(seed, relative) => {
+                let seed = seed.wrapping_add(self.block_seed);
                 self.rng.0 = if *relative {
-                    Random::nested_seed(self.rng.0, *seed)
+                    state
+                        .parent_seed
+                        .map_or(seed, |parent| Random::nested_seed(parent, seed))
                 } else {
-                    seed.wrapping_add(self.block_seed)
+                    seed
                 };
             }
             Operation::Transform(t) => state.transform *= if inverse { t.inverse() } else { *t },
             Operation::Reset(operation) => {
-                let (scale, rotation, translation) =
-                    state.transform.to_scale_rotation_translation();
+                let m = &mut state.transform;
                 match operation.as_str() {
-                    "reset_translation" => state.transform.w_axis = Vec3::ZERO.extend(1.0),
+                    "reset_translation" => m.w_axis = Vec3::ZERO.extend(1.0),
                     "reset_scale" => {
-                        state.transform =
-                            Mat4::from_rotation_translation(rotation.normalize(), translation)
+                        m.x_axis = m.x_axis.truncate().normalize_or_zero().extend(0.0);
+                        m.y_axis = m.y_axis.truncate().normalize_or_zero().extend(0.0);
+                        m.z_axis = m.z_axis.truncate().normalize_or_zero().extend(0.0);
                     }
                     "reset_rotation" => {
-                        state.transform = Mat4::from_scale_rotation_translation(
-                            scale,
-                            Quat::IDENTITY,
-                            translation,
-                        )
+                        m.x_axis = glam::Vec4::X * m.x_axis.length();
+                        m.y_axis = glam::Vec4::Y * m.y_axis.length();
+                        m.z_axis = glam::Vec4::Z * m.z_axis.length();
                     }
                     "incr_mat_id" => state.material += 1,
-                    "decr_mat_id" => state.material -= 1,
+                    "decr_mat_id" => state.material = (state.material - 1).max(0),
                     _ => {}
                 }
             }
             Operation::Material(id, operation) => match operation.as_str() {
-                "add" => state.material += id,
+                "add" => state.material = (state.material + id).max(0),
                 "nand" => state.material &= !id,
                 _ => state.material = *id,
             },
-            Operation::Limit(min, max) => state.limit = state.depth + self.rng.between(*min, *max),
+            Operation::Limit(min, max) => {
+                state.limit_start = state.depth;
+                state.limit = state.depth + self.rng.between(*min, *max);
+            }
             Operation::Level {
                 threshold,
                 reverse,
                 less,
+                greater,
             } => {
-                let level = if *reverse {
-                    state.limit.saturating_sub(state.depth)
+                let threshold = if *reverse {
+                    i64::from(state.limit) - i64::from(*threshold)
                 } else {
-                    state.depth
+                    i64::from(state.limit_start) + i64::from(*threshold)
                 };
-                if (*reverse && level > *threshold) || (!*reverse && level < *threshold) {
-                    self.sequence(less, state, nesting);
-                } else {
-                    sequence(self, state);
+                match i64::from(state.depth).cmp(&threshold) {
+                    std::cmp::Ordering::Less => self.sequence(less, state, nesting),
+                    std::cmp::Ordering::Equal => sequence(self, state),
+                    std::cmp::Ordering::Greater => self.sequence(greater, state, nesting),
                 }
             }
             Operation::Rotate {
@@ -576,30 +622,46 @@ impl<'a> Evaluator<'a, '_> {
                     } else {
                         Random::nested_seed(seed, i)
                     };
-                    let mut nested = *state;
+                    let mut nested = State {
+                        parent_seed: Some(seed),
+                        ..*state
+                    };
                     let angle = start + (stop - start) * i as f32 / count as f32;
                     if *axis != Vec3::ZERO {
                         nested.transform *= Mat4::from_axis_angle(*axis, angle);
                     }
                     sequence(self, &mut nested);
                 }
+                self.rng.0 = seed;
             }
             Operation::Box {
                 min,
                 max,
                 rot_min,
                 rot_max,
+                scale_min,
+                scale_max,
+                uniform_scale,
                 count,
+                max_count,
                 random,
+                max_random,
                 edge,
                 brick_x,
                 brick_z,
                 same_seed,
             } => {
-                let seed = self.rng.0;
-                let dims = *count;
+                let dims = max_count.map_or(*count, |max_count| {
+                    std::array::from_fn(|i| self.rng.between(count[i], max_count[i]))
+                });
+                let sample_scale = |rng: &mut Random| {
+                    if *uniform_scale {
+                        Vec3::splat(scale_min.x + (scale_max.x - scale_min.x) * rng.unit())
+                    } else {
+                        rng.vec_zyx(*scale_min, *scale_max)
+                    }
+                };
                 let mut placements = Vec::new();
-                let mut add = |position, rotation| placements.push((position, rotation));
                 let fraction = |coord: u32, count: u32, offset: f32| {
                     if count < 2 {
                         0.0
@@ -618,9 +680,8 @@ impl<'a> Evaluator<'a, '_> {
                             {
                                 continue;
                             }
-                            // The original draws scale samples even when the scale is fixed.
-                            self.rng.vec(Vec3::ONE, Vec3::ONE);
-                            let rotation = angles(self.rng.vec(*rot_min, *rot_max));
+                            let rotation = angles(self.rng.vec_zyx(*rot_min, *rot_max));
+                            let scale = sample_scale(&mut self.rng);
                             let bx = if *brick_x && z % 2 == 1 { 0.5 } else { 0.0 };
                             let bz = if *brick_z && x % 2 == 1 { 0.5 } else { 0.0 };
                             let f = Vec3::new(
@@ -628,58 +689,85 @@ impl<'a> Evaluator<'a, '_> {
                                 fraction(y, dims[1], 0.0),
                                 fraction(z, dims[2], bz),
                             );
-                            add(*min + (*max - *min) * f, rotation);
+                            let position = *min + (*max - *min) * f;
+                            placements.push(Mat4::from_scale_rotation_translation(
+                                scale, rotation, position,
+                            ));
                         }
                     }
                 }
-                for _ in 0..*random {
-                    self.rng.vec(Vec3::ONE, Vec3::ONE);
-                    let rotation = angles(self.rng.vec(*rot_min, *rot_max));
-                    add(self.rng.vec(*min, *max), rotation);
+                let random_count = self.rng.between(*random, *max_random);
+                for _ in 0..random_count {
+                    let rotation = angles(self.rng.vec_zyx(*rot_min, *rot_max));
+                    let scale = sample_scale(&mut self.rng);
+                    let position = self.rng.vec_zyx(*min, *max);
+                    placements.push(Mat4::from_scale_rotation_translation(
+                        scale, rotation, position,
+                    ));
                 }
-                for (i, (position, rotation)) in placements.into_iter().enumerate().rev() {
+                let seed = self.rng.0;
+                for (i, transform) in placements.into_iter().enumerate().rev() {
                     self.rng.0 = if *same_seed {
                         seed
                     } else {
                         Random::nested_seed(seed, i as u32)
                     };
-                    let mut nested = *state;
-                    nested.transform *= Mat4::from_rotation_translation(rotation, position);
+                    let mut nested = State {
+                        parent_seed: Some(seed),
+                        ..*state
+                    };
+                    nested.transform *= transform;
                     sequence(self, &mut nested);
                 }
+                self.rng.0 = seed;
             }
             Operation::AttachTransform(name) => {
-                if let Some((origin, points)) = state.attachment {
+                if let Some(points) = state.attachment {
                     if let Some(point) = points.iter().find(|p| p.name == *name) {
-                        state.transform = origin
-                            * if inverse {
-                                point.transform.inverse()
-                            } else {
-                                point.transform
-                            };
+                        state.transform *= if inverse {
+                            point.transform.inverse()
+                        } else {
+                            point.transform
+                        };
                     }
                 }
             }
-            Operation::AttachPlace(pattern) => {
-                if let Some((origin, points)) = state.attachment {
-                    for point in points.iter().filter(|point| {
-                        pattern
-                            .strip_suffix('*')
-                            .map_or(point.name == *pattern, |p| point.name.starts_with(p))
-                    }) {
-                        let mut nested = *state;
-                        nested.transform = origin * point.transform;
+            Operation::AttachPlace(pattern, same_seed) => {
+                if let Some(points) = state.attachment {
+                    let seed = self.rng.0;
+                    let matching: Vec<_> = points
+                        .iter()
+                        .filter(|point| {
+                            pattern
+                                .strip_suffix('*')
+                                .map_or(point.name == *pattern, |p| point.name.starts_with(p))
+                        })
+                        .collect();
+                    for (i, point) in matching.into_iter().enumerate().rev() {
+                        self.rng.0 = if *same_seed {
+                            seed
+                        } else {
+                            Random::nested_seed(seed, i as u32)
+                        };
+                        let mut nested = State {
+                            transform: state.transform * point.transform,
+                            parent_seed: Some(seed),
+                            ..*state
+                        };
                         sequence(self, &mut nested);
                     }
+                    self.rng.0 = seed;
                 }
             }
             Operation::Shape { meshes, points } => {
-                state.attachment = Some((state.transform, points));
-                self.out.parts.extend(meshes.iter().map(|&part| Placed {
-                    part,
-                    transform: state.transform,
-                    material: state.material,
-                }));
+                state.attachment = Some(points);
+                self.out
+                    .parts
+                    .extend(meshes.iter().map(|&(part, local)| Placed {
+                        part,
+                        transform: state.transform * local,
+                        material: state.material,
+                    }));
             }
             Operation::Light(sprite) => {
                 self.out
@@ -711,6 +799,14 @@ mod tests {
     }
 
     #[test]
+    fn tile_seed_preserves_the_original_signed_grid_bits() {
+        assert_eq!(block_seed(IVec2::ZERO), 0);
+        assert_eq!(block_seed(IVec2::NEG_X), 0xffff);
+        assert_eq!(block_seed(IVec2::ONE), 0x0123_0001);
+        assert_eq!(block_seed(IVec2::NEG_ONE), 0xfedd_ffff);
+    }
+
+    #[test]
     #[ignore = "requires assets prepared from the original installer"]
     fn expands_the_shipped_city_repeatably() -> Result<(), Error> {
         let assets = Assets::from_dir(Path::new("data"))?;
@@ -719,8 +815,8 @@ mod tests {
         assert!((90..=115).contains(&city.parts.len()));
         let first = city.expand(IVec2::ZERO);
         let repeated = city.expand(IVec2::ZERO);
-        let adjacent = city.expand(IVec2::X);
-        assert!(first.parts.len() > 1000);
+        assert_eq!(first.parts.len(), 5032);
+        assert_eq!(city.expand(IVec2::Y).parts.len(), 5431);
         assert!(first.lights.len() > 1000);
         assert_eq!(first.lights, repeated.lights);
         assert!(!first.spots.is_empty());
@@ -733,7 +829,6 @@ mod tests {
             );
             assert!(a.transform.is_finite());
         }
-        assert_ne!(first.lights, adjacent.lights);
         eprintln!(
             "{} part types, {} geometries and {} lights in district (0, 0), unresolved tokens {:?}",
             city.parts.len(),

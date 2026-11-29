@@ -13,7 +13,7 @@ TEXTURES = ("citytexture_00", "citytexture_01", "citytexture_02")
 MODELS = (
     "lsystem.nma", "partslist.nma", "partslist_lights.nma", "parts.nma",
     "background.nma", "geo_parts.nmb.gz", "geo_background.nmb.gz",
-    "basesliders_global_params.txt", "basesliders_fs_params.txt",
+    "basesliders_global_params.txt", "basesliders_fs_params.txt", "basesliders_shape_params.txt",
 )
 AUDIO = ("city_music_loop.mp3", "dronemachine02.mp3", "preload_dronemystery.mp3",
          "preload_dronesci-fi01.mp3", "preload_dronewind03.mp3")

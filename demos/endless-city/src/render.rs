@@ -10,10 +10,12 @@ use crate::{
     city::{BLOCK_SIZE, City, District},
     dds::DetailMaps,
     geometry::{Mesh, Vertex},
+    metrics::{Hud, Metrics},
     simulation::Simulation,
+    ssao::{AoParameters, Occlusion},
+    tessellation::{MAX_JOBS, TessInputs, Tessellation},
 };
 
-const LODS: [u32; 3] = [1, 3, 6];
 const MATERIAL_BUFFER: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -73,7 +75,11 @@ pub struct Renderer {
     pub sim: Simulation,
     city: City,
     districts: HashMap<IVec2, District>,
-    parts: Vec<Vec<GpuMesh>>,
+    parts: Vec<GpuMesh>,
+    tessellation: Tessellation,
+    tess_city_pipeline: wgpu::RenderPipeline,
+    tess_shadow_pipeline: wgpu::RenderPipeline,
+    tess_resources: TessInputs,
     instances: wgpu::Buffer,
     lights: wgpu::Buffer,
     frame: wgpu::Buffer,
@@ -84,13 +90,17 @@ pub struct Renderer {
     resources: wgpu::BindGroup,
     detail_group: Option<wgpu::BindGroup>,
     detail_maps: Option<DetailMaps>,
-    shadow_resources: wgpu::BindGroup,
+    shading_base: wgpu::BindGroup,
+    shading_pipeline: wgpu::RenderPipeline,
+    occlusion: Occlusion,
+    shadow_sampler: wgpu::Sampler,
     atmosphere_pipeline: wgpu::RenderPipeline,
     atmosphere_layout: wgpu::BindGroupLayout,
     atmosphere_resources: wgpu::BindGroup,
     city_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
     lights_pipeline: wgpu::RenderPipeline,
+    sprites_pipeline: wgpu::RenderPipeline,
     lights_layout: wgpu::BindGroupLayout,
     lights_resources: wgpu::BindGroup,
     light_styles: LightStyles,
@@ -99,6 +109,7 @@ pub struct Renderer {
     shadow_pipeline: wgpu::RenderPipeline,
     shadow: wgpu::TextureView,
     post: Post,
+    hud: Hud,
     size: (u32, u32),
     audio_levels: [f32; 5],
     srgb: bool,
@@ -198,30 +209,49 @@ struct Post {
     normal: wgpu::TextureView,
     surface: wgpu::TextureView,
     overlays: wgpu::TextureView,
+    sprites: wgpu::TextureView,
 }
 
 fn atmosphere_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     post: &Post,
+    ao: &wgpu::TextureView,
+    shadow: &wgpu::TextureView,
+    shadow_sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
+    let textures = [
+        (0, shadow),
+        (2, &post.depth),
+        (3, &post.overlays),
+        (4, &post.normal),
+        (5, &post.surface),
+        (6, ao),
+        (10, &post.sprites),
+    ];
+    let mut entries: Vec<_> = textures
+        .iter()
+        .map(|&(binding, view)| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        })
+        .collect();
+    entries.push(wgpu::BindGroupEntry {
+        binding: 1,
+        resource: wgpu::BindingResource::Sampler(shadow_sampler),
+    });
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Atmosphere resources"),
+        label: Some("Deferred shading and atmosphere inputs"),
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(&post.depth),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(&post.overlays),
-            },
-        ],
+        entries: &entries,
     })
 }
 
-fn render_target(
+fn half_size(size: (u32, u32)) -> (u32, u32) {
+    (size.0.div_ceil(2), size.1.div_ceil(2))
+}
+
+pub(crate) fn render_target(
     device: &wgpu::Device,
     label: &str,
     format: wgpu::TextureFormat,
@@ -335,7 +365,13 @@ impl Post {
             depth,
             normal: render_target(device, "G-buffer normal", MATERIAL_BUFFER, size),
             surface: render_target(device, "G-buffer material", MATERIAL_BUFFER, size),
-            overlays: render_target(device, "Light sprites and volumes", COLOR, size),
+            overlays: render_target(device, "Spotlight beams", COLOR, size),
+            sprites: render_target(
+                device,
+                "Half-resolution point sprites",
+                COLOR,
+                half_size(size),
+            ),
         }
     }
 
@@ -579,8 +615,8 @@ fn fog_volume(
     Ok(texture.create_view(&Default::default()))
 }
 
-fn geometry(device: &wgpu::Device, mesh: &Mesh, subdivisions: u32) -> GpuMesh {
-    let vertices = mesh.triangles(subdivisions);
+fn geometry(device: &wgpu::Device, mesh: &Mesh) -> GpuMesh {
+    let vertices = mesh.triangles();
     let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("L-system part"),
         contents: bytemuck::cast_slice(&vertices),
@@ -613,6 +649,7 @@ struct Materials {
     fresnel_reflection: [[f32; 4]; 4],
     ambient_mix: [[f32; 4]; 4],
     reflect_speckle: [[f32; 4]; 4],
+    reflect_ao_size: [f32; 4],
     sun_diffuse_day: [f32; 4],
     sun_diffuse_night: [f32; 4],
     sun_ambient_day: [f32; 4],
@@ -633,7 +670,18 @@ struct Materials {
 
 fn sliders(
     assets: &Assets,
-) -> Result<([[f32; 4]; 5], Materials, LightStyles, [f32; 4], [f32; 4]), Error> {
+) -> Result<
+    (
+        [[f32; 4]; 5],
+        Materials,
+        LightStyles,
+        [f32; 4],
+        [f32; 4],
+        AoParameters,
+        [f32; 2],
+    ),
+    Error,
+> {
     let text = std::str::from_utf8(assets.get("models/basesliders_global_params.txt")?)?;
     let local = std::str::from_utf8(assets.get("models/basesliders_fs_params.txt")?)?;
     let rows: HashMap<_, [f32; 4]> = text
@@ -734,6 +782,7 @@ fn sliders(
             ]
         }),
         reflect_speckle: ambient("speckle"),
+        reflect_ao_size: std::array::from_fn(|i| ambient_at("lightSize", i)),
         sun_diffuse_day: sun("lightColor_day")?,
         sun_diffuse_night: sun("lightColor_night")?,
         sun_ambient_day: sun("ambientColor_day")?,
@@ -840,6 +889,26 @@ fn sliders(
         },
         vignette,
         focus,
+        AoParameters {
+            rays: [
+                get("g_ssaoParams/samples")?[0],
+                get("g_ssaoParams/radius")?[0],
+                get("g_ssaoParams/normalInfluenceOnRays")?[0],
+                get("g_ssaoParams/maxProjSpaceRayLength")?[0],
+            ],
+            amount: get("g_ssaoParams/amt")?,
+            blur: [
+                get("g_ssaoBlurParams/blurRadius")?[0],
+                get("g_ssaoBlurParams/blurEdgeThreshold")?[0],
+                get("g_ssaoBlurParams/blurEdgeThreshold")?[1],
+                get("g_ssaoParams/fakeExtraContrast")?[0],
+            ],
+            samples: AoParameters::samples(assets)?,
+        },
+        [
+            get("g_tessCB/tessEdgeLengthScale")?[0],
+            get("g_tessCB/tessMaxFactor")?[0],
+        ],
     ))
 }
 
@@ -959,27 +1028,18 @@ impl Renderer {
             false,
         )?;
         let fog_noise = fog_volume(&device, &queue, assets.get("noisevolume1.vol")?)?;
-        let (atmosphere, materials, light_styles, vignette, focus) = sliders(&assets)?;
+        let (atmosphere, materials, light_styles, vignette, focus, ao, tess) = sliders(&assets)?;
+        let tessellation = Tessellation::new(&device, &city.parts, tess[0], tess[1].min(18.0))?;
         let materials = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Original material settings"),
             contents: bytemuck::bytes_of(&materials),
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
-        let mut parts: Vec<Vec<_>> = city
+        let mut parts: Vec<_> = city
             .parts
             .iter()
-            .map(|part| {
-                let levels = if part.map.is_some() {
-                    &LODS[..]
-                } else {
-                    &LODS[..1]
-                };
-                levels
-                    .iter()
-                    .map(|&n| geometry(&device, &part.mesh, n))
-                    .collect()
-            })
+            .map(|part| geometry(&device, &part.mesh))
             .collect();
         let ground = Mesh {
             vertices: [[-1., 0., -1.], [1., 0., -1.], [-1., 0., 1.], [1., 0., 1.]]
@@ -991,7 +1051,7 @@ impl Renderer {
                 .to_vec(),
             indices: vec![0, 2, 1, 1, 2, 3],
         };
-        parts.push(vec![geometry(&device, &ground, 1)]);
+        parts.push(geometry(&device, &ground));
 
         let frame = buffer(
             &device,
@@ -1020,7 +1080,9 @@ impl Renderer {
             ..Default::default()
         });
         let shadow = depth_texture(&device, "Sun shadow", (SHADOW_SIZE, SHADOW_SIZE), true);
+        let hud = Hud::new(&device, format, &tessellation.budget);
         let post = Post::new(&device, &frame, format, size, noise.clone(), &repeat);
+        let occlusion = Occlusion::new(&device, &ao, &frame, &post.depth, &post.normal, size);
         let visible = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let layout_entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -1039,96 +1101,98 @@ impl Renderer {
             multisampled: false,
         };
         let filtering = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("City resources"),
-            entries: &[
-                layout_entry(0, uniform),
-                layout_entry(1, filtering),
-                layout_entry(2, filtering),
-                layout_entry(3, sampled(wgpu::TextureViewDimension::D2Array)),
-                layout_entry(4, sampled(wgpu::TextureViewDimension::D2Array)),
-                layout_entry(5, sampled(wgpu::TextureViewDimension::D2Array)),
-                layout_entry(6, sampled(wgpu::TextureViewDimension::Cube)),
-                layout_entry(7, sampled(wgpu::TextureViewDimension::Cube)),
-                layout_entry(8, sampled(wgpu::TextureViewDimension::D2)),
-                layout_entry(9, sampled(wgpu::TextureViewDimension::D2)),
-                layout_entry(10, uniform),
-                layout_entry(11, uniform),
-                layout_entry(12, sampled(wgpu::TextureViewDimension::Cube)),
-                layout_entry(13, sampled(wgpu::TextureViewDimension::Cube)),
-                layout_entry(14, sampled(wgpu::TextureViewDimension::Cube)),
-                layout_entry(15, sampled(wgpu::TextureViewDimension::Cube)),
-                layout_entry(16, sampled(wgpu::TextureViewDimension::D2)),
-                layout_entry(17, sampled(wgpu::TextureViewDimension::D3)),
-                layout_entry(18, sampled(wgpu::TextureViewDimension::D2)),
-            ],
-        });
-        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Sun shadow resources"),
-            entries: &[
-                layout_entry(
-                    0,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                ),
-                layout_entry(
-                    1,
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                ),
-            ],
-        });
-        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-        let bind_resources = |normal_maps: &wgpu::TextureView, displacement: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("City resources"),
-                layout: &layout,
-                entries: &[
-                    entry(0, frame.as_entire_binding()),
-                    entry(1, wgpu::BindingResource::Sampler(&repeat)),
-                    entry(2, wgpu::BindingResource::Sampler(&clamp)),
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(normal_maps),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::TextureView(displacement),
-                    },
-                    entry(5, wgpu::BindingResource::TextureView(&tiles)),
-                    entry(6, wgpu::BindingResource::TextureView(&night_sky)),
-                    entry(7, wgpu::BindingResource::TextureView(&day_sky)),
-                    entry(8, wgpu::BindingResource::TextureView(&car_map)),
-                    entry(9, wgpu::BindingResource::TextureView(&cloud)),
-                    entry(10, shadow_proj.as_entire_binding()),
-                    entry(11, materials.as_entire_binding()),
-                    entry(12, wgpu::BindingResource::TextureView(&night_diffuse)),
-                    entry(13, wgpu::BindingResource::TextureView(&day_diffuse)),
-                    entry(14, wgpu::BindingResource::TextureView(&night_specular)),
-                    entry(15, wgpu::BindingResource::TextureView(&day_specular)),
-                    entry(16, wgpu::BindingResource::TextureView(&noise)),
-                    entry(17, wgpu::BindingResource::TextureView(&fog_noise)),
-                    entry(18, wgpu::BindingResource::TextureView(&speckle)),
-                ],
+        let texture_layout = [
+            layout_entry(0, uniform),
+            layout_entry(1, filtering),
+            layout_entry(2, filtering),
+            layout_entry(3, sampled(wgpu::TextureViewDimension::D2Array)),
+            layout_entry(4, sampled(wgpu::TextureViewDimension::D2Array)),
+            layout_entry(5, sampled(wgpu::TextureViewDimension::D2Array)),
+            layout_entry(6, sampled(wgpu::TextureViewDimension::Cube)),
+            layout_entry(7, sampled(wgpu::TextureViewDimension::Cube)),
+            layout_entry(8, sampled(wgpu::TextureViewDimension::D2)),
+            layout_entry(9, sampled(wgpu::TextureViewDimension::D2)),
+            layout_entry(10, uniform),
+            layout_entry(11, uniform),
+            layout_entry(12, sampled(wgpu::TextureViewDimension::Cube)),
+            layout_entry(13, sampled(wgpu::TextureViewDimension::Cube)),
+            layout_entry(14, sampled(wgpu::TextureViewDimension::Cube)),
+            layout_entry(15, sampled(wgpu::TextureViewDimension::Cube)),
+            layout_entry(16, sampled(wgpu::TextureViewDimension::D2)),
+            layout_entry(17, sampled(wgpu::TextureViewDimension::D3)),
+            layout_entry(18, sampled(wgpu::TextureViewDimension::D2)),
+        ];
+        let shade_binding = |binding| matches!(binding, 0..=2 | 6..=7 | 10..=17);
+        let mesh_binding = |binding| matches!(binding, 0..=1 | 3..=5 | 8..=11 | 18);
+        let make_layout = |label, include: fn(u32) -> bool| {
+            let entries: Vec<_> = texture_layout
+                .iter()
+                .filter(|binding| include(binding.binding))
+                .cloned()
+                .collect();
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries: &entries,
             })
         };
-        let resources = bind_resources(&normal_maps, &displacement);
+        let layout = make_layout("City geometry inputs", mesh_binding);
+        let shading_layout = make_layout("City shading inputs", shade_binding);
+        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        let bind_resources = |normal_maps: &wgpu::TextureView,
+                              displacement: &wgpu::TextureView,
+                              layout: &wgpu::BindGroupLayout,
+                              include: fn(u32) -> bool| {
+            let entries = [
+                entry(0, frame.as_entire_binding()),
+                entry(1, wgpu::BindingResource::Sampler(&repeat)),
+                entry(2, wgpu::BindingResource::Sampler(&clamp)),
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(normal_maps),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(displacement),
+                },
+                entry(5, wgpu::BindingResource::TextureView(&tiles)),
+                entry(6, wgpu::BindingResource::TextureView(&night_sky)),
+                entry(7, wgpu::BindingResource::TextureView(&day_sky)),
+                entry(8, wgpu::BindingResource::TextureView(&car_map)),
+                entry(9, wgpu::BindingResource::TextureView(&cloud)),
+                entry(10, shadow_proj.as_entire_binding()),
+                entry(11, materials.as_entire_binding()),
+                entry(12, wgpu::BindingResource::TextureView(&night_diffuse)),
+                entry(13, wgpu::BindingResource::TextureView(&day_diffuse)),
+                entry(14, wgpu::BindingResource::TextureView(&night_specular)),
+                entry(15, wgpu::BindingResource::TextureView(&day_specular)),
+                entry(16, wgpu::BindingResource::TextureView(&noise)),
+                entry(17, wgpu::BindingResource::TextureView(&fog_noise)),
+                entry(18, wgpu::BindingResource::TextureView(&speckle)),
+            ];
+            let entries: Vec<_> = entries
+                .into_iter()
+                .filter(|entry| include(entry.binding))
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("City inputs"),
+                layout,
+                entries: &entries,
+            })
+        };
+        let resources = bind_resources(&normal_maps, &displacement, &layout, mesh_binding);
+        let shading_base =
+            bind_resources(&normal_maps, &displacement, &shading_layout, shade_binding);
         let detail_group = detail_maps.as_ref().map(|detail| {
             let [normals, displacement] = detail.views(true);
-            bind_resources(&normals, &displacement)
-        });
-        let shadow_resources = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Sun shadow resources"),
-            layout: &shadow_layout,
-            entries: &[
-                entry(0, wgpu::BindingResource::TextureView(&shadow)),
-                entry(1, wgpu::BindingResource::Sampler(&compare)),
-            ],
+            bind_resources(&normals, &displacement, &layout, mesh_binding)
         });
         let base_pipeline_layout = pipeline_layout(&device, &[&layout]);
-        let city_layout = pipeline_layout(&device, &[&layout, &shadow_layout]);
+        let tess_layout = pipeline_layout(&device, &[&layout, &tessellation.draw_layout]);
+        let tess_vertex = [Some(wgpu::VertexBufferLayout {
+            array_stride: 8,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Uint32x2],
+        })];
         let shader = device.create_shader_module(wgpu::include_wgsl!("../shaders/city.wgsl"));
         let mesh_layout = [
             wgpu::VertexBufferLayout {
@@ -1165,7 +1229,7 @@ impl Renderer {
                 write_mask: wgpu::ColorWrites::ALL,
             })];
             if fragment.is_some_and(|(fs, _)| fs == "city_fs") {
-                targets.extend([Some(MATERIAL_BUFFER.into()), Some(MATERIAL_BUFFER.into())]);
+                targets = vec![Some(MATERIAL_BUFFER.into()), Some(MATERIAL_BUFFER.into())];
             }
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -1208,42 +1272,78 @@ impl Renderer {
         let atmosphere_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Atmosphere resources"),
             entries: &[
+                layout_entry(0, depth_sample),
+                layout_entry(
+                    1,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                ),
                 layout_entry(2, depth_sample),
                 layout_entry(3, sampled(wgpu::TextureViewDimension::D2)),
+                layout_entry(4, sampled(wgpu::TextureViewDimension::D2)),
+                layout_entry(5, sampled(wgpu::TextureViewDimension::D2)),
+                layout_entry(6, sampled(wgpu::TextureViewDimension::D2)),
+                layout_entry(10, sampled(wgpu::TextureViewDimension::D2)),
             ],
         });
-        let atmosphere_resources = atmosphere_group(&device, &atmosphere_layout, &post);
-        let atmosphere_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Atmosphere and volumetric light compositing"),
-            layout: Some(&pipeline_layout(&device, &[&layout, &atmosphere_layout])),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("sky_vs"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("atmosphere_fs"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOR,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::COLOR,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let atmosphere_resources = atmosphere_group(
+            &device,
+            &atmosphere_layout,
+            &post,
+            occlusion.view(),
+            &shadow,
+            &compare,
+        );
+        let fullscreen_pipeline = |entry, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout(
+                    &device,
+                    &[&shading_layout, &atmosphere_layout],
+                )),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("sky_vs"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR,
+                        blend: blend,
+                        write_mask: wgpu::ColorWrites::COLOR,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let shading_pipeline = fullscreen_pipeline("shade_fs", None);
+        let atmosphere_pipeline = fullscreen_pipeline(
+            "atmosphere_fs",
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
         let city_pipeline = pipeline(
             "City",
-            &city_layout,
+            &base_pipeline_layout,
             "city_vs",
             Some(("city_fs", None)),
             &mesh_layout,
+            true,
+            wgpu::CompareFunction::Less,
+            Default::default(),
+        );
+        let tess_city_pipeline = pipeline(
+            "Tessellated city",
+            &tess_layout,
+            "city_tess_vs",
+            Some(("city_fs", None)),
+            &tess_vertex,
             true,
             wgpu::CompareFunction::Less,
             Default::default(),
@@ -1290,27 +1390,32 @@ impl Renderer {
             }),
             write_mask: wgpu::ColorWrites::COLOR,
         });
-        let lights_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Local illumination and light sprites"),
-            layout: Some(&light_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &light_shader,
-                entry_point: Some("light_vs"),
-                buffers: &light_layout,
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &light_shader,
-                entry_point: Some("light_fs"),
-                targets: &[light_target.clone(), light_target],
-                compilation_options: Default::default(),
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let local_light_pipeline = |fragment, targets: &[Option<wgpu::ColorTargetState>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(fragment),
+                layout: Some(&light_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &light_shader,
+                    entry_point: Some("light_vs"),
+                    buffers: &light_layout,
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &light_shader,
+                    entry_point: Some(fragment),
+                    targets,
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let lights_pipeline =
+            local_light_pipeline("light_fs", &[light_target.clone(), light_target.clone()]);
+        let sprites_pipeline = local_light_pipeline("sprite_fs", &[light_target]);
         let shadow_pipeline = pipeline(
             "Shadow",
             &base_pipeline_layout,
@@ -1325,7 +1430,27 @@ impl Renderer {
                 clamp: 0.0,
             },
         );
-        let instances = buffer(&device, "Part placements", 4096, wgpu::BufferUsages::VERTEX);
+        let tess_shadow_pipeline = pipeline(
+            "Tessellated sun shadow",
+            &tess_layout,
+            "shadow_tess_vs",
+            None,
+            &tess_vertex,
+            true,
+            wgpu::CompareFunction::Less,
+            wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 1.5,
+                clamp: 0.0,
+            },
+        );
+        let instances = buffer(
+            &device,
+            "Part placements",
+            4096,
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+        );
+        let tess_resources = tessellation.inputs(&device, &frame, &instances);
         let lights = buffer(
             &device,
             "Attachment lights",
@@ -1340,6 +1465,10 @@ impl Renderer {
             city,
             districts: HashMap::new(),
             parts,
+            tessellation,
+            tess_city_pipeline,
+            tess_shadow_pipeline,
+            tess_resources,
             instances,
             lights,
             frame,
@@ -1350,13 +1479,17 @@ impl Renderer {
             resources,
             detail_group,
             detail_maps,
-            shadow_resources,
+            shading_base,
+            shading_pipeline,
+            occlusion,
+            shadow_sampler: compare,
             atmosphere_pipeline,
             atmosphere_layout,
             atmosphere_resources,
             city_pipeline,
             smoke_pipeline,
             lights_pipeline,
+            sprites_pipeline,
             lights_layout,
             lights_resources,
             light_styles,
@@ -1365,6 +1498,7 @@ impl Renderer {
             shadow_pipeline,
             shadow,
             post,
+            hud,
             size,
             audio_levels: [0.65, 0.0, 0.0, 0.0, 0.0],
             srgb: format.is_srgb(),
@@ -1400,24 +1534,29 @@ impl Renderer {
         Ok(())
     }
 
-    fn stream(&mut self, fill: bool) {
+    fn stream(&mut self) {
         let center = self.sim.center_block();
+        let initial = self.districts.is_empty();
         self.districts
             .retain(|key, _| (*key - center).abs().max_element() <= STREAM_RADIUS);
         let mut missing = Vec::new();
-        for y in -STREAM_RADIUS..=STREAM_RADIUS {
+        for z in -STREAM_RADIUS..=STREAM_RADIUS {
             for x in -STREAM_RADIUS..=STREAM_RADIUS {
-                let key = center + IVec2::new(x, y);
+                let key = center + IVec2::new(x, z);
                 if !self.districts.contains_key(&key) {
-                    missing.push((x * x + y * y, key));
+                    missing.push((x * x + z * z, key));
                 }
             }
         }
-        missing.sort_by_key(|(d, key)| (*d, key.y, key.x));
-        let limit = if fill { missing.len() } else { 3 };
+        missing.sort_by_key(|(distance, key)| (*distance, key.y, key.x));
+        let limit = if initial { missing.len() } else { 3 };
         for (_, key) in missing.into_iter().take(limit) {
             self.districts.insert(key, self.city.expand(key));
         }
+    }
+
+    fn block_origin(key: IVec2) -> Vec3 {
+        Vec3::new(key.x as f32 * BLOCK_SIZE, 0.0, key.y as f32 * BLOCK_SIZE)
     }
 
     pub fn resize(&mut self, size: (u32, u32)) {
@@ -1443,10 +1582,28 @@ impl Renderer {
                 &self.fog_noise,
                 &self.repeat,
             );
-            self.post.overlays =
-                render_target(&self.device, "Light sprites and volumes", COLOR, size);
-            self.atmosphere_resources =
-                atmosphere_group(&self.device, &self.atmosphere_layout, &self.post);
+            self.post.overlays = render_target(&self.device, "Spotlight beams", COLOR, size);
+            self.post.sprites = render_target(
+                &self.device,
+                "Half-resolution point sprites",
+                COLOR,
+                half_size(size),
+            );
+            self.occlusion.resize(
+                &self.device,
+                &self.frame,
+                &self.post.depth,
+                &self.post.normal,
+                size,
+            );
+            self.atmosphere_resources = atmosphere_group(
+                &self.device,
+                &self.atmosphere_layout,
+                &self.post,
+                self.occlusion.view(),
+                &self.shadow,
+                &self.shadow_sampler,
+            );
             self.size = size;
         }
     }
@@ -1457,19 +1614,17 @@ impl Renderer {
         target: &mut wgpu::Buffer,
         label: &str,
         data: &[T],
-    ) {
+        usage: wgpu::BufferUsages,
+    ) -> bool {
         let bytes = bytemuck::cast_slice(data);
-        if bytes.len() as u64 > target.size() {
-            *target = buffer(
-                device,
-                label,
-                bytes.len().next_power_of_two() as u64,
-                wgpu::BufferUsages::VERTEX,
-            );
+        let grew = bytes.len() as u64 > target.size();
+        if grew {
+            *target = buffer(device, label, bytes.len().next_power_of_two() as u64, usage);
         }
         if !bytes.is_empty() {
             queue.write_buffer(target, 0, bytes);
         }
+        grew
     }
 
     pub fn audio_levels(&self) -> [f32; 5] {
@@ -1479,8 +1634,8 @@ impl Renderer {
     fn update_audio(&mut self) {
         let mut levels: [f32; 5] = [0.65, 0.0, 0.0, 0.0, 0.0];
         let eye = self.sim.eye;
-        for (key, district) in &self.districts {
-            let offset = Vec3::new(key.x as f32 * BLOCK_SIZE, 0.0, key.y as f32 * BLOCK_SIZE);
+        for (&key, district) in &self.districts {
+            let offset = Self::block_origin(key);
             for &(position, track) in &district.sounds {
                 let distance = (position + offset).distance(eye);
                 levels[track + 2] = levels[track + 2].max(0.16 / (1.0 + distance / 25.0).powi(2));
@@ -1588,17 +1743,10 @@ impl Renderer {
     }
 
     fn placements(&self) -> (Vec<Vec<Instance>>, Vec<Light>) {
-        let mut instances = vec![Vec::new(); self.parts.len() * LODS.len()];
+        let mut instances = vec![Vec::new(); self.parts.len()];
         let mut lights = Vec::new();
         let eye = self.sim.eye;
         let dir = self.sim.forward();
-        let offset = |coord: IVec2| {
-            Vec3::new(
-                coord.x as f32 * BLOCK_SIZE,
-                0.0,
-                coord.y as f32 * BLOCK_SIZE,
-            )
-        };
         let radius = 960.0;
         let visible = |point: Vec3, bound: f32| {
             let relative = point - eye;
@@ -1606,7 +1754,7 @@ impl Renderer {
             distance - bound < radius && dir.dot(relative) + bound * 2.2 > distance * 0.50
         };
         let ground = self.parts.len() - 1;
-        instances[ground * LODS.len()].push(Instance {
+        instances[ground].push(Instance {
             model: Mat4::from_scale_rotation_translation(
                 Vec3::new(1600.0, 1.0, 1600.0),
                 Quat::IDENTITY,
@@ -1622,7 +1770,7 @@ impl Renderer {
         keys.sort_by_key(|key| (key.y, key.x));
         for key in keys {
             let district = &self.districts[&key];
-            let block = offset(key);
+            let block = Self::block_origin(key);
             for placement in &district.parts {
                 let part = &self.city.parts[placement.part];
                 let model = Mat4::from_translation(block) * placement.transform;
@@ -1636,19 +1784,13 @@ impl Renderer {
                 if !visible(position, bound) {
                     continue;
                 }
-                let density = bound / (position.distance(eye) + 2.0);
-                let lod = if self.sim.tessellate && part.map.is_some() {
-                    usize::from(density > 0.032) + usize::from(density > 0.145)
-                } else {
-                    0
-                };
-                instances[placement.part * LODS.len() + lod].push(Instance {
+                instances[placement.part].push(Instance {
                     model: model.to_cols_array(),
                     color: part.color.extend(1.0).to_array(),
                     flags: [
                         part.map.map_or(-1.0, |v| v as f32),
                         placement.material as f32,
-                        f32::from(self.sim.tessellate),
+                        0.0,
                         if part.smoke { 3.0 } else { 0.0 },
                     ],
                     block: [block.x, block.z],
@@ -1684,7 +1826,7 @@ impl Renderer {
                     if p.distance_squared(eye) > 300.0 * 300.0 || !visible(p, 2.0) {
                         continue;
                     }
-                    instances[self.city.car * 3].push(Instance {
+                    instances[self.city.car].push(Instance {
                         model: Mat4::from_rotation_translation(rotation, p).to_cols_array(),
                         color: [0.4, 0.4, 0.4, 1.0],
                         flags: [-1.0, 0.0, 0.0, 2.0],
@@ -1699,10 +1841,13 @@ impl Renderer {
         (instances, lights)
     }
 
-    pub fn render(&mut self, view: &wgpu::TextureView, fill: bool) {
-        self.stream(fill);
+    pub fn render(&mut self, view: &wgpu::TextureView, metrics: Option<&Metrics>) {
+        self.stream();
         self.update_audio();
-        let (grouped, lights) = self.placements();
+        let (grouped, mut lights) = self.placements();
+        let is_sprite = |light: &Light| light.position[3] == 0.0;
+        lights.sort_unstable_by_key(is_sprite);
+        let sprite_start = lights.partition_point(|light| !is_sprite(light)) as u32;
         let mut end = 0;
         let ranges: Vec<_> = grouped
             .iter()
@@ -1712,20 +1857,27 @@ impl Renderer {
                 begin..end
             })
             .collect();
+        let hud = metrics.filter(|_| self.sim.show_metrics);
         let instances: Vec<_> = grouped.into_iter().flatten().collect();
-        Self::upload(
+        if Self::upload(
             &self.device,
             &self.queue,
             &mut self.instances,
             "Part placements",
             &instances,
-        );
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+        ) {
+            self.tess_resources =
+                self.tessellation
+                    .inputs(&self.device, &self.frame, &self.instances);
+        }
         Self::upload(
             &self.device,
             &self.queue,
             &mut self.lights,
             "Attachment lights",
             &lights,
+            wgpu::BufferUsages::VERTEX,
         );
         let vp = self
             .sim
@@ -1768,20 +1920,76 @@ impl Renderer {
         );
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut jobs = Vec::new();
+        if self.sim.tessellate {
+            for (part, (&[first, count], range)) in
+                self.tessellation.patches.iter().zip(&ranges).enumerate()
+            {
+                if count > 0 {
+                    let factor = self.city.parts[part].tess_factor.to_bits();
+                    jobs.extend(
+                        range
+                            .clone()
+                            .map(|instance| [first, count, instance, factor]),
+                    );
+                }
+            }
+        }
+        let adaptive = !jobs.is_empty() && jobs.len() <= MAX_JOBS;
+        let tessellated_part = |id| {
+            adaptive
+                && self
+                    .tessellation
+                    .patches
+                    .get(id)
+                    .is_some_and(|patch: &[u32; 2]| patch[1] > 0)
+        };
+        if let Some(metrics) = hud {
+            let base_triangles = self
+                .parts
+                .iter()
+                .zip(&ranges)
+                .enumerate()
+                .filter(|(id, _)| !tessellated_part(*id))
+                .map(|(_, (mesh, range))| u64::from(mesh.count / 3) * range.len() as u64)
+                .sum();
+            self.hud.update(
+                &self.queue,
+                metrics,
+                self.size,
+                base_triangles,
+                adaptive,
+                lights.len(),
+            );
+        }
+        let batches = if adaptive {
+            self.tessellation
+                .begin_frame(&self.queue, &mut encoder, jobs)
+        } else {
+            Vec::new()
+        };
         let draw_parts = |pass: &mut wgpu::RenderPass<'_>, smoke: bool| {
             pass.set_vertex_buffer(1, self.instances.slice(..));
-            for (id, part) in self.parts.iter().enumerate() {
-                if self.city.parts.get(id).is_some_and(|p| p.smoke) != smoke {
+            for (id, (part, range)) in self.parts.iter().zip(&ranges).enumerate() {
+                if self.city.parts.get(id).is_some_and(|p| p.smoke) != smoke
+                    || tessellated_part(id)
+                    || range.is_empty()
+                    || part.count == 0
+                {
                     continue;
                 }
-                for (lod, mesh) in part.iter().enumerate() {
-                    let range = &ranges[id * LODS.len() + lod];
-                    if range.is_empty() || mesh.count == 0 {
-                        continue;
-                    }
-                    pass.set_vertex_buffer(0, mesh.buffer.slice(..));
-                    pass.draw(0..mesh.count, range.clone());
-                }
+                pass.set_vertex_buffer(0, part.buffer.slice(..));
+                pass.draw(0..part.count, range.clone());
+            }
+        };
+        let draw_tessellated = |pass: &mut wgpu::RenderPass<'_>,
+                                pipeline: &wgpu::RenderPipeline| {
+            if adaptive {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &self.resources, &[]);
+                pass.set_bind_group(1, &self.tess_resources.draw, &[]);
+                pass.set_vertex_buffer(0, self.tessellation.mesh.slice(..));
+                pass.draw_indirect(&self.tessellation.arguments, 0);
             }
         };
         {
@@ -1829,7 +2037,6 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("City material and normal buffers"),
                 color_attachments: &[
-                    target(&self.post.scene, wgpu::LoadOp::Clear(wgpu::Color::BLACK)),
                     target(
                         &self.post.normal,
                         wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
@@ -1844,8 +2051,51 @@ impl Renderer {
             });
             pass.set_pipeline(&self.city_pipeline);
             pass.set_bind_group(0, &self.resources, &[]);
-            pass.set_bind_group(1, &self.shadow_resources, &[]);
             draw_parts(&mut pass, false);
+        }
+        for (batch, count) in batches.into_iter().enumerate() {
+            self.tessellation
+                .encode(&mut encoder, &self.tess_resources, batch, count);
+            if self.sim.daylight > 0.0 {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Tessellated shadow casters"),
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.shadow,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                draw_tessellated(&mut pass, &self.tess_shadow_pipeline);
+            }
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Tessellated part materials"),
+                color_attachments: &[
+                    target(&self.post.normal, wgpu::LoadOp::Load),
+                    target(&self.post.surface, wgpu::LoadOp::Load),
+                ],
+                depth_stencil_attachment: depth(wgpu::LoadOp::Load),
+                ..Default::default()
+            });
+            draw_tessellated(&mut pass, &self.tess_city_pipeline);
+        }
+        self.occlusion.encode(&mut encoder);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Ambient and directional lighting"),
+                color_attachments: &[target(
+                    &self.post.scene,
+                    wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                )],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.shading_pipeline);
+            pass.set_bind_group(0, &self.shading_base, &[]);
+            pass.set_bind_group(1, &self.atmosphere_resources, &[]);
+            pass.draw(0..3, 0..1);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1859,11 +2109,27 @@ impl Renderer {
                 ],
                 ..Default::default()
             });
-            if !lights.is_empty() {
+            if sprite_start > 0 {
                 pass.set_pipeline(&self.lights_pipeline);
                 pass.set_bind_group(0, &self.lights_resources, &[]);
                 pass.set_vertex_buffer(0, self.lights.slice(..));
-                pass.draw(0..6, 0..lights.len() as u32);
+                pass.draw(0..6, 0..sprite_start);
+            }
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Subpixel point sprites"),
+                color_attachments: &[target(
+                    &self.post.sprites,
+                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                )],
+                ..Default::default()
+            });
+            if sprite_start < lights.len() as u32 {
+                pass.set_pipeline(&self.sprites_pipeline);
+                pass.set_bind_group(0, &self.lights_resources, &[]);
+                pass.set_vertex_buffer(0, self.lights.slice(..));
+                pass.draw(0..6, sprite_start..lights.len() as u32);
             }
         }
         {
@@ -1873,7 +2139,7 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.atmosphere_pipeline);
-            pass.set_bind_group(0, &self.resources, &[]);
+            pass.set_bind_group(0, &self.shading_base, &[]);
             pass.set_bind_group(1, &self.atmosphere_resources, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -1905,6 +2171,9 @@ impl Renderer {
             pass.set_pipeline(&self.post.pipeline);
             pass.set_bind_group(0, &self.post.resources, &[]);
             pass.draw(0..3, 0..1);
+            if hud.is_some() {
+                self.hud.draw(&mut pass);
+            }
         }
         self.queue.submit([encoder.finish()]);
     }
@@ -1922,6 +2191,7 @@ pub struct Player {
     pub renderer: Renderer,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    metrics: Metrics,
 }
 
 impl Player {
@@ -1958,6 +2228,7 @@ impl Player {
             renderer,
             surface,
             config,
+            metrics: Metrics::default(),
         })
     }
 
@@ -1983,8 +2254,11 @@ impl Player {
             }
             _ => return,
         };
-        self.renderer
-            .render(&frame.texture.create_view(&Default::default()), false);
+        self.metrics.presented(now);
+        self.renderer.render(
+            &frame.texture.create_view(&Default::default()),
+            Some(&self.metrics),
+        );
         self.renderer.queue.present(frame);
     }
 }

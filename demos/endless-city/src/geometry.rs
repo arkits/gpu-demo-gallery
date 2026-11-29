@@ -2,7 +2,6 @@
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3};
 
 use crate::{Error, assets::Reader};
 
@@ -25,41 +24,16 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    pub fn triangles(&self, subdivisions: u32) -> Vec<Vertex> {
-        let mut vertices =
-            Vec::with_capacity(self.indices.len() * (subdivisions * subdivisions) as usize);
-        for triangle in self.indices.chunks_exact(3) {
-            let [a, b, c] = std::array::from_fn(|i| self.vertices[triangle[i] as usize]);
-            let point = |u: u32, v: u32| {
-                let s = u as f32 / subdivisions as f32;
-                let t = v as f32 / subdivisions as f32;
-                let p = |v0: Vec3, v1: Vec3, v2: Vec3| v0 + (v1 - v0) * s + (v2 - v0) * t;
-                let uv = Vec2::from(a.uv)
-                    + (Vec2::from(b.uv) - Vec2::from(a.uv)) * s
-                    + (Vec2::from(c.uv) - Vec2::from(a.uv)) * t;
-                Vertex {
-                    position: p(a.position.into(), b.position.into(), c.position.into()).to_array(),
-                    normal: p(a.normal.into(), b.normal.into(), c.normal.into()).to_array(),
-                    uv: uv.to_array(),
-                    edge: [0.0; 3],
-                }
-            };
-            for u in 0..subdivisions {
-                for v in 0..subdivisions - u {
-                    let mut push = |tri: [Vertex; 3]| {
-                        vertices.extend(tri.into_iter().enumerate().map(|(i, mut vertex)| {
-                            vertex.edge[i] = 1.0;
-                            vertex
-                        }));
-                    };
-                    push([point(u, v), point(u + 1, v), point(u, v + 1)]);
-                    if u + v + 2 <= subdivisions {
-                        push([point(u + 1, v), point(u + 1, v + 1), point(u, v + 1)]);
-                    }
-                }
-            }
-        }
-        vertices
+    pub fn triangles(&self) -> Vec<Vertex> {
+        self.indices
+            .iter()
+            .enumerate()
+            .map(|(i, &index)| {
+                let mut vertex = self.vertices[index as usize];
+                vertex.edge[i % 3] = 1.0;
+                vertex
+            })
+            .collect()
     }
 }
 

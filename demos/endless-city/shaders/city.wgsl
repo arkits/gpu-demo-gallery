@@ -45,6 +45,7 @@ struct Materials {
     fresnel_reflection: array<vec4<f32>, 4>,
     ambient_mix: array<vec4<f32>, 4>,
     reflect_speckle: array<vec4<f32>, 4>,
+    reflect_ao_size: vec4<f32>,
     sun_diffuse_day: vec4<f32>,
     sun_diffuse_night: vec4<f32>,
     sun_ambient_day: vec4<f32>,
@@ -116,53 +117,15 @@ fn sky_color(dir: vec3<f32>) -> vec3<f32> {
 
 @group(1) @binding(2) var scene_depth: texture_depth_2d;
 @group(1) @binding(3) var light_overlays: texture_2d<f32>;
+@group(1) @binding(4) var world_normals: texture_2d<f32>;
+@group(1) @binding(5) var surfaces: texture_2d<f32>;
+@group(1) @binding(6) var occlusion_map: texture_2d<f32>;
+@group(1) @binding(10) var point_sprites: texture_2d<f32>;
 
 fn world_at(pixel: vec2<f32>, depth_value: f32, size: vec2<f32>) -> vec3<f32> {
     let ndc = pixel / size * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
     let p = frame.inverse_view_proj * vec4(ndc, depth_value, 1.0);
     return p.xyz / p.w;
-}
-
-fn read_depth(pixel: vec2<i32>, max_pixel: vec2<i32>) -> f32 {
-    return textureLoad(scene_depth, clamp(pixel, vec2(0), max_pixel), 0);
-}
-
-fn unit(seed: u32) -> f32 {
-    return f32((seed * 1103515245u + 12345u) >> 8u) / 16777216.0;
-}
-
-fn ambient_occlusion(screen: vec2<f32>, d: f32, size: vec2<f32>, position: vec3<f32>) -> f32 {
-    let pixel = vec2<i32>(screen);
-    let max_pixel = vec2<i32>(size) - vec2(1);
-    let distance = length(position - frame.eye_time.xyz);
-    let dx0 = read_depth(pixel - vec2(1, 0), max_pixel);
-    let dx1 = read_depth(pixel + vec2(1, 0), max_pixel);
-    let dy0 = read_depth(pixel - vec2(0, 1), max_pixel);
-    let dy1 = read_depth(pixel + vec2(0, 1), max_pixel);
-    let sx = select(-1, 1, abs(dx1 - d) <= abs(dx0 - d));
-    let sy = select(-1, 1, abs(dy1 - d) <= abs(dy0 - d));
-    let px = world_at(screen + vec2(f32(sx), 0.0), select(dx0, dx1, sx == 1), size);
-    let py = world_at(screen + vec2(0.0, f32(sy)), select(dy0, dy1, sy == 1), size);
-    let toward_eye = normalize(frame.eye_time.xyz - position);
-    let rn = cross(px - position, py - position);
-    let n = normalize(rn + toward_eye * 0.0000001) * select(-1.0, 1.0, dot(rn, toward_eye) >= 0.0);
-    var occlusion = 0.0;
-    let pixel_radius = clamp(size.y * 2.8 / distance, 2.0, 90.0);
-    let seed = u32(pixel.x & 1) + 2u * u32(pixel.y & 1);
-    for (var i = 0u; i < 12u; i += 1u) {
-        let theta = f32(i) * 2.3999632 + unit(seed + 23u) * 6.2831853;
-        let r = sqrt((f32(i) + 0.55) / 12.0);
-        let delta = vec2(cos(theta), sin(theta)) * r * pixel_radius;
-        let q = clamp(pixel + vec2<i32>(delta), vec2(0), max_pixel);
-        let depth_q = read_depth(q, max_pixel);
-        if depth_q < 0.9999 {
-            let offset = world_at(vec2<f32>(q) + vec2(0.5), depth_q, size) - position;
-            let span = length(offset);
-            let horizon = max(0.0, dot(offset / max(span, 0.001), n) - 0.13);
-            occlusion += horizon * (1.0 - smoothstep(0.35, 10.0, span));
-        }
-    }
-    return clamp(occlusion * 0.19, 0.0, 0.55);
 }
 
 fn atmosphere(world: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
@@ -192,13 +155,8 @@ fn atmosphere(world: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
     return vec4(fog, mix(ground, 1.0, haze));
 }
 
-fn model_position(v: Vertex) -> vec3<f32> {
-    var p = v.position;
-    if v.flags.x >= 0.0 && v.flags.z > 0.0 {
-        let vdisp = textureSampleLevel(displacement, repeat_sampler, v.uv, i32(v.flags.x), 0.0);
-        p += (vdisp.xyz * 2.0 - 1.0) * vdisp.w;
-    }
-    let world = v.origin.xyz + mat3x3(v.basis_x.xyz, v.basis_y.xyz, v.basis_z.xyz) * p;
+fn world_position(v: Vertex) -> vec3<f32> {
+    let world = v.origin.xyz + mat3x3(v.basis_x.xyz, v.basis_y.xyz, v.basis_z.xyz) * v.position;
     let id = i32(v.flags.y) & 255;
     if (id & 224) != 0 && v.flags.w == 0.0 {
         let phase = (world.x - v.block.x + world.z - v.block.y) * 0.0025 + 1.5707963 * f32((id >> 5) - 1);
@@ -209,8 +167,7 @@ fn model_position(v: Vertex) -> vec3<f32> {
     return world;
 }
 
-@vertex
-fn city_vs(v: Vertex) -> Fragment {
+fn fragment_vertex(v: Vertex, world: vec3<f32>) -> Fragment {
     let x = v.basis_x.xyz;
     let y = v.basis_y.xyz;
     let z = v.basis_z.xyz;
@@ -218,7 +175,7 @@ fn city_vs(v: Vertex) -> Fragment {
     let sign = select(-1.0, 1.0, dot(x, nx) >= 0.0);
     let adjoint = mat3x3(nx * sign, cross(z, x) * sign, cross(x, y) * sign);
     var o: Fragment;
-    o.world = model_position(v);
+    o.world = world;
     o.clip = frame.view_proj * vec4(o.world, 1.0);
     o.normal = adjoint * v.normal;
     o.uv = v.uv;
@@ -234,8 +191,79 @@ fn city_vs(v: Vertex) -> Fragment {
 }
 
 @vertex
+fn city_vs(v: Vertex) -> Fragment {
+    return fragment_vertex(v, world_position(v));
+}
+
+@vertex
 fn shadow_vs(v: Vertex) -> @builtin(position) vec4<f32> {
-    return shadow_proj * vec4(model_position(v), 1.0);
+    return shadow_proj * vec4(world_position(v), 1.0);
+}
+
+struct ControlPoint {
+    position_u: vec4<f32>,
+    normal_v: vec4<f32>,
+};
+struct Placement {
+    model: mat4x4<f32>,
+    color: vec4<f32>,
+    flags: vec4<f32>,
+    block: vec4<f32>,
+};
+@group(1) @binding(7) var<storage, read> control_points: array<ControlPoint>;
+@group(1) @binding(8) var<storage, read> tess_instances: array<Placement>;
+@group(1) @binding(9) var<storage, read> tess_jobs: array<vec4<u32>>;
+
+struct DomainVertex {
+    attributes: Vertex,
+    world: vec3<f32>,
+};
+fn domain_vertex(record: vec2<u32>, index: u32) -> DomainVertex {
+    let job = tess_jobs[record.x & 65535u];
+    let instance = tess_instances[job.z];
+    let first = job.x + (record.x >> 16u) * 3u;
+    let a = control_points[first];
+    let b = control_points[first + 1u];
+    let c = control_points[first + 2u];
+    let coord = vec2(record.y & 65535u, record.y >> 16u);
+    var uv = vec2<f32>(coord) / 65536.0;
+    if coord.x == 65535u && coord.y == 0u { uv.x = 1.0; }
+    if coord.y == 65535u && coord.x == 0u { uv.y = 1.0; }
+    let w = 1.0 - uv.x - uv.y;
+
+    var v: Vertex;
+    v.basis_x = instance.model[0];
+    v.basis_y = instance.model[1];
+    v.basis_z = instance.model[2];
+    v.origin = instance.model[3];
+    v.block = instance.block.xy;
+    v.color = instance.color;
+    v.flags = instance.flags;
+    v.uv = vec2(a.position_u.w, a.normal_v.w) * uv.x +
+        vec2(b.position_u.w, b.normal_v.w) * uv.y + vec2(c.position_u.w, c.normal_v.w) * w;
+    v.normal = a.normal_v.xyz * uv.x + b.normal_v.xyz * uv.y + c.normal_v.xyz * w;
+    v.edge = vec3(f32(index % 3u == 0u), f32(index % 3u == 1u), f32(index % 3u == 2u));
+
+    v.position = a.position_u.xyz;
+    let p0 = world_position(v);
+    v.position = b.position_u.xyz;
+    let p1 = world_position(v);
+    v.position = c.position_u.xyz;
+    let p2 = world_position(v);
+    let sample = textureSampleLevel(displacement, repeat_sampler, v.uv, i32(v.flags.x), 0.0);
+    let offset = (instance.model * vec4((sample.xyz * 2.0 - 1.0) * sample.w, 0.0)).xyz;
+    return DomainVertex(v, p0 * uv.x + p1 * uv.y + p2 * w + offset);
+}
+
+@vertex
+fn city_tess_vs(@location(0) record: vec2<u32>, @builtin(vertex_index) index: u32) -> Fragment {
+    let vertex = domain_vertex(record, index);
+    return fragment_vertex(vertex.attributes, vertex.world);
+}
+
+@vertex
+fn shadow_tess_vs(@location(0) record: vec2<u32>, @builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    return shadow_proj * vec4(domain_vertex(record, index).world, 1.0);
 }
 
 fn sun_visibility(world: vec3<f32>) -> f32 {
@@ -275,7 +303,7 @@ fn ground_glow(params: vec4<f32>, y: f32, normal_y: f32, shine: f32) -> f32 {
 }
 
 fn ambient_light(surface: vec4<f32>, n: vec3<f32>, direction: vec3<f32>, height: f32,
-    group: u32, day: f32, grunge_amount: f32) -> vec3<f32> {
+    group: u32, day: f32, grunge_amount: f32, ao: f32) -> vec3<f32> {
     let controls = materials.fresnel_reflection[group];
     let mix_amounts = materials.ambient_mix[group];
     let fresnel_base = 1.0 - clamp(dot(n, -direction), 0.0, 1.0);
@@ -289,7 +317,9 @@ fn ambient_light(surface: vec4<f32>, n: vec3<f32>, direction: vec3<f32>, height:
     let cube_normal = n;
     let diffuse = mix(textureSampleLevel(ambient_night, clamp_sampler, cube_normal, 0.0).rgb,
         textureSampleLevel(ambient_day, clamp_sampler, cube_normal, 0.0).rgb, day);
-    let ambient = diffuse * ambient_color * mix(vec3(1.0), surface.rgb, mix_amounts.x);
+    let ao_ambient = 1.0 - ao * mix_amounts.z;
+    let ao_reflection = 1.0 - ao * materials.reflect_ao_size[group] * mix_amounts.w;
+    let ambient = diffuse * ambient_color * mix(vec3(1.0), surface.rgb, mix_amounts.x) * ao_ambient;
 
     let refl = reflect(direction, n);
     let spec_power = surface.w;
@@ -309,21 +339,21 @@ fn ambient_light(surface: vec4<f32>, n: vec3<f32>, direction: vec3<f32>, height:
         textureSampleLevel(sky_day, clamp_sampler, r, 0.0).rgb, day);
     let reflected = mix(reflection * controls.z, shiny * controls.w, pow(fresnel_base, controls.x));
     let response = clamp(mix(speckle.x, speckle.y, spec_power), 0.0, 1.0);
-    let specular = reflected * reflect_color * response * mix(vec3(1.0), surface.rgb, mix_amounts.y);
+    let specular = reflected * reflect_color * response * mix(vec3(1.0), surface.rgb, mix_amounts.y) * ao_reflection;
     let contrast = materials.contrast[group];
-    return clamp(contrast.x * pow(max(vec3(0.0), (bounce * surface_weight
+    return clamp(contrast.x * pow(max(vec3(0.0), (bounce * surface_weight * ao_ambient
         + grunge_amount * (ambient + specular)) * contrast.z), vec3(contrast.y)), vec3(0.0), vec3(1.0));
 }
 
 fn directional_light(surface: vec4<f32>, n: vec3<f32>, normal_len: f32, direction: vec3<f32>,
-    group: u32, day: f32, grunge_amount: f32, shadow: f32) -> vec3<f32> {
+    group: u32, day: f32, grunge_amount: f32, shadow: f32, ao: f32) -> vec3<f32> {
     let light = normalize(vec3(1.0, -1.0, 1.0));
     let ambient_color = mix(materials.sun_ambient_night.rgb, materials.sun_ambient_day.rgb, day);
-    let ambient = ambient_color * surface.rgb;
+    let ambient = ambient_color * surface.rgb * (1.0 - ao);
     let diffuse_color = mix(materials.sun_diffuse_night.rgb, materials.sun_diffuse_day.rgb, day);
-    let diffuse = diffuse_color * surface.rgb * max(0.0, dot(-light, n));
     let spec = materials.sun_spec[group];
     let controls = materials.sun_controls[group];
+    let diffuse = diffuse_color * surface.rgb * max(0.0, dot(-light, n)) * (1.0 - ao * controls.x);
     let response = clamp(mix(controls.y, controls.z, surface.w), 0.0, 1.0);
     let highlight = pow(max(0.0, dot(reflect(light, n), -direction)), spec.w / (controls.x + 0.2));
     let specular = min(materials.sun_spec_max[group].rgb, spec.rgb * highlight
@@ -337,18 +367,14 @@ fn directional_light(surface: vec4<f32>, n: vec3<f32>, normal_len: f32, directio
 }
 
 struct GBuffer {
-    @location(0) color: vec4<f32>,
-    @location(1) normal: vec4<f32>,
-    @location(2) surface: vec4<f32>,
+    @location(0) normal: vec4<f32>,
+    @location(1) surface: vec4<f32>,
 };
 
 @fragment
 fn city_fs(v: Fragment) -> GBuffer {
     let id = u32((i32(v.flags.y) - 1) & 31);
     let view = v.world - frame.eye_time.xyz;
-    let distance = length(view);
-    let dir = view / max(distance, 0.001);
-    let day = frame.direction_day.w;
     var n = normalize(v.normal);
     var norm_length = 1.0;
     if v.flags.x >= 0.0 {
@@ -367,28 +393,14 @@ fn city_fs(v: Fragment) -> GBuffer {
     } else if v.flags.x >= 0.0 {
         surface = grunge(v, id);
     }
-    let albedo = surface.rgb;
-    let group = id % 4u;
-    let up = 0.48 + 0.52 * clamp(n.y, 0.0, 1.0);
-    let shade = max(dot(n, normalize(vec3(-1.0, 1.0, -1.0))), 0.0);
-    let shadow = sun_visibility(v.world);
-    let grunge_amount = max(materials.grunge_height.y, clamp(v.world.y / materials.grunge_height.x, 0.0, 1.0));
-    var lit = ambient_light(surface, n, dir, v.world.y, group, day, grunge_amount)
-        + directional_light(surface, n, norm_length, dir, group, day, grunge_amount, shadow);
-    let beam = smoothstep(0.9, 0.994, dot(dir, frame.direction_day.xyz));
-    lit += frame.settings.w * beam * albedo * max(0.0, dot(n, -dir)) * 2.5 * exp(-distance / 65.0);
-    let white = frame.settings.y == 2.0 || (frame.settings.y == 1.0 && v.clip.x > frame.settings.x * 0.5);
-    if white {
-        lit = vec3(0.28 + up * 0.15 + shade * shadow * 0.34);
-    }
-    var rgb = lit;
-    let width = max(fwidth(v.edge), vec3(0.001));
-    let bary = smoothstep(vec3(0.0), width * 1.05, v.edge);
+    var coverage = 0.0;
     if frame.settings.z > 0.0 && v.flags.w == 0.0 {
-        rgb = mix(rgb, vec3(0.12, 0.73, 0.90), (1.0 - min(bary.x, min(bary.y, bary.z))) * 0.76);
+        let width = max(fwidth(v.edge), vec3(0.001));
+        let bary = smoothstep(vec3(0.0), width * 1.05, v.edge);
+        coverage = 1.0 - min(bary.x, min(bary.y, bary.z));
     }
-    let valid = (v.flags.w != 1.0 && !white);
-    return GBuffer(vec4(rgb, 1.0), vec4(n, f32(valid)), surface);
+    let tag = select(f32(id + 1u), 33.0, v.flags.w == 1.0);
+    return GBuffer(vec4(n * max(norm_length, 0.001), tag + coverage * 0.5), surface);
 }
 
 struct Screen {
@@ -401,20 +413,53 @@ fn sky_vs(@builtin(vertex_index) vertex: u32) -> Screen {
     return Screen(vec4(p, 1.0, 1.0), p);
 }
 @fragment
+fn shade_fs(v: Screen) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(scene_depth));
+    let pixel = vec2<i32>(v.pos.xy);
+    let depth = textureLoad(scene_depth, pixel, 0);
+    if depth == 1.0 { return vec4(0.0); }
+    let packed = textureLoad(world_normals, pixel, 0);
+    let tag = u32(floor(packed.w));
+    let wire = fract(packed.w) * 1.52;
+    let surface = textureLoad(surfaces, pixel, 0);
+    let normal_len = min(length(packed.xyz), 1.0);
+    let n = normalize(packed.xyz);
+    let world = world_at(v.pos.xy, depth, size);
+    let view = world - frame.eye_time.xyz;
+    let distance = max(length(view), 0.001);
+    let dir = view / distance;
+    let day = frame.direction_day.w;
+    let white = frame.settings.y == 2.0 || (frame.settings.y == 1.0 && v.pos.x > size.x * 0.5);
+    let ao = textureSampleLevel(occlusion_map, clamp_sampler, v.pos.xy / size - 0.5 / vec2<f32>(textureDimensions(occlusion_map)), 0.0).r;
+    let shadow = sun_visibility(world);
+    var lit = vec3(0.0);
+    if white {
+        let up = 0.48 + 0.52 * clamp(n.y, 0.0, 1.0);
+        let shade = max(dot(n, normalize(vec3(-1.0, 1.0, -1.0))), 0.0);
+        lit = vec3(0.28 + up * 0.15 + shade * shadow * 0.34) * (1.0 - ao * 0.472119);
+    } else if tag > 0u && tag != 33u {
+        let group = (tag - 1u) % 4u;
+        let grunge_amount = max(materials.grunge_height.y, clamp(world.y / materials.grunge_height.x, 0.0, 1.0));
+        lit = ambient_light(surface, n, dir, world.y, group, day, grunge_amount, ao)
+            + directional_light(surface, n, normal_len, dir, group, day, grunge_amount, shadow, ao);
+        let beam = smoothstep(0.9, 0.994, dot(dir, frame.direction_day.xyz));
+        lit += frame.settings.w * beam * surface.rgb * max(0.0, dot(n, -dir)) * 2.5 * exp(-distance / 65.0);
+    }
+    return vec4(mix(lit, vec3(0.12, 0.73, 0.90), wire), 1.0);
+}
+
+@fragment
 fn atmosphere_fs(v: Screen) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(scene_depth));
     let pixel = vec2<i32>(v.pos.xy);
     let depth = textureLoad(scene_depth, pixel, 0);
-    let overlay = textureLoad(light_overlays, pixel, 0).rgb;
+    let overlay = textureLoad(light_overlays, pixel, 0).rgb
+        + textureSampleLevel(point_sprites, clamp_sampler, v.pos.xy / size, 0.0).rgb;
     let world = world_at(v.pos.xy, depth, size);
     let dir = normalize(world - frame.eye_time.xyz);
     if depth == 1.0 { return vec4(sky_color(dir) + overlay, 1.0); }
     let fog = atmosphere(world, dir);
-    var ao = 0.0;
-    if frame.settings.y == 0.0 || (frame.settings.y == 1.0 && v.pos.x <= frame.settings.x * 0.5) {
-        ao = ambient_occlusion(v.pos.xy, depth, size, world);
-    }
-    return vec4(fog.rgb * fog.a + overlay, mix(fog.a, 1.0, ao));
+    return vec4(fog.rgb * fog.a + overlay, fog.a);
 }
 
 @fragment

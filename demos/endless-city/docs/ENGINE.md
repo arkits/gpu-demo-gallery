@@ -2,13 +2,17 @@
 
 Endless City assembles towers, floating machinery, and neighborhoods by evaluating productions from the shipped L-system. Text NMA supplies the rules, meshes referenced by each shape, and attachment points. The binary NMB streams include 107 part vertex sets and six background sets. Their filenames end in `.gz`, but the extracted payloads start with an NVScene header. The content preparation script extracts selected NPK members, resolves their original archive compression, and prepares GPU textures. The normal and vector-displacement sets have 92 layers each. Their DDS payloads carry authored BC1 and BC3 mip chains, respectively. The browser can begin rendering from the 256-pixel mip tails and then upload the larger levels. The installer’s TGA row order and cube face transforms are reproduced during content preparation.
 
-`city.rs` implements the grammar’s transform and material stack, branching, random choices, box and rotation placement, and shape attachments. It seeds each streamed district by coordinate so that revisiting a district regenerates the same city. The renderer keeps a five-by-five district window and chooses a subdivision density based on the projected size of each part. The vertex shader applies the original object-space displacement vector and the floater motion. The material pass uses the original atlas, speckle texture and sliders, plus the day and dusk sky, diffuse and reflection cubemaps. The G-buffer stores surface color, specular response, normals and depth. The local light passes use the original point and spot light parameters, including cone animation and the three-dimensional beam noise texture. Fog composites over surface illumination, then the renderer adds the light sprites and beams. The postprocess uses the original FXAA filter, distance blur, vignette and grain overlay.
+The grammar evaluator uses the original per-district seed offsets, branch-local random state, placement order, transform stack, material defaults, and shape transforms. The renderer fills the original five-by-five district window at startup and streams new districts as the camera moves.
 
-Both players use the original soundtrack and proximity-weighted car and building ambience. They share the navigation and render controls. The browser host provides its own controls and audio activation.
+The tessellation compute shader calculates the original screen-space edge factors, applies the authored factor for each shape, and partitions triangles using Direct3D fractional-odd spacing. The vertex shader applies the original object-space displacement and floater animation. Bounded batches keep the generated vertices within the storage buffer limits on native and WebGPU. A batch that would exceed the limit uses a reduced factor.
+
+The G-buffer stores material response, normals, and depth. Ambient occlusion uses 16 rays per half-resolution pixel from the authored kernel and two depth-aware blur passes. The deferred shaders apply the original material sliders, atlas, speckle texture, sky cubemaps, local light parameters, and beam noise texture. Point lights test sphere depth against the scene, and point sprites use four depth samples for partial occlusion before compositing. The postprocess applies FXAA, distance blur, vignette, and grain.
+
+Both players share the navigation, soundtrack, and proximity-weighted car and building ambience. The corner display reports frame cadence, mean frame time, submitted scene triangles including generated tessellation, and active light entries. Scene triangle counts exclude shadow, lighting, and postprocessing passes.
 
 ## REA evidence
 
-Analysis used REA 6.10.1 with Ghidra 12.2. The official package exposes the `rea` executable through `npx -y rea-agents@6.10.1`. Use the extracted 32-bit player for the addresses below.
+Analysis used REA 6.10.1 with Ghidra 12.2. The official package exposes the `rea` executable through `npx -y rea-agents@6.10.1`. The table uses addresses from the extracted 32-bit player unless marked as x64.
 
 ```sh
 npx -y rea-agents@6.10.1 analyze /path/to/bin/EndlessCity.exe --provider ghidra
@@ -19,7 +23,9 @@ npx -y rea-agents@6.10.1 decompile-all /path/to/bin/EndlessCity.exe --provider g
 | --- | --- |
 | `0x63f68a`, `0x63bab0`, `0x682980` | NPK member decoding before zlib inflation |
 | `0x6442b0`, `0x51e910`, `0x645430`, `0x4df1c0` | TGA row order, cube cross slicing, and Direct3D face order |
-| `0x6397c0`, `0x6397f0`, `0x6de930` | Random state, bounded selection, and branch seed mixing |
+| `0x6397c0`, `0x6397f0`, `0x6de930`, `0x45f9e0` | Random state, bounded selection, branch seed mixing, and branch restoration |
+| `0x6fd640`, `0x140002f30` (x64) | District generation and the placement grid |
+| `0x14036cac0`, `0x14037bf90` (x64) | Emitted instance matrices and local shape transforms |
 | `0x6e5360`, `0x6de890`, `0x6e5f10` | Production depth, local evaluation limits, and level-aware rules |
 | `0x6e6460`, `0x6e9700`, `0x6df720` | Box and rotation placement, and attachment transforms |
 | `0x703b10` | Music and traffic sound loading |
@@ -27,4 +33,6 @@ npx -y rea-agents@6.10.1 decompile-all /path/to/bin/EndlessCity.exe --provider g
 
 ## Parity status
 
-The original ran under CrossOver after a local compatibility adjustment to its adapter check and a CUDA import shim. The live frame and the supplied HLSL and slider files serve as comparison references for materials, fog, lighting and navigation. Frame-for-frame parity is still incomplete. The district seed mapping and parts of the grammar evaluation change the block layout, and portable mesh subdivision changes silhouettes compared with Direct3D’s per-edge tessellation. Ambient occlusion, visibility and occlusion of local lights, and compositing around transparent and multisampled edges still differ. The port also has unfinished collision-aware flight, traffic flocking, motion blur, and stereo output.
+The original ran under CrossOver after a local compatibility adjustment to its adapter check and a CUDA import shim. The startup camera pose and all 40,555 traced grammar operations, random states, and material IDs in district (0, 0) match the original. Captured frames still differ in some instance transforms, rasterization and multisampled edges, and light and shadow coverage. Collision-aware flight, traffic flocking, motion blur, and stereo output are also incomplete.
+
+[Microsoft tessellation stages](https://learn.microsoft.com/en-us/windows/win32/direct3d11/direct3d-11-advanced-stages-tessellation) · [Microsoft reference tessellator in Mesa](https://chromium.googlesource.com/chromiumos/third_party/mesa/+/a11d1bd247df18057ecb9945e01bf39ff85d8d9d/src/gallium/auxiliary/tessellator/tessellator.cpp) · [Tessellator license](TESSELLATOR-LICENSE.txt)

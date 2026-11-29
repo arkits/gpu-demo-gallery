@@ -181,6 +181,28 @@ struct LocalLight {
 };
 
 @fragment
+fn sprite_fs(v: Sprite) -> @location(0) vec4<f32> {
+    let size = vec2<i32>(textureDimensions(depth));
+    let half_width = f32((size.x + 1) / 2);
+    if camera.settings.y == 2.0 || (camera.settings.y == 1.0 && v.clip.x > half_width * 0.5) {
+        discard;
+    }
+    let projected = camera.view_proj * vec4(v.position.xyz, 1.0);
+    let base = vec2<i32>(v.clip.xy) * 2;
+    var cover = 0.0;
+    for (var i = 0u; i < 4u; i += 1u) {
+        let q = min(base + vec2(i32(i & 1u), i32(i >> 1u)), size - vec2(1));
+        let z = textureLoad(depth, q, 0);
+        let eye_z = 10000.0 / (10000.0 - z * 9999.0);
+        cover += clamp((eye_z - projected.w) * v.volume.z, 0.0, 1.0);
+    }
+    let dot_shape = pow(max(0.0, 1.0 - length(v.uv)), v.volume.y);
+    let strength = v.sprite.x * (v.sprite.z + dot_shape) * cover * 0.25;
+    if strength < 1.0 / v.sprite.w { discard; }
+    return vec4(v.color.rgb * strength, 0.0);
+}
+
+@fragment
 fn light_fs(v: Sprite) -> LocalLight {
     if camera.settings.y == 2.0 || (camera.settings.y == 1.0 && v.clip.x > camera.settings.x * 0.5) {
         discard;
@@ -189,37 +211,38 @@ fn light_fs(v: Sprite) -> LocalLight {
     let pixel = vec2<i32>(v.clip.xy);
     let scene_depth = textureLoad(depth, pixel, 0);
     let world = world_at(v.clip.xy, scene_depth, size);
-    let normal = textureLoad(normal_buffer, pixel, 0);
+    let packed = textureLoad(normal_buffer, pixel, 0);
+    let hit_geometry = packed.w >= 1.0 && packed.w < 33.0;
+    let normal = normalize(packed.xyz);
     let surface = textureLoad(material_buffer, pixel, 0);
     if v.axis.w > 0.0 {
         let ray = normalize(world_at(v.clip.xy, 0.5, size) - camera.eye_time.xyz);
-        let scene_distance = select(10000.0, distance(world, camera.eye_time.xyz), normal.w > 0.5);
+        let scene_distance = select(10000.0, distance(world, camera.eye_time.xyz), hit_geometry);
         let volume = spotlight_volume(v, ray, scene_distance);
         var surface_light = vec3(0.0);
-        if normal.w > 0.5 { surface_light = spotlight_surface(v, world, normal.xyz, surface); }
+        if hit_geometry { surface_light = spotlight_surface(v, world, normal, surface); }
         return LocalLight(vec4(surface_light, 0.0), vec4(volume, 0.0));
     }
     let lamp = v.position.xyz;
     let projected = camera.view_proj * vec4(lamp, 1.0);
     let center = (projected.xy / projected.w * vec2(0.5, -0.5) + vec2(0.5)) * size;
-    let screen_dist = length(v.clip.xy - center);
-    let eye_depth = dot(world - camera.eye_time.xyz, camera.direction_day.xyz);
-    let haze = clamp(pow(max(0.0, projected.w - 75.0) / camera.fog.x, camera.fog.y), 0.0, 1.0);
-    if v.position.w == 0.0 {
-        let cover = clamp((eye_depth - projected.w) * v.volume.z, 0.0, 1.0);
-        let dot_shape = pow(max(0.0, 1.0 - length(v.uv)), v.volume.y);
-        let strength = v.sprite.x * (v.sprite.z + dot_shape) * cover;
-        if strength < 1.0 / v.sprite.w { discard; }
-        return LocalLight(vec4(0.0), vec4(v.color.rgb * strength * (1.0 - haze), 0.0));
-    }
-
-    if normal.w < 0.5 { discard; }
+    let screen_dist = length((v.clip.xy - center) / size * vec2(1.778, 1.0) * size.y);
+    if !hit_geometry { discard; }
+    let camera_to_light = lamp - camera.eye_time.xyz;
+    let camera_to_surface = world - camera.eye_time.xyz;
+    let ray = normalize(camera_to_surface);
+    let center_t = dot(ray, camera_to_light);
+    let radius = v.position.w / max(v.volume.w, 0.0001);
+    let discriminant = radius * radius - dot(camera_to_light, camera_to_light) + center_t * center_t;
+    if discriminant <= 0.0 { discard; }
+    let back_depth = dot(ray * (center_t + sqrt(discriminant)), camera.direction_day.xyz);
+    let surface_depth = dot(camera_to_surface, camera.direction_day.xyz);
+    if surface_depth < back_depth - v.position.w * 2.0 { discard; }
     let diff = lamp - world;
     let distance = length(diff);
-    if distance > v.position.w * 2.0 { discard; }
     let l = diff / max(0.0001, distance);
     let falloff = v.attenuation;
-    let atten = max(0.0, dot(l, normal.xyz))
+    let atten = max(0.0, dot(l, normal))
         / max(0.001, falloff.w + falloff.y * pow(distance / v.color.w, falloff.x));
     let fade = v.volume.w;
     let fuzzy = pow(max(0.0, 1.0 - screen_dist / 5.0), 4.0) * fade;
@@ -228,7 +251,7 @@ fn light_fs(v: Sprite) -> LocalLight {
     let albedo = surface.rgb;
     let view = normalize(camera.eye_time.xyz - world);
     let spec_color = mix(v.color.rgb, albedo, 0.75) * 4.0;
-    let spec = spec_color * atten * pow(max(0.0, dot(reflect(l, normal.xyz), view)), 20.0) * spec_power;
+    let spec = spec_color * atten * pow(max(0.0, dot(reflect(l, normal), view)), 20.0) * spec_power;
     let diffuse = v.color.rgb * albedo * atten * mix(spec_power, 1.0, 0.15);
     let fuzzy_color = v.color.rgb * albedo * fuzzy;
     return LocalLight(vec4(mix(fuzzy_color * 0.3, diffuse, fade * 0.8) + mix(fuzzy_color, spec, fade), 0.0), vec4(0.0));

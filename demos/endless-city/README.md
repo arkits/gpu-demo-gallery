@@ -37,10 +37,11 @@ python3 -m http.server --directory dist 8080
 | 6 | Wireframe |
 | 7 / 9 | Tessellation off / on |
 | H / J | Headlight / daylight |
+| P | Show or hide FPS, frame time, scene triangles, and active lights |
 | 0 | Reset rendering modes |
 | M / F11 | Native sound and fullscreen |
 
-Run `scripts/dev.sh shot 0` to save a reproducible native frame. Pass `--keys 2,6` to the executable’s `--shot` mode to capture split shading and wireframe. The browser requires a click to start audio.
+Run `scripts/dev.sh shot 0` to save a reproducible native frame without the performance overlay. Pass `--keys 2,6` to the executable’s `--shot` mode to capture split shading and wireframe. The browser requires a click to start audio.
 
 ```sh
 scripts/dev.sh check

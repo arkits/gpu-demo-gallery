@@ -250,7 +250,7 @@ fn capture(assets: Assets, out: &Path, seconds: f32, keys: &str) -> Result<(), E
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    renderer.render(&target.create_view(&Default::default()), true);
+    renderer.render(&target.create_view(&Default::default()), None);
     let row = (w * 4).next_multiple_of(256);
     let readback = renderer.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Image readback"),
