@@ -100,8 +100,9 @@
     async once(path) {
       const buffer = await (this.shots[path] ??= this.decode(path));
       if (!buffer) return;
+      // addEmitter.wav, the only one-shot, plays at half volume.
       const node = new AudioBufferSourceNode(this.context, { buffer });
-      node.connect(this.volume);
+      node.connect(new GainNode(this.context, { gain: 0.5 })).connect(this.volume);
       node.start();
     },
     mute() {

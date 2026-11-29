@@ -32,7 +32,6 @@ pub enum Event {
     Sliders,
     Wireframe,
     LightAnimation,
-    ResetBugs,
     Sound(&'static str),
 }
 
@@ -92,7 +91,14 @@ pub struct State {
     pub help: f32,
     pub about: f32,
     pub bug_cam: bool,
+    /// The look-at when the bug camera took over (demo+0x158).
+    pub bug_look: Vec3,
+    /// Frames until a preset's bug camera starts (demo+0x2b30); -1 none.
+    pub bug_cam_in: i32,
     pub bugs_on: bool,
+    pub planes: bool,
+    /// The flock starts over at its next update (demo+0x2b29).
+    pub flock_reset: bool,
     pub events: Vec<Event>,
     /// Never start the autopilot (tests).
     pub manual: bool,
@@ -148,7 +154,11 @@ impl State {
             help: 0.0,
             about: 0.0,
             bug_cam: false,
+            bug_look: Vec3::ZERO,
+            bug_cam_in: -1,
             bugs_on: true,
+            planes: false,
+            flock_reset: true,
             events: Vec::new(),
             manual: false,
         }
@@ -223,10 +233,13 @@ impl State {
 
     /// 0x429ef0: the bug-tracking camera.
     pub fn set_bug_cam(&mut self, on: bool, immediate: bool) {
-        if on == self.bug_cam {
+        if !self.bugs_on || on == self.bug_cam {
             return;
         }
         self.bug_cam = on;
+        if on {
+            self.bug_look = self.camera.look_at;
+        }
         self.autopilot_off(true);
         if !on {
             self.fov_target = FOV;
@@ -572,13 +585,11 @@ impl State {
                 let on = !self.bug_cam;
                 self.set_bug_cam(on, false);
             }
+            // The flock drawn as paper planes (0x4298a0 with demo+0x2b35).
+            'P' => self.planes = !self.planes,
+            'b' => self.bugs_on = !self.bugs_on,
             's' => self.events.push(Event::Sliders),
             'W' | 'w' => self.events.push(Event::Wireframe),
-            'P' => {
-                self.bugs_on = !self.bugs_on;
-                self.events.push(Event::ResetBugs);
-            }
-            'b' => self.events.push(Event::ResetBugs),
             'p' => self.panic(),
             _ => {}
         }
@@ -587,6 +598,8 @@ impl State {
     /// 'p': back to the starting view at the current height.
     fn panic(&mut self) {
         self.autopilot_off(true);
+        self.bugs_on = true;
+        self.flock_reset = true;
         let y = self.camera.look_at.y;
         let y = if (-30000.0..=30000.0).contains(&y) {
             y

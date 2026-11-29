@@ -193,7 +193,8 @@ impl Sound {
             return eprintln!("cannot play {name}");
         };
         let player = rodio::Player::connect_new(self.device.mixer());
-        player.set_volume(if self.muted { 0.0 } else { 1.0 });
+        // addEmitter.wav, the only one-shot, plays at half volume (0x45afa0).
+        player.set_volume(if self.muted { 0.0 } else { 0.5 });
         player.append(buffer);
         player.detach();
     }

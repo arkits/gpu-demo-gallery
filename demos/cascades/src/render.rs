@@ -159,6 +159,7 @@ pub struct Renderer {
     pub diffuse_cube: wgpu::Texture,
     pub spec_cube: wgpu::Texture,
     pub spec_view: wgpu::TextureView,
+    pub diffuse_view: wgpu::TextureView,
     sky_pipe: wgpu::RenderPipeline,
     sky_bg: wgpu::BindGroup,
     cube_pipes: [wgpu::RenderPipeline; 2],
@@ -682,8 +683,10 @@ impl Renderer {
             }],
         });
         let spec_view = cube_view(&spec_cube);
+        let diffuse_view = cube_view(&diffuse_cube);
         Ok(Self {
             spec_view,
+            diffuse_view,
             ov_bg0,
             zfirst_bg,
             sliders_buf,
@@ -865,6 +868,8 @@ impl Renderer {
         s: &Samplers,
         rock: &Rock,
         water: Option<&crate::water::Water>,
+        bugs: Option<&crate::bugs::Bugs>,
+        planes: Option<&crate::bugs::Bugs>,
         enc: &mut wgpu::CommandEncoder,
         out: &wgpu::TextureView,
         size: (u32, u32),
@@ -999,6 +1004,10 @@ impl Renderer {
                     p.draw_indirect(args, 0);
                 }
             }
+            // drawBugsPass, after the rock (FlockUpdatePass ran before).
+            if let Some(b) = bugs {
+                b.draw(&mut p);
+            }
         }
         // ClearRainbowPass and ParticleWaterDrawPass (colour and rainbow map),
         // resolving both: the original's samplers read the multisampled targets
@@ -1043,6 +1052,9 @@ impl Renderer {
             });
             if let Some(w) = water {
                 w.draw(&mut p);
+            }
+            if let Some(b) = planes {
+                b.draw_planes(&mut p);
             }
         }
         let pass = |enc: &mut wgpu::CommandEncoder,

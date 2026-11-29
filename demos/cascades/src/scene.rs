@@ -19,6 +19,8 @@ pub fn maya(rotation: [f32; 3], scale: [f32; 3], translation: [f32; 3]) -> Mat4 
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub seeds: [u32; 64],
+    /// 0x41df10's 8192 random doubles from the seeds (demo+0x2ce8).
+    pub table: Vec<f64>,
     /// blobNoiseCoordXform1..3: translations (presets' MTX); the rotations are
     /// rock.nma's.
     pub blob_trans: [[f32; 3]; 3],
@@ -40,6 +42,7 @@ impl Scene {
     pub fn from_preset(p: &Preset, grid: u32) -> Self {
         Self {
             seeds: p.seeds,
+            table: Vec::new(),
             blob_trans: p.blob_rot,
             bkg_rot: p.bkg_rot,
             bkg_trans: p.bkg_trans,

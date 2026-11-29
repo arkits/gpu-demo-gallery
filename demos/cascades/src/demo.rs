@@ -5,9 +5,12 @@ use glam::Vec3;
 
 use crate::Error;
 use crate::args::Args;
+use crate::bugs::Bugs;
 use crate::data::Files;
+use crate::fly::{self, Driver, Rig};
 use crate::gpu::{Gpu, Samplers};
 use crate::image;
+use crate::listen::{Listen, fmod_volume};
 use crate::nma::{self, Node};
 use crate::preset::Preset;
 use crate::render::{FrameIn, Lichens, Overlay, OverlayKind, Renderer, Sliders};
@@ -30,6 +33,11 @@ pub struct Demo {
     rock: Rock,
     renderer: Renderer,
     water: Water,
+    bugs: Bugs,
+    fly: Driver,
+    listen: Listen,
+    /// demo+0x12fe8: how loud the water was last frame.
+    water_level: f32,
     /// When each waterfall began (demo+0x25a8), animated seconds.
     emitters: Vec<f64>,
     start_xz: [f32; 2],
@@ -181,6 +189,26 @@ impl Demo {
             crate::render::SAMPLES,
             wet,
         )?;
+        let nma_file = |n: &str| -> Result<Node, Error> { nma::read_text(files.get(n)?) };
+        let fly_nma = nma_file("models/fly.nma")?;
+        let bugs = Bugs::new(
+            gpu,
+            &samplers,
+            &nma_file("models/flock.nma")?,
+            &fly_nma,
+            &nma_file("models/geo_fly.nma")?,
+            &rock.cb,
+            &rock.field_view,
+            [&renderer.diffuse_view, &renderer.spec_view],
+            [
+                tex("textures/df_body_color.tga")?,
+                tex("textures/df_body_norm.tga")?,
+                tex("textures/df_limb_color.tga")?,
+                tex("textures/df_limb_norm.tga")?,
+            ],
+        )?;
+        let fly = Driver::new(Rig::new(&fly_nma)?);
+        let listen = Listen::new(gpu, &rock.cb, water.particles());
         let presets = files.presets();
         let first = presets.first().ok_or("no presets")?.clone();
         let p = Preset::read(files.get(&first)?)?;
@@ -196,6 +224,10 @@ impl Demo {
             rock,
             renderer,
             water,
+            bugs,
+            fly,
+            listen,
+            water_level: 0.0,
             emitters: Vec::new(),
             start_xz: [1.0, 1.0],
             water_clear: true,
@@ -233,12 +265,14 @@ impl Demo {
     /// A line for tests: time, frame, autopilot and waterfalls.
     pub fn report(&self) -> String {
         format!(
-            "t {:.2} frame {} auto {} emitters {} help {:.2}",
+            "t {:.2} frame {} auto {} emitters {} help {:.2} bugs {} sound {:.2?}",
             self.st.anim,
             self.st.frame,
             u8::from(self.st.auto),
             self.emitters.len(),
-            self.st.help
+            self.st.help,
+            self.bugs.drawn,
+            self.levels,
         )
     }
 
@@ -261,7 +295,7 @@ impl Demo {
             let q = self.entropy16();
             *s = rng::scramble(q & 0x7fff ^ (q >> 15) & 0x7fff);
         }
-        let _ = rng::table(&seeds, &mut self.st.rand);
+        self.scene.table = rng::table(&seeds, &mut self.st.rand);
         self.scene.blob_trans = random::blob_translations(&mut self.st.rand);
         let (rot, trans) = random::bkg_xforms(&mut self.st.rand);
         self.scene.bkg_rot = rot;
@@ -331,6 +365,11 @@ impl Demo {
         let p = Preset::read(files.get(name)?)?;
         let grid = self.slices.grid as u32;
         self.scene = Scene::from_preset(&p, grid);
+        self.scene.table = rng::table(&self.scene.seeds, &mut self.st.rand);
+        // 0x427e10: the bug camera stops, and starts again two frames on if
+        // the preset was saved with it.
+        self.st.bug_cam_in = -1;
+        self.st.set_bug_cam(false, true);
         if !p.emitters.is_empty() {
             let seed = self.st.rand.next() as f32 / 32767.0;
             let t = self.st.anim as f32;
@@ -513,8 +552,17 @@ impl Demo {
         self.rock.build(gpu, enc, &work);
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         self.aspect = aspect;
+        self.listen.read(gpu);
+        self.bugs_frame(gpu);
         let win = self.water_frame(aspect);
         self.water.step(gpu, enc, &win);
+        self.listen.tally(enc, self.water.cur());
+        if self.st.bugs_on {
+            if std::mem::take(&mut self.st.flock_reset) {
+                self.bugs.reset();
+            }
+            self.bugs.update(gpu, enc);
+        }
         let (bump, disp) = self.scene.bump_disp(&self.args);
         let eye = self.st.camera.eye();
         let overlays = self.overlays(size);
@@ -540,11 +588,14 @@ impl Demo {
             rainbow_dir: [0.0, 1.0, 0.0],
             overlays: &overlays,
         };
+        let bugs = self.st.bugs_on && !self.st.planes;
         self.renderer.frame(
             gpu,
             &self.samplers,
             &self.rock,
             Some(&self.water),
+            bugs.then_some(&self.bugs),
+            (self.st.bugs_on && self.st.planes).then_some(&self.bugs),
             enc,
             out,
             size,
@@ -622,6 +673,81 @@ impl Demo {
         self.st.key(k);
     }
 
+    /// 0x417e30: the flock's constants each frame, and with the bugs on, the
+    /// dragonflies' matrices from the flock as last read back.
+    fn bugs_frame(&mut self, gpu: &Gpu) {
+        self.bugs.read(gpu);
+        if self.st.bug_cam_in >= 0 {
+            self.st.bug_cam_in -= 1;
+        }
+        if self.st.bug_cam_in == 0 {
+            self.st.set_bug_cam(true, true);
+        }
+        let t = self.st.anim;
+        let cam = &self.st.camera;
+        let look = if self.st.bug_cam {
+            self.st.bug_look
+        } else {
+            cam.look_at
+        };
+        let goals = fly::goals(t, cam.look_at.y);
+        let cb = &mut self.bugs.cb;
+        cb.look = [
+            look.x,
+            look.y,
+            look.z,
+            if self.st.bug_cam { 1.0 } else { 0.0 },
+        ];
+        cb.long_term_goal1 = goals[0].extend(0.0).to_array();
+        cb.long_term_goal2 = goals[1].extend(0.0).to_array();
+        cb.random_seed = self.st.rand.next() as f32 / 32767.0;
+        cb.time = [t as f32, self.st.real as f32, self.st.adt as f32, 0.0];
+        if !self.st.bugs_on {
+            return;
+        }
+        let vp = cam.proj(self.aspect) * cam.view();
+        let view = fly::View {
+            eye: cam.eye(),
+            back: cam.rotation().transform_vector3(Vec3::Z),
+            planes: fly::planes(vp),
+        };
+        let aspect = self.aspect;
+        let camera = &mut self.st.camera;
+        let mut set_cam = |at: Vec3, yaw: f32, pitch: f32| {
+            camera.look_at = at;
+            camera.yaw = yaw;
+            camera.pitch = pitch;
+            camera.spin = [0.0; 2];
+            fly::planes(camera.proj(aspect) * camera.view())
+        };
+        let f = self.fly.frame(
+            t,
+            &self.scene.table,
+            &self.bugs.particles,
+            &view,
+            self.st.bug_cam,
+            &mut set_cam,
+        );
+        let c = &self.st.camera;
+        let vp = c.proj(self.aspect) * c.view();
+        let opacity = if self.st.freeze || self.st.slow {
+            1.0
+        } else {
+            0.6
+        };
+        self.bugs.set(gpu, &f, vp, c.eye(), opacity);
+        // The insects hush when the water is loud (last frame's level).
+        let w = f64::from(self.water_level);
+        let b = f64::from(self.st.brightness);
+        let level = |sum: f32, div: f64, hush: f64, gain: f64| {
+            let v = ((f64::from(sum) / div) as f32).clamp(0.0, 1.0);
+            fmod_volume(((1.0 - w * hush) * gain * f64::from(v) * b) as f32)
+        };
+        self.levels[2] = level(f.buzz[0], 50.0, 0.6200000047683716, 0.699999988079071);
+        self.levels[3] = level(f.buzz[1], 9.0, 0.550000011920929, 0.699999988079071);
+        self.levels[4] = level(f.buzz[2], 2.5, 0.15000000596046448, 0.8500000238418579);
+    }
+
     /// 0x415c40 and 0x4157f0: waterfalls expire after EmitterLifetime; more
     /// of them share the emission; the autopilot starts one now and then.
     fn water_frame(&mut self, aspect: f32) -> WaterIn {
@@ -646,6 +772,17 @@ impl Demo {
                 self.start_xz = [v[0] / l * 2.0, v[1] / l * 2.0];
                 self.emitters.push(now);
             }
+        }
+        let heard = self.listen.frame(
+            now,
+            self.st.camera.eye(),
+            &self.slices.slots.iter().map(|s| s.ypos).collect::<Vec<_>>(),
+            self.slices.height,
+        );
+        self.water_level = heard.water;
+        for k in 0..2 {
+            self.levels[k] =
+                fmod_volume((f64::from(heard.volumes[k]) * f64::from(self.st.brightness)) as f32);
         }
         let click = self.click.take();
         if click.is_some() {

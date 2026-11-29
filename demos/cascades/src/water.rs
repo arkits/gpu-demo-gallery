@@ -658,6 +658,18 @@ impl Water {
     }
 
     /// ParticleWaterDrawPass, inside the scene's render pass (colour, rainbow).
+    /// Both particle buffers with their counts, and which holds the latest.
+    pub fn particles(&self) -> [(&wgpu::Buffer, &wgpu::Buffer); 2] {
+        [
+            (&self.parts[0], &self.counts_buf[0]),
+            (&self.parts[1], &self.counts_buf[1]),
+        ]
+    }
+
+    pub fn cur(&self) -> usize {
+        self.cur
+    }
+
     pub fn draw<'a>(&'a self, p: &mut wgpu::RenderPass<'a>) {
         let k = self.cur;
         p.set_pipeline(&self.sprite);

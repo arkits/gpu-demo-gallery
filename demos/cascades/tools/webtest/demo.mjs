@@ -4,6 +4,7 @@ export async function actions({ page, check, report, shot }) {
   check(/^t [\d.]+ frame \d+ auto 1/.test(r), `begins on autopilot: ${r}`);
   await page.waitForTimeout(3000);
   await shot("autopilot");
+  check(/bugs [1-9]/.test(await report()), `dragonflies drawn: ${await report()}`);
   await page.keyboard.press("h");
   await page.waitForTimeout(400);
   check(/help 1[01]\./.test(await report()), `help shows: ${await report()}`);

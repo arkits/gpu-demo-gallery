@@ -15,9 +15,12 @@ pub mod rng;
 
 pub type Error = Box<dyn std::error::Error>;
 pub mod args;
+pub mod bugs;
 pub mod camera;
 pub mod demo;
+pub mod fly;
 pub mod gpu;
+pub mod listen;
 mod player;
 pub mod random;
 pub mod render;

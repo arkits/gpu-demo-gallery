@@ -51,7 +51,21 @@ fn main() -> Result<(), Error> {
         view_formats: &[],
     });
     let view = target.create_view(&Default::default());
+    // KEYS=c@100,f@300: press a key at a frame.
+    let keys: Vec<(String, u32)> = std::env::var("KEYS")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|k| {
+            k.split_once('@')
+                .map(|(a, b)| (a.to_string(), b.parse().unwrap_or(0)))
+        })
+        .collect();
     for i in 0..frames {
+        for (k, at) in &keys {
+            if *at == i {
+                demo.key(k);
+            }
+        }
         if i > 0 {
             demo.step(&files, f64::from(i) / 60.0)?;
         }
@@ -60,6 +74,7 @@ fn main() -> Result<(), Error> {
         gpu.queue.submit([enc.finish()]);
         gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
     }
+    eprintln!("{}", demo.report());
     let row = (w * 4).next_multiple_of(256);
     let buf = gpu.buffer("readback", u64::from(row * h), wgpu::BufferUsages::MAP_READ);
     let mut enc = gpu.device.create_command_encoder(&Default::default());
