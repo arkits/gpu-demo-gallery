@@ -1,0 +1,12 @@
+[package]
+name = "gp4"
+description = "NV_gpu_program4 assembly (Cg gp4vp/gp4fp listings) to WGSL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+naga = { version = "30", features = ["wgsl-in"] }
