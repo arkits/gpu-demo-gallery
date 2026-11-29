@@ -8,6 +8,8 @@ The tessellation compute shader calculates the original screen-space edge factor
 
 The G-buffer stores material response, normals, and depth. Ambient occlusion uses 16 rays per half-resolution pixel from the authored kernel and two depth-aware blur passes. The deferred shaders apply the original material sliders, atlas, speckle texture, sky cubemaps, local light parameters, and beam noise texture. The sun shadow camera follows the original: a 4096-texel orthographic cube sized to 1.5 times the largest L-system extent, centered on the ground point 100 units ahead of the eye, and with its light-space position floored to whole texels. The directional light filters it with 16 Poisson taps and fades it toward the edges of the volume. Point lights test sphere depth against the scene, and point sprites use four depth samples for partial occlusion before compositing. The postprocess applies FXAA, distance blur, vignette, and grain.
 
+Flight follows `NVFlightNavigator` with the `NVFlightNavigatorParams` from `basesliders_demo_params.txt`. Forward, strafe, and climb speeds accelerate, cap, and decay. Pointer motion feeds decaying turn rates, and turning banks the camera. The flight pitch and the look pitch spring toward height-dependent targets, and height is held between 10 and 250. Wind adds a small bob and roll. Shift multiplies speeds by eight. The original flight camera has no collision tests. Its collision tests belong to the autopilot's spline paths.
+
 Both players share the navigation, soundtrack, and proximity-weighted car and building ambience. The corner display reports frame cadence, mean frame time, submitted scene triangles including generated tessellation, and active light entries. Scene triangle counts exclude shadow, lighting, and postprocessing passes.
 
 ## REA evidence
@@ -30,10 +32,11 @@ npx -y rea-agents@6.10.1 decompile-all /path/to/bin/EndlessCity.exe --provider g
 | `0x6e6460`, `0x6e9700`, `0x6df720` | Box and rotation placement, and attachment transforms |
 | `0x703b10` | Music and traffic sound loading |
 | `0x140387cb0`, `0x140388b00`, `0x140029610` (x64) | Sun shadow volume size, per-frame texel snapping, and the shadow camera orienter |
+| `0x1401f4ad0`, `0x1401f66a0`, `0x1401f7080`, `0x1401f6f90`, `0x14037ec20` (x64) | Flight navigator update, camera transform and wind, keys, pointer turn rates, and the orbit-to-flight handoff |
 | `0x70a040`, `0x707e10`, `0x6f0900` | Startup scripts, navigators, and the original default camera pose |
 
 ## Parity status
 
-The original ran under CrossOver after a local compatibility adjustment to its adapter check and a CUDA import shim. The startup camera pose and all 40,555 traced grammar operations, random states, and material IDs in district (0, 0) match the original. Captured frames still differ in some instance transforms, rasterization and multisampled edges, and light and shadow coverage. Collision-aware flight, traffic flocking, and stereo output are also incomplete. Motion blur follows `pp.psh`: each pixel is reprojected with the previous frame's view-projection, `velocityScale` 0.4 from `post_startup.txt`, and up to `numMotionBlurTaps` 16 taps capped at `maxBlur` 0.032.
+The original ran under CrossOver after a local compatibility adjustment to its adapter check and a CUDA import shim. The startup camera pose and all 40,555 traced grammar operations, random states, and material IDs in district (0, 0) match the original. Captured frames still differ in some instance transforms, rasterization and multisampled edges, and light and shadow coverage. The autopilot's collision-tested spline paths, traffic flocking, and stereo output are also incomplete. Motion blur follows `pp.psh`: each pixel is reprojected with the previous frame's view-projection, `velocityScale` 0.4 from `post_startup.txt`, and up to `numMotionBlurTaps` 16 taps capped at `maxBlur` 0.032.
 
 [Microsoft tessellation stages](https://learn.microsoft.com/en-us/windows/win32/direct3d11/direct3d-11-advanced-stages-tessellation) · [Microsoft reference tessellator in Mesa](https://chromium.googlesource.com/chromiumos/third_party/mesa/+/a11d1bd247df18057ecb9945e01bf39ff85d8d9d/src/gallium/auxiliary/tessellator/tessellator.cpp) · [Tessellator license](TESSELLATOR-LICENSE.txt)

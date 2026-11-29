@@ -215,7 +215,11 @@ impl ApplicationHandler for App {
             && let DeviceEvent::MouseMotion { delta: (x, y) } = event
             && let Some(player) = &mut self.player
         {
-            player.renderer.sim.look(x as f32, y as f32);
+            let size = self.window.as_ref().map(|w| w.inner_size());
+            let (w, h) = size.map_or((1280.0, 720.0), |s| {
+                (s.width.max(1) as f32, s.height.max(1) as f32)
+            });
+            player.renderer.sim.look(x as f32 / w, y as f32 / h);
         }
     }
 }

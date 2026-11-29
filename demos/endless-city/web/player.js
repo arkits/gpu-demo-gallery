@@ -117,7 +117,8 @@ async function boot() {
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", (event) => {
-    if (canvas.hasPointerCapture(event.pointerId)) player.look(event.movementX, event.movementY);
+    if (canvas.hasPointerCapture(event.pointerId)) player.look(event.movementX / Math.max(1, canvas.clientWidth),
+      event.movementY / Math.max(1, canvas.clientHeight));
   });
   canvas.addEventListener("wheel", (event) => {
     if (player.navigation() !== 1) return;
