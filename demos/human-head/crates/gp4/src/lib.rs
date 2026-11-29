@@ -530,16 +530,18 @@ pub fn wgsl(p: &Program, opts: &Options) -> Result<(String, Interface), Error> {
     iface.texcoords = tcs.iter().copied().collect();
     iface.textures = p.textures.iter().map(|(&u, &t)| (u, t)).collect();
 
+    // Vertex programs bind in group 0, fragment programs in group 1.
+    let g = if p.stage == Stage::Vertex { 0 } else { 1 };
     writeln!(out, "struct L {{ c: array<vec4<f32>, {}> }};", iface.constants).unwrap();
-    writeln!(out, "@group(0) @binding(0) var<uniform> u: L;").unwrap();
+    writeln!(out, "@group({g}) @binding(0) var<uniform> u: L;").unwrap();
     for (k, &(unit, t)) in iface.textures.iter().enumerate() {
         let (tt, st) = match t {
             Target::T2D => ("texture_2d<f32>", "sampler"),
             Target::Cube => ("texture_cube<f32>", "sampler"),
             Target::Shadow2D => ("texture_depth_2d", "sampler_comparison"),
         };
-        writeln!(out, "@group(0) @binding({}) var tex{unit}: {tt};", 1 + 2 * k).unwrap();
-        writeln!(out, "@group(0) @binding({}) var smp{unit}: {st};", 2 + 2 * k).unwrap();
+        writeln!(out, "@group({g}) @binding({}) var tex{unit}: {tt};", 1 + 2 * k).unwrap();
+        writeln!(out, "@group({g}) @binding({}) var smp{unit}: {st};", 2 + 2 * k).unwrap();
     }
     match p.stage {
         Stage::Vertex => {
