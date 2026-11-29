@@ -275,14 +275,8 @@ impl Tracer {
         let p_tonemap_ldr = pipe("tonemap", LDR);
         let p_tonemap_out = pipe("tonemap", out_format);
         let p_fxaa_out = pipe("fxaa", out_format);
-        let post_params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("post"),
-            size: 48,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         // FXAA samples the RGBA8 image with GL_LINEAR, which a non-filtering sampler cannot do;
-        // the FXAA pass gets its own bind group with a filtering sampler (see `post_group`).
+        // the FXAA pass gets its own layout with a filtering sampler (`fxaa_pass`).
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -306,7 +300,6 @@ impl Tracer {
             scene: None,
             group: None,
             post_layout,
-            post_params,
             p_deposit,
             p_bloom,
             p_tonemap_ldr,
