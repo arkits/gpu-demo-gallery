@@ -65,6 +65,17 @@ resource generators:
    2 × falloff end, spot lights a cone scaled (2 × falloff × tan(angle/2), falloff,
    same); the shaders get `light_color`, `falloff_end`, `spot_angle_end` = 1 −
    cos(angle/2).
+   Lights whose flag bit 0 is set (two spots in the cave, the giant's crystal torch)
+   cast shadows (0x4c07e0): the meshes with instance flag bit 1 (`cast_shadows`; the
+   torch, the grass and the cave shell lack it) are drawn with their `shadow_caster`
+   context, untessellated (depth bias 128, slope 1), from the light (the engine culls
+   them to the light's frustum first; the port draws them all, with the same result):
+   near 0.1, far the falloff end. A spot uses its angle as the field of view into the
+   2048² `shadow_map`, and its shader gets `world_to_shadow_map` (clip to texture
+   space); an omni light renders the six faces of `shadow_map_cube` with D3D's face
+   axes (the table at 0xfe5748) and gets `light_vector_to_shadow_map` = (f/(f−0.1),
+   −0.1·f/(f−0.1), 0.1). The light then draws with its shader's `:SHADOW_MAPPING`
+   variant, before the next light reuses the map.
 3. `skydome`, `tone_mapping` (Hable's filmic curve, exposure 1.25, bloom 1.7),
    `fog_apply`.
 4. `post_processing`: a bloom chain through ¼, 1/16, 1/64 and 1/256 targets; depth of

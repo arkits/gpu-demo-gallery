@@ -35,8 +35,20 @@ pub fn parse(d: &[u8]) -> Option<Font> {
             let code = r.u32();
             let rect = [r.f32(), r.f32(), r.f32(), r.f32()];
             let offset = [r.f32(), r.f32()];
-            (code, Glyph { rect, offset, advance: r.f32() })
+            (
+                code,
+                Glyph {
+                    rect,
+                    offset,
+                    advance: r.f32(),
+                },
+            )
         })
         .collect();
-    (!r.bad).then_some(Font { size, base, atlas, glyphs })
+    (!r.bad).then_some(Font {
+        size,
+        base,
+        atlas,
+        glyphs,
+    })
 }

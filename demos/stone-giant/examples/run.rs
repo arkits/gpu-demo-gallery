@@ -56,7 +56,7 @@ fn main() {
     let mut p = pollster::block_on(Player::create(&inst, None, (w, h), bundles)).unwrap();
     p.gpu
         .device
-        .on_uncaptured_error(std::sync::Arc::new(|e| eprintln!("wgpu: {e:?}")));
+        .on_uncaptured_error(std::sync::Arc::new(|e| eprintln!("wgpu: {e}")));
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let target = p.gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: None,

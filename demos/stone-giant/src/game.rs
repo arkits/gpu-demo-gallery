@@ -782,8 +782,14 @@ impl Game {
         if self.font.is_some() {
             return;
         }
-        let font = res.bundles.get_named(kind::font(), "assets/gui/arial").and_then(crate::res::font::parse);
-        let mat = res.materials(gpu, "assets/gui/test").into_iter().find(|m| m.mat.name == h32("arial"));
+        let font = res
+            .bundles
+            .get_named(kind::font(), "assets/gui/arial")
+            .and_then(crate::res::font::parse);
+        let mat = res
+            .materials(gpu, "assets/gui/test")
+            .into_iter()
+            .find(|m| m.mat.name == h32("arial"));
         if let (Some(f), Some(m)) = (font, mat) {
             self.font = Some((Rc::new(f), m));
         }
@@ -792,12 +798,16 @@ impl Game {
     /// Gui.text on a screen gui docked right and top: `pos` is the baseline's
     /// left end from the top right corner, y up [I].
     fn gui_text(&self, gui: &mut Vec<GuiRect>, text: &str, size: f32, pos: Vec3) {
-        let Some((font, mat)) = &self.font else { return };
+        let Some((font, mat)) = &self.font else {
+            return;
+        };
         let k = size / font.size;
         let mut x = self.size.x + pos.x;
         let base = self.size.y + pos.y;
         for c in text.chars() {
-            let Some(g) = font.glyphs.get(&(c as u32)) else { continue };
+            let Some(g) = font.glyphs.get(&(c as u32)) else {
+                continue;
+            };
             let [gx, gy, gw, gh] = g.rect;
             // The glyph's top is offset[1] below the line's top, the baseline `base` below it.
             let top = base + (font.base - g.offset[1]) * k;
@@ -806,7 +816,12 @@ impl Game {
                 pos: [x + g.offset[0] * k, top - gh * k],
                 size: [gw * k, gh * k],
                 color: [255.0, 255.0, 255.0, 255.0],
-                uv: [gx / font.atlas[0], gy / font.atlas[1], (gx + gw) / font.atlas[0], (gy + gh) / font.atlas[1]],
+                uv: [
+                    gx / font.atlas[0],
+                    gy / font.atlas[1],
+                    (gx + gw) / font.atlas[0],
+                    (gy + gh) / font.atlas[1],
+                ],
                 layer: pos.z,
             });
             x += g.advance * k;
@@ -1509,10 +1524,20 @@ impl Game {
             for i in start..=count {
                 let y = ((start - i - 3) * 20) as f32;
                 let avg = (runs[(i - 1) as usize] + 0.5).floor();
-                self.gui_text(gui, &format!("Average FPS (run {i}): {avg}"), 18.0, Vec3::new(-200.0, y, 0.0));
+                self.gui_text(
+                    gui,
+                    &format!("Average FPS (run {i}): {avg}"),
+                    18.0,
+                    Vec3::new(-200.0, y, 0.0),
+                );
             }
             let fps = (self.stats.fps + 0.5).floor();
-            self.gui_text(gui, &format!("FPS: {fps}"), 18.0, Vec3::new(-200.0, -20.0, 1.0));
+            self.gui_text(
+                gui,
+                &format!("FPS: {fps}"),
+                18.0,
+                Vec3::new(-200.0, -20.0, 1.0),
+            );
         }
         let size = self.size;
         self.fade.update(dt.min(0.01), gui, size);
@@ -1558,8 +1583,18 @@ impl Game {
         if self.show_fps {
             let fps = (self.stats.fps + 0.5).floor();
             let avg = (self.stats.average() + 0.5).floor();
-            self.gui_text(gui, &format!("FPS: {fps}"), 18.0, Vec3::new(-140.0, -20.0, 1.0));
-            self.gui_text(gui, &format!("Average FPS: {avg}"), 18.0, Vec3::new(-140.0, -40.0, 1.0));
+            self.gui_text(
+                gui,
+                &format!("FPS: {fps}"),
+                18.0,
+                Vec3::new(-140.0, -20.0, 1.0),
+            );
+            self.gui_text(
+                gui,
+                &format!("Average FPS: {avg}"),
+                18.0,
+                Vec3::new(-140.0, -40.0, 1.0),
+            );
         }
         let size = self.size;
         self.fade.update(dt, gui, size);

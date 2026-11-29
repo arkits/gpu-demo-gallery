@@ -17,6 +17,9 @@ use crate::shader::dxbc::RdefCb;
 use crate::shader::wgsl;
 
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+/// SHADOW_MAP targets (2048², depth only).
+pub const SHADOW: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const SHADOW_SIZE: u32 = 2048;
 
 #[derive(Clone, Copy, Debug)]
 pub struct View {
@@ -124,6 +127,26 @@ struct Target {
     size: [u32; 2],
 }
 
+/// A light's proxy draw, ready for its pass.
+struct PreparedLight {
+    pipe: wgpu::RenderPipeline,
+    g0: wgpu::BindGroup,
+    g1: wgpu::BindGroup,
+    mesh: usize,
+    count: u32,
+    missing: bool,
+}
+
+/// What a :SHADOW_MAPPING light shader reads besides the light.
+#[derive(Clone, Copy)]
+enum ShadowConstants {
+    None,
+    /// world_to_shadow_map: texture space of the shadow map.
+    Spot(Mat4),
+    /// light_vector_to_shadow_map: depth = x + y / (largest axis of the light vector).
+    Omni([f32; 3]),
+}
+
 /// One draw of a batch with one program.
 struct Item<'a> {
     res: &'a UnitRes,
@@ -151,6 +174,8 @@ pub struct Renderer {
     zero: wgpu::Buffer,
     pub env: Vec<Rc<MaterialRes>>,
     pub proxies: Option<Rc<UnitRes>>,
+    /// The `shadow_map` and `shadow_map_cube` targets, made on first use.
+    shadow_maps: Option<(wgpu::Texture, wgpu::Texture)>,
     pub settings: Settings,
     pub back_format: wgpu::TextureFormat,
     gui_material: Option<Rc<MaterialRes>>,
@@ -218,6 +243,7 @@ impl Renderer {
             zero,
             env: Vec::new(),
             proxies: None,
+            shadow_maps: None,
             settings: Settings::default(),
             back_format,
             gui_material: None,
@@ -311,40 +337,30 @@ impl Renderer {
         }
     }
 
-    fn env_material(&self, name: &str) -> Option<Rc<MaterialRes>> {
-        let h = h32(name);
-        self.env.iter().find(|m| m.mat.name == h).cloned()
-    }
-
-    /// Renders one frame into `back` (the swapchain or an offscreen target).
-    pub fn render(&mut self, gpu: &Gpu, scene: &Scene, view: &View, back: &wgpu::TextureView) {
-        self.arena.reset();
-        self.tess.reset(gpu);
-        self.pvb_data.clear();
-        let [w, h] = self.size;
-        let aspect = w as f32 / h.max(1) as f32;
-        let v = view.view();
-        let p = view.projection(aspect);
-        let vp = p * v;
-        let globals = Globals {
-            view: *view,
-            v,
-            p,
-            vp,
-            size: [w as f32, h as f32],
-            settings: self.settings,
-        };
-
-        // Draw items per layer.
-        let ctx_default = h32("default");
-        let mut items: HashMap<u32, Vec<Item>> = HashMap::new();
+    /// Every visible batch's passes for context `ctx`, by layer. `v` is the view
+    /// the depth sort uses.
+    fn build_items<'a>(
+        &self,
+        gpu: &Gpu,
+        scene: &Scene<'a>,
+        ctx: u32,
+        v: Mat4,
+        wire: bool,
+    ) -> HashMap<u32, Vec<Item<'a>>> {
+        let mut items: HashMap<u32, Vec<Item<'a>>> = HashMap::new();
         for inst in &scene.instances {
+            let inst: &'a Instance = inst;
             if !inst.alive {
                 continue;
             }
-            let res = &*inst.res;
+            let res: &'a UnitRes = &inst.res;
             for (mi, mesh_inst) in res.unit.instances.iter().enumerate() {
                 if !inst.visible.get(mi).copied().unwrap_or(true) {
+                    continue;
+                }
+                // Mesh flag bit 1: casts shadows (crystal_torch, grass and the
+                // cave shell have only bit 0).
+                if ctx == h32("shadow_caster") && mesh_inst.flags & 2 == 0 {
                     continue;
                 }
                 let Some(m) = res.unit.instance_mesh(mesh_inst) else {
@@ -382,7 +398,7 @@ impl Renderer {
                 for (bi, _) in mesh.batches.iter().enumerate() {
                     let mat = res.batch_materials[m][bi].clone();
                     let Some(mt) = &mat else { continue };
-                    let shader = if self.settings.wireframe {
+                    let shader = if wire {
                         self.wire
                             .get(&mt.mat.shader)
                             .copied()
@@ -390,7 +406,7 @@ impl Renderer {
                     } else {
                         mt.mat.shader
                     };
-                    for prog in self.programs.passes(gpu, shader, ctx_default) {
+                    for prog in self.programs.passes(gpu, shader, ctx) {
                         let layer = prog.layers.first().copied().unwrap_or(0);
                         items.entry(layer).or_default().push(Item {
                             res,
@@ -407,6 +423,35 @@ impl Renderer {
                 }
             }
         }
+        items
+    }
+
+    fn env_material(&self, name: &str) -> Option<Rc<MaterialRes>> {
+        let h = h32(name);
+        self.env.iter().find(|m| m.mat.name == h).cloned()
+    }
+
+    /// Renders one frame into `back` (the swapchain or an offscreen target).
+    pub fn render(&mut self, gpu: &Gpu, scene: &Scene, view: &View, back: &wgpu::TextureView) {
+        self.arena.reset();
+        self.tess.reset(gpu);
+        self.pvb_data.clear();
+        let [w, h] = self.size;
+        let aspect = w as f32 / h.max(1) as f32;
+        let v = view.view();
+        let p = view.projection(aspect);
+        let vp = p * v;
+        let globals = Globals {
+            view: *view,
+            v,
+            p,
+            vp,
+            size: [w as f32, h as f32],
+            settings: self.settings,
+        };
+
+        // Draw items per layer.
+        let mut items = self.build_items(gpu, scene, h32("default"), v, self.settings.wireframe);
 
         let mut enc = gpu.device.create_command_encoder(&Default::default());
 
@@ -478,7 +523,7 @@ impl Renderer {
                 Some("BACK_FRONT") => list.sort_by(|a, b| b.depth.total_cmp(&a.depth)),
                 _ => {}
             }
-            self.draw_layer(gpu, &mut enc, list, &rts, ds, &globals, back);
+            self.draw_layer(gpu, &mut enc, list, &rts, ds, &globals, back, None);
         }
         if !scene.gui.is_empty() {
             self.draw_gui(gpu, &mut enc, &scene.gui, &globals, back);
@@ -883,9 +928,16 @@ impl Renderer {
         ds: Option<&str>,
         g: &Globals,
         back: &wgpu::TextureView,
+        // A shadow map to clear and draw depth into instead of `ds`.
+        shadow: Option<&wgpu::TextureView>,
     ) {
         let colors: Vec<wgpu::TextureFormat> =
             rts.iter().map(|n| self.format_of_target(n)).collect();
+        let depth_format = if shadow.is_some() {
+            Some(SHADOW)
+        } else {
+            ds.map(|_| DEPTH)
+        };
         // Prepare every draw (pipelines, bind groups) before opening the pass.
         struct Prepared {
             pipe: wgpu::RenderPipeline,
@@ -917,7 +969,7 @@ impl Renderer {
             let key = PipeKey {
                 vertex,
                 colors: colors.clone(),
-                depth: ds.map(|_| DEPTH),
+                depth: depth_format,
                 tess,
                 wireframe: false,
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -983,7 +1035,10 @@ impl Renderer {
                 tess: it.tess_slot,
             });
         }
-        let depth_view = self.depth_view(ds);
+        let depth_view = match shadow {
+            Some(v) => Some(v.clone()),
+            None => self.depth_view(ds),
+        };
         let atts: Vec<Option<wgpu::RenderPassColorAttachment>> = rts
             .iter()
             .filter_map(|n| self.view_of(n, back))
@@ -1000,16 +1055,20 @@ impl Renderer {
             })
             .collect();
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("layer"),
+            label: Some(if shadow.is_some() { "shadow" } else { "layer" }),
             color_attachments: &atts,
             depth_stencil_attachment: depth_view.as_ref().map(|v| {
                 wgpu::RenderPassDepthStencilAttachment {
                     view: v,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
+                        load: if shadow.is_some() {
+                            wgpu::LoadOp::Clear(1.0)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
                         store: wgpu::StoreOp::Store,
                     }),
-                    stencil_ops: Some(wgpu::Operations {
+                    stencil_ops: shadow.is_none().then_some(wgpu::Operations {
                         load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
                     }),
@@ -1268,6 +1327,9 @@ impl Renderer {
         pass.draw(0..3, 0..1);
     }
 
+    /// The deferred_shading generator (0x4bc0a0): each light's proxy mesh with
+    /// its type's shader; lights with flag bit 0 first render a shadow map
+    /// (spot) or cube (omni) and use the shader's :SHADOW_MAPPING variant.
     fn deferred(
         &mut self,
         gpu: &Gpu,
@@ -1290,112 +1352,259 @@ impl Renderer {
         for (n, t) in &self.targets {
             texs.insert(n.clone(), (t.view.clone(), false));
         }
-        let mut prepared = Vec::new();
-        for l in &scene.lights {
-            let ty = if l.kind == 1 { "spot" } else { "omni" };
-            let Some(lt) = types.iter().find(|t| t.get("type").str() == Some(ty)) else {
-                continue;
-            };
-            let Some(prog) = lt
-                .get("shader")
-                .str()
-                .and_then(|s| self.shader_program(gpu, s))
-            else {
-                continue;
-            };
-            let mesh_name = lt.get("proxy_mesh").str().unwrap_or("");
-            let Some(mi) = proxies
-                .unit
-                .instances
-                .iter()
-                .position(|i| i.name == h32(mesh_name))
-            else {
-                self.warn(format!("light proxy {mesh_name} missing"));
-                continue;
-            };
-            let Some(mesh_index) = proxies.unit.instance_mesh(&proxies.unit.instances[mi]) else {
-                continue;
-            };
-            let mesh = &proxies.meshes[mesh_index];
-            let Some(vs) = prog.vs.as_ref() else { continue };
-            let (vertex, missing) = Self::vertex_layout(vs, mesh);
-            let colors = vec![self.format_of_target(&out)];
-            let key = PipeKey {
-                vertex,
-                colors,
-                depth: Some(DEPTH),
-                tess: false,
-                wireframe: false,
-                topology: wgpu::PrimitiveTopology::TriangleList,
-            };
-            let pipe = prog.pipeline(gpu, &key);
-            let world = if l.kind == 1 {
-                l.pose
-            } else {
-                Mat4::from_translation(l.position)
-            };
-            let lv = |n: &str| -> Option<Vec<f32>> {
-                if let Some(v) = g.lookup(n) {
-                    return Some(v);
-                }
-                Some(match n {
-                    "world_view_proj" => mat_bytes(&(g.vp * world)).to_vec(),
-                    "world" => mat_bytes(&world).to_vec(),
-                    "light_position" => l.position.to_array().to_vec(),
-                    "light_color" => l.color.to_array().to_vec(),
-                    "light_falloff_end" => vec![l.falloff_end],
-                    // 0x4bc0a0: omni 2·falloff; spot (2·falloff·tan(angle/2), falloff, same).
-                    "light_proxy_scale" => {
-                        if l.kind == 1 {
-                            let w = (l.spot_angle * 0.5).tan() * l.falloff_end * 2.0;
-                            vec![w, l.falloff_end, w]
-                        } else {
-                            vec![l.falloff_end * 2.0; 3]
-                        }
-                    }
-                    "light_spot_angle_end" => vec![1.0 - (l.spot_angle * 0.5).cos()],
-                    _ => return None,
+        let shadowed = |l: &Light| l.flags & 1 != 0;
+        let mut casters = Vec::new();
+        if scene.lights.iter().any(shadowed) {
+            let (flat, cube) = self.shadow_targets(gpu);
+            texs.insert("shadow_map".into(), (flat, false));
+            texs.insert("shadow_map_cube".into(), (cube, false));
+            let ctx = h32("shadow_caster");
+            casters = self
+                .build_items(gpu, scene, ctx, Mat4::IDENTITY, false)
+                .into_values()
+                .flatten()
+                .collect();
+        }
+        let mut plain = Vec::new();
+        for l in scene.lights.iter().filter(|l| !shadowed(l)) {
+            if let Some(p) = self.prepare_light(gpu, l, &types, &proxies, &out, &texs, g, None) {
+                plain.push(p);
+            }
+        }
+        self.light_pass(enc, &plain, &proxies, &out, back);
+        for l in scene.lights.iter().filter(|l| shadowed(l)) {
+            let extra = self.render_shadow(gpu, enc, l, &casters, g, back);
+            if let Some(p) =
+                self.prepare_light(gpu, l, &types, &proxies, &out, &texs, g, Some(extra))
+            {
+                self.light_pass(enc, &[p], &proxies, &out, back);
+            }
+        }
+    }
+
+    fn shadow_targets(&mut self, gpu: &Gpu) -> (wgpu::TextureView, wgpu::TextureView) {
+        let (flat, cube) = self.shadow_maps.get_or_insert_with(|| {
+            let make = |name, layers| {
+                gpu.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(name),
+                    size: wgpu::Extent3d {
+                        width: SHADOW_SIZE,
+                        height: SHADOW_SIZE,
+                        depth_or_array_layers: layers,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: SHADOW,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
                 })
             };
-            let vals: HashMap<String, Vec<f32>> = collect_lookup(&vs.shader.rdef.cbs, &lv)
-                .into_iter()
-                .chain(prog.ps.as_ref().map_or(Default::default(), |ps| {
-                    collect_lookup(&ps.shader.rdef.cbs, &lv)
-                }))
-                .collect();
-            let Some(g0) = self.stage_group_owned(
-                gpu,
-                &pipe.get_bind_group_layout(0),
-                vs,
-                &prog,
-                &vals,
-                &texs,
-            ) else {
-                continue;
+            (make("shadow_map", 1), make("shadow_map_cube", 6))
+        });
+        let flat = flat.create_view(&Default::default());
+        let cube = cube.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        (flat, cube)
+    }
+
+    /// 0x4c07e0: the light's shadow casters from its camera (near 0.1, far the
+    /// falloff end; a spot's field of view is its angle, an omni light's six
+    /// cube faces see 90° each along ±x, ±y, ±z with D3D's up vectors). Returns
+    /// the light shader's extra constants.
+    fn render_shadow(
+        &mut self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        l: &Light,
+        casters: &[Item],
+        g: &Globals,
+        back: &wgpu::TextureView,
+    ) -> ShadowConstants {
+        let Some((flat, cube)) = self.shadow_maps.clone() else {
+            return ShadowConstants::None;
+        };
+        let (near, far) = (0.1, l.falloff_end);
+        let camera = |pose: Mat4, fov: f32| {
+            let view = View {
+                camera: pose,
+                fov,
+                near,
+                far,
+                ..g.view
             };
-            let Some(ps) = prog.ps.as_ref() else { continue };
-            let Some(g1) = self.stage_group_owned(
-                gpu,
-                &pipe.get_bind_group_layout(1),
-                ps,
-                &prog,
-                &vals,
-                &texs,
-            ) else {
-                continue;
-            };
-            let count = proxies.unit.meshes[mesh_index].index_count();
-            prepared.push((pipe, g0, g1, mesh_index, count, missing));
-        }
-        if std::env::var_os("STONE_GIANT_DEBUG").is_some() {
-            eprintln!(
-                "deferred: {} of {} lights prepared",
-                prepared.len(),
-                scene.lights.len()
+            let (v, p) = (view.view(), view.projection(1.0));
+            Globals {
+                view,
+                v,
+                p,
+                vp: p * v,
+                size: [SHADOW_SIZE as f32; 2],
+                settings: g.settings,
+            }
+        };
+        if l.kind == 1 {
+            // The light's node pose with unit scale.
+            let (_, rot, pos) = l.pose.to_scale_rotation_translation();
+            let lg = camera(Mat4::from_rotation_translation(rot, pos), l.spot_angle);
+            let view = flat.create_view(&Default::default());
+            self.draw_layer(gpu, enc, casters, &[], None, &lg, back, Some(&view));
+            // Clip space to texture space: x/2 + w/2, −y/2 + w/2.
+            let bias = Mat4::from_cols(
+                Vec4::new(0.5, 0.0, 0.0, 0.0),
+                Vec4::new(0.0, -0.5, 0.0, 0.0),
+                Vec4::new(0.0, 0.0, 1.0, 0.0),
+                Vec4::new(0.5, 0.5, 0.0, 1.0),
             );
+            ShadowConstants::Spot(bias * lg.vp)
+        } else {
+            const FACES: [(Vec3, Vec3, Vec3); 6] = [
+                (Vec3::NEG_Z, Vec3::X, Vec3::Y),
+                (Vec3::Z, Vec3::NEG_X, Vec3::Y),
+                (Vec3::X, Vec3::Y, Vec3::NEG_Z),
+                (Vec3::X, Vec3::NEG_Y, Vec3::Z),
+                (Vec3::X, Vec3::Z, Vec3::Y),
+                (Vec3::NEG_X, Vec3::NEG_Z, Vec3::Y),
+            ];
+            for (i, (right, forward, up)) in FACES.into_iter().enumerate() {
+                let pose = Mat4::from_cols(
+                    right.extend(0.0),
+                    forward.extend(0.0),
+                    up.extend(0.0),
+                    l.position.extend(1.0),
+                );
+                let lg = camera(pose, std::f32::consts::FRAC_PI_2);
+                let view = cube.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: i as u32,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                });
+                self.draw_layer(gpu, enc, casters, &[], None, &lg, back, Some(&view));
+            }
+            let a = far / (far - near);
+            ShadowConstants::Omni([a, -a * near, near])
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_light(
+        &mut self,
+        gpu: &Gpu,
+        l: &Light,
+        types: &[Value],
+        proxies: &UnitRes,
+        out: &str,
+        texs: &HashMap<String, (wgpu::TextureView, bool)>,
+        g: &Globals,
+        shadow: Option<ShadowConstants>,
+    ) -> Option<PreparedLight> {
+        let ty = if l.kind == 1 { "spot" } else { "omni" };
+        let lt = types.iter().find(|t| t.get("type").str() == Some(ty))?;
+        let base = lt.get("shader").str()?;
+        let shader = match shadow {
+            Some(_) => format!("{base}:SHADOW_MAPPING"),
+            None => base.to_string(),
+        };
+        let prog = self.shader_program(gpu, &shader)?;
+        let mesh_name = lt.get("proxy_mesh").str().unwrap_or("");
+        let Some(mi) = proxies
+            .unit
+            .instances
+            .iter()
+            .position(|i| i.name == h32(mesh_name))
+        else {
+            self.warn(format!("light proxy {mesh_name} missing"));
+            return None;
+        };
+        let mesh_index = proxies.unit.instance_mesh(&proxies.unit.instances[mi])?;
+        let mesh = &proxies.meshes[mesh_index];
+        let vs = prog.vs.as_ref()?;
+        let (vertex, missing) = Self::vertex_layout(vs, mesh);
+        let colors = vec![self.format_of_target(out)];
+        let key = PipeKey {
+            vertex,
+            colors,
+            depth: Some(DEPTH),
+            tess: false,
+            wireframe: false,
+            topology: wgpu::PrimitiveTopology::TriangleList,
+        };
+        let pipe = prog.pipeline(gpu, &key);
+        let world = if l.kind == 1 {
+            l.pose
+        } else {
+            Mat4::from_translation(l.position)
+        };
+        let lv = |n: &str| -> Option<Vec<f32>> {
+            if let Some(v) = g.lookup(n) {
+                return Some(v);
+            }
+            Some(match n {
+                "world_view_proj" => mat_bytes(&(g.vp * world)).to_vec(),
+                "world" => mat_bytes(&world).to_vec(),
+                "light_position" => l.position.to_array().to_vec(),
+                "light_color" => l.color.to_array().to_vec(),
+                "light_falloff_end" => vec![l.falloff_end],
+                // 0x4bc0a0: omni 2·falloff; spot (2·falloff·tan(angle/2), falloff, same).
+                "light_proxy_scale" => {
+                    if l.kind == 1 {
+                        let w = (l.spot_angle * 0.5).tan() * l.falloff_end * 2.0;
+                        vec![w, l.falloff_end, w]
+                    } else {
+                        vec![l.falloff_end * 2.0; 3]
+                    }
+                }
+                "light_spot_angle_end" => vec![1.0 - (l.spot_angle * 0.5).cos()],
+                "world_to_shadow_map" => match shadow {
+                    Some(ShadowConstants::Spot(m)) => mat_bytes(&m).to_vec(),
+                    _ => return None,
+                },
+                "light_vector_to_shadow_map" => match shadow {
+                    Some(ShadowConstants::Omni(v)) => v.to_vec(),
+                    _ => return None,
+                },
+                _ => return None,
+            })
+        };
+        let vals: HashMap<String, Vec<f32>> = collect_lookup(&vs.shader.rdef.cbs, &lv)
+            .into_iter()
+            .chain(prog.ps.as_ref().map_or(Default::default(), |ps| {
+                collect_lookup(&ps.shader.rdef.cbs, &lv)
+            }))
+            .collect();
+        let g0 =
+            self.stage_group_owned(gpu, &pipe.get_bind_group_layout(0), vs, &prog, &vals, texs)?;
+        let ps = prog.ps.as_ref()?;
+        let g1 =
+            self.stage_group_owned(gpu, &pipe.get_bind_group_layout(1), ps, &prog, &vals, texs)?;
+        let count = proxies.unit.meshes[mesh_index].index_count();
+        Some(PreparedLight {
+            pipe,
+            g0,
+            g1,
+            mesh: mesh_index,
+            count,
+            missing,
+        })
+    }
+
+    fn light_pass(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        prepared: &[PreparedLight],
+        proxies: &UnitRes,
+        out: &str,
+        back: &wgpu::TextureView,
+    ) {
+        if prepared.is_empty() {
+            return;
         }
         let depth_view = self.depth_view(Some("depth_stencil_buffer"));
-        let Some(target) = self.view_of(&out, back) else {
+        let Some(target) = self.view_of(out, back) else {
             return;
         };
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1426,17 +1635,17 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        for (pipe, g0, g1, mi, count, missing) in &prepared {
-            let mesh = &proxies.meshes[*mi];
-            pass.set_pipeline(pipe);
-            pass.set_bind_group(0, g0, &[]);
-            pass.set_bind_group(1, g1, &[]);
+        for p in prepared {
+            let mesh = &proxies.meshes[p.mesh];
+            pass.set_pipeline(&p.pipe);
+            pass.set_bind_group(0, &p.g0, &[]);
+            pass.set_bind_group(1, &p.g1, &[]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            if *missing {
+            if p.missing {
                 pass.set_vertex_buffer(1, self.zero.slice(..));
             }
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..*count, 0, 0..1);
+            pass.draw_indexed(0..p.count, 0, 0..1);
         }
     }
 
