@@ -23,6 +23,7 @@ fn main() {
             &supersonic_sled::sim::Input {
                 thrust: true,
                 brake: false,
+                run_time: 10.0,
             },
             &mut h,
         );

@@ -131,6 +131,25 @@ fn main() {
                 }
             }
         }
+        // BLAST=t: press B (the bridge demolition) at t.
+        if let Some(a) = std::env::var("BLAST")
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+        {
+            if (t - a).abs() < dt / 2.0 {
+                demo.key(Key::Char('b'), true);
+                demo.key(Key::Char('b'), false);
+            }
+        }
+        // BOOM=t: press the "!" button at t.
+        if let Some(a) = std::env::var("BOOM")
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+        {
+            if (t - a).abs() < dt / 2.0 {
+                demo.press("!");
+            }
+        }
         if let Ok(c) = std::env::var("CAM") {
             let v: Vec<f32> = c.split(',').filter_map(|x| x.parse().ok()).collect();
             let follow = demo.h.world("s_p:sled:Chasis").w_axis.truncate();
@@ -173,9 +192,14 @@ fn main() {
                     format!("{k} {e}/{n}")
                 })
                 .collect();
+            let sk: String = (0..w.skids.len())
+                .map(|k| if w.skids[k].broken { 'x' } else { '-' })
+                .collect();
             eprintln!(
-                "      pieces: {} | emitters {} particles {}",
+                "      pieces: {} | joints {} | skids {sk} expl {} | emitters {} particles {}",
                 on.join(", "),
+                w.breakable.iter().filter(|b| b.joint.is_some()).count(),
+                w.destruct.explode,
                 demo.particles.emitters.len(),
                 demo.particles.count()
             );

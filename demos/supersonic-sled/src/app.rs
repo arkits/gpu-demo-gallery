@@ -66,6 +66,10 @@ pub struct Demo {
     /// The CUDA smoke and dust (`0x4637f0`).
     pub smoke: crate::fluid::Smoke,
     pub debris: crate::debris::Debris,
+    /// `+0x5f0`: thrust has been pressed since the reset.
+    thrust_pressed: bool,
+    /// `+0x350`: the explosion's fire has been started since the reset.
+    explosion_shown: bool,
     /// The on-screen interface.
     pub gui: Option<crate::gui::Gui>,
     /// Run clock (`sled + 0x4f8`): starts past z = 0.5, stops at the finish line.
@@ -193,6 +197,8 @@ impl Demo {
             paused: false,
             hidden,
             debris,
+            explosion_shown: false,
+            thrust_pressed: false,
             floats,
             sim,
             prev_cams: HashMap::new(),
@@ -243,7 +249,7 @@ impl Demo {
     fn update_debris(&mut self, dt: f32) {
         use crate::debris::Which;
         let d = &self.sim.destruct;
-        let (shack, arch, bridge) = (d.shack_hit, d.arch_fall, d.bridge_fall);
+        let (shack, arch, bridge) = (d.shack_hit, d.arch_fall, d.bridge_debris);
         let now = self.time;
         if shack {
             let v = self.sim.sled_velocity();
@@ -325,12 +331,21 @@ impl Demo {
             return;
         }
         match k {
+            // `0x46ae30`: the first thrust press starts the run clock (`+0x5f0` latch).
+            Key::Up if !self.thrust_pressed => {
+                self.thrust_pressed = true;
+                if !self.run_finished {
+                    self.run_started = true;
+                }
+            }
             Key::Right => self.cams.cycle(1),
             Key::Left => self.cams.cycle(-1),
             Key::Space => self.paused = !self.paused,
             Key::Char('m') => self.audio.muted = !self.audio.muted,
+            Key::Char('b') => self.demolish_bridge(),
             Key::Enter => {
                 self.sim.reset();
+                self.explosion_shown = false;
                 self.debris.reset();
                 self.launch_time = 0.0;
                 self.pilot = crate::anim::Pilot::new();
@@ -342,6 +357,7 @@ impl Demo {
                 self.run_time = 0.0;
                 self.run_started = false;
                 self.run_finished = false;
+                self.thrust_pressed = false;
                 self.disqualified = false;
                 if self.cams.sequence.is_some() {
                     self.cams.auto();
@@ -349,6 +365,50 @@ impl Demo {
             }
             _ => {}
         }
+    }
+
+    /// Press an interface button by its control id (tests).
+    pub fn press(&mut self, id: &str) {
+        if id == "!" {
+            self.explode();
+        }
+    }
+
+    /// The "!" button (`0x466b70`): the sled blows apart (`+0x524`), and the first time
+    /// since the reset fire on the engine and chassis, sparks too above 200 m/s
+    /// (`0x466ba0` → `0x52b840`, styles 13 to 15).
+    fn explode(&mut self) {
+        self.sim.destruct.explode = true;
+        if self.explosion_shown {
+            return;
+        }
+        self.explosion_shown = true;
+        let n = self.scene.args.nums(crate::scene::arg::EXPLOSION_PARTICLES);
+        let limit = n.first().copied().unwrap_or(0.0).max(0.0) as usize;
+        let slots = n.get(1).copied().unwrap_or(0.0).max(0.0) as usize;
+        let (engine, chassis) = ("s_p:sled:Mid_Engine", "s_p:sled:Chasis");
+        let t = self.time;
+        self.particles.trigger_on(13, engine, slots, limit, t);
+        if self.sim.sled_velocity().length() > 200.0 {
+            self.particles.trigger_on(14, engine, slots, limit, t);
+        }
+        self.particles.trigger_on(15, chassis, slots, limit, t);
+    }
+
+    /// The B key (`0x46a040`): the bridge camera, a demolition blast (`+0x4c4`), and the
+    /// bridge debris started with a time limit and stepped once (`0x4cbe10`, `0x4d33d0`).
+    fn demolish_bridge(&mut self) {
+        if let Some(i) = self.cams.presets.iter().position(|c| c.name == "bridge") {
+            if self.cams.sequence.is_some() || self.cams.preset != i {
+                self.cams.select_preset(i);
+            }
+        }
+        self.sim.destruct.demolish = true;
+        let now = self.time;
+        if let Some(s) = self.debris.get(crate::debris::Which::Bridge) {
+            s.start(now);
+        }
+        self.debris.update(0.033, now, self.cam_pos);
     }
 
     /// A mouse button at `p` (pixels from the top left): the camera buttons pick a camera,
@@ -375,6 +435,7 @@ impl Demo {
                 self.mouse_key = Some(Key::Down);
             }
             "reset" => self.key(Key::Enter, true),
+            "!" => self.explode(),
             name => {
                 if let Some(i) = self.cams.presets.iter().position(|c| c.name == name) {
                     self.cams.select_preset(i);
@@ -383,11 +444,16 @@ impl Demo {
         }
     }
 
-    /// Run clock and finish flags (`0x4a4f90`, `0x497300`).
+    /// Run clock and finish flags (`0x4a4f90`, `0x497300`): the clock starts with the
+    /// first thrust press (`0x46ae30` → `0x466c20`) or once the chassis passes z = 0.5,
+    /// and stops past z = 11276; it advances before the controller update.
     fn run_clock(&mut self, dt: f64) {
         if self.run_started && !self.run_finished {
             self.run_time += dt;
         }
+    }
+
+    fn run_flags(&mut self) {
         let z = self.h.world("s_p:sled:Chasis").w_axis.z;
         if 11276.0 < z {
             self.run_finished = true;
@@ -547,9 +613,11 @@ impl Demo {
         self.time += dt;
         self.h.store_prev();
         // Simulation (sled, pilot) writes transform overrides.
+        self.run_clock(dt);
         let input = crate::sim::Input {
             thrust: self.held.contains(&Key::Up),
             brake: self.held.contains(&Key::Down),
+            run_time: self.run_time,
         };
         self.sim.step(dt as f32, &input, &mut self.h);
         self.update_debris(dt as f32);
@@ -598,7 +666,7 @@ impl Demo {
         }
         self.h.update();
         self.effects(dt as f32, input.brake);
-        self.run_clock(dt);
+        self.run_flags();
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let mut cm = HashMap::new();
         for c in self.scene.list("cameras") {

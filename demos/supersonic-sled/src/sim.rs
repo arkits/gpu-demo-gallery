@@ -26,6 +26,8 @@ pub const MIN_MASS: f32 = 0.5;
 pub struct Input {
     pub thrust: bool,
     pub brake: bool,
+    /// The run clock (`+0x4f8`): thrust comes in over its first five seconds.
+    pub run_time: f64,
 }
 
 pub fn v(x: Vec3) -> rm::Vector {
@@ -66,6 +68,29 @@ pub struct Actor {
     pub rel: rm::Pose,
     /// Breakable scenery: which of the SledController's lists holds the actor.
     pub piece: Option<Piece>,
+    pub colliders: Vec<ColliderHandle>,
+    /// Sled parts merged into the rigid sled: their pose relative to it, kept for
+    /// putting the parts back together after an explosion.
+    pub merged_rel: Option<rm::Pose>,
+}
+
+/// A skid's point-on-line constraint along the track (`0x49b8c0`; the SledController's
+/// `+0x184` list).
+pub struct Skid {
+    pub actor: usize,
+    /// The skid's bounding-box centre in its body's frame: the constraint point.
+    pub anchor: Vec3,
+    /// Its own joint, once the rigid slide has been split up.
+    pub joint: Option<ImpulseJointHandle>,
+    pub broken: bool,
+}
+
+/// A joint with PhysX break limits, kept to put back on reset.
+pub struct Breakable {
+    pub joint: Option<ImpulseJointHandle>,
+    pub max_force: f32,
+    pub max_torque: f32,
+    def: (RigidBodyHandle, RigidBodyHandle, GenericJoint),
 }
 
 pub struct SledController {
@@ -101,7 +126,17 @@ pub struct World {
     pub actors: Vec<Actor>,
     pub by_name: HashMap<String, usize>,
     pub sled: SledController,
+    /// `+0x38`: the engine actor, which thrust and drag push.
+    pub engine: Option<usize>,
     pub track_joint: Option<ImpulseJointHandle>,
+    /// The slide, kept to put back on reset.
+    track_def: Option<(RigidBodyHandle, RigidBodyHandle, GenericJoint)>,
+    ground: Option<RigidBodyHandle>,
+    pub skids: Vec<Skid>,
+    pub breakable: Vec<Breakable>,
+    /// The rigid sled's body, and whether it has been blown into its parts.
+    sled_body: Option<RigidBodyHandle>,
+    pub exploded: bool,
     pub destruct: crate::destruct::State,
     accum: f32,
     rng: u32,
@@ -159,6 +194,13 @@ impl World {
                 chassis: None,
             },
             track_joint: None,
+            track_def: None,
+            engine: None,
+            ground: None,
+            skids: Vec::new(),
+            breakable: Vec::new(),
+            sled_body: None,
+            exploded: false,
             destruct: Default::default(),
             accum: 0.0,
             rng: 1,
@@ -179,6 +221,7 @@ impl World {
         // On the track the sled moves as one rigid assembly; its parts' joints are
         // used once it breaks apart.
         let rigid_sled = std::env::var("SLED_ARTICULATED").is_err();
+        let mut skid_anchor: HashMap<String, (usize, Vec3)> = HashMap::new();
         let mut sled_body: Option<RigidBodyHandle> = None;
         for ss in scene.list("simScenes") {
             // Only the sled, track and scenery for now; debris scenes stay asleep.
@@ -238,6 +281,8 @@ impl World {
                     w.bodies.insert(body)
                 };
                 let rel = if merged { p } else { rm::Pose::identity() };
+                let mut bounds: Option<(Vec3, Vec3)> = None;
+                let mut handles = Vec::new();
                 for s in a.nodes("shapes") {
                     let local = s.str("localPose").and_then(|t| {
                         scene
@@ -296,7 +341,14 @@ impl World {
                         .restitution(rest)
                         .friction((sf + df) * 0.5)
                         .build();
-                    w.colliders.insert_with_parent(c, bh, &mut w.bodies);
+                    // In the body's frame (bodies are built at their rest pose).
+                    let bb = c.compute_aabb();
+                    let (lo, hi) = (gv(bb.mins), gv(bb.maxs));
+                    bounds = Some(match bounds {
+                        Some((a, b)) => (a.min(lo), b.max(hi)),
+                        None => (lo, hi),
+                    });
+                    handles.push(w.colliders.insert_with_parent(c, bh, &mut w.bodies));
                 }
                 if piece == Some(Piece::Arch) {
                     // The arch's sleep velocities are set to 10 (`0x4a7200`, `0x4a7270`).
@@ -311,6 +363,17 @@ impl World {
                     }
                 }
                 let i = w.actors.len();
+                if a.name.contains("_Skid_SimActor") && dynamic_scene {
+                    let anchor = bounds.map(|(a, b)| (a + b) * 0.5).unwrap_or(Vec3::ZERO);
+                    // Unmerged bodies: the anchor relative to the body's pose.
+                    let anchor = if merged {
+                        anchor
+                    } else {
+                        let pi = p.inverse();
+                        mat(&pi).transform_point3(anchor)
+                    };
+                    skid_anchor.insert(a.name.clone(), (i, anchor));
+                }
                 let offset = pose(world).inverse();
                 w.actors.push(Actor {
                     name: a.name.clone(),
@@ -321,16 +384,19 @@ impl World {
                     rest: if merged { rm::Pose::identity() } else { p },
                     rel,
                     piece,
+                    colliders: handles,
+                    merged_rel: merged.then_some(rel),
                 });
                 w.by_name.insert(a.name.clone(), i);
             }
             if dynamic_scene && !rigid_sled && std::env::var("SLED_NOJOINTS").is_err() {
                 for c in ss.nodes("constraints") {
-                    w.add_joint(c);
+                    let _ = w.add_joint(c);
                 }
             }
         }
         w.sled.chassis = w.by_name.get("s_p:sled:Chasis_SimActor").copied();
+        w.engine = w.by_name.get("s_p:sled:Mid_Engine_SimActor").copied();
         // The skids ride point-on-line joints along the track (+z) through their
         // bounding-box centres (`0x49b8c0`: NVPointOnLineConstraint, axis (0,0,1),
         // normal (0,1,0), actor1 = world); the rails themselves ignore the skids (`0x4ab9e0`).
@@ -373,6 +439,51 @@ impl World {
             .contacts_enabled(false)
             .build();
             w.track_joint = Some(w.joints.insert(ground, b, j, true));
+            w.track_def = Some((ground, b, j));
+        }
+        w.ground = Some(ground);
+        w.sled_body = sled_body;
+        // The breakable scenery's joints: the bridge's elements hold to each other and
+        // to the world until a joint's force or torque passes its limit.
+        for ss in scene.list("simScenes") {
+            if ss.name == "sled_SimScene" {
+                continue;
+            }
+            for c in ss.nodes("constraints") {
+                let pieces = ["actor0", "actor1"].iter().all(|k| {
+                    c.str(k)
+                        .map(|a| {
+                            w.by_name
+                                .get(a)
+                                .is_some_and(|&i| w.actors[i].piece.is_some())
+                        })
+                        .unwrap_or(true)
+                });
+                if !pieces {
+                    continue;
+                }
+                if let Some(h) = w.add_joint(c) {
+                    let j = w.joints.get(h).unwrap();
+                    let def = (j.body1(), j.body2(), j.data);
+                    w.breakable.push(Breakable {
+                        joint: Some(h),
+                        max_force: c.f32_or("maxForce", f32::MAX),
+                        max_torque: c.f32_or("maxTorque", f32::MAX),
+                        def,
+                    });
+                }
+            }
+        }
+        for s in ["FL", "FR", "RL", "RR"] {
+            if let Some(&(actor, anchor)) = skid_anchor.get(&format!("s_p:sled:{s}_Skid_SimActor"))
+            {
+                w.skids.push(Skid {
+                    actor,
+                    anchor,
+                    joint: None,
+                    broken: false,
+                });
+            }
         }
         for s in ["FL", "FR", "RL", "RR"] {
             if sled_body.is_some() {
@@ -395,28 +506,32 @@ impl World {
                 .local_frame2(pose(mat(&p.inverse()) * frame))
                 .contacts_enabled(false)
                 .build();
-            w.joints.insert(ground, b, j, true);
+            let h = w.joints.insert(ground, b, j, true);
+            if let Some(k) = w.skids.iter().position(|k| k.actor == i) {
+                w.skids[k].joint = Some(h);
+            }
         }
         w.add_terrain(scene);
         w
     }
 
-    fn add_joint(&mut self, c: &Node) {
-        let (Some(a0), Some(a1)) = (c.str("actor0"), c.str("actor1")) else {
-            return;
-        };
+    fn add_joint(&mut self, c: &Node) -> Option<ImpulseJointHandle> {
+        let a0 = c.str("actor0")?;
+        let a1 = c.str("actor1");
         if let Ok(skip) = std::env::var("SLED_SKIPJ") {
             if skip
                 .split(',')
                 .any(|k| c.kind.contains(k) || c.name.contains(k))
             {
-                return;
+                return None;
             }
         }
-        let (Some(&i0), Some(&i1)) = (self.by_name.get(a0), self.by_name.get(a1)) else {
-            return;
+        let b0 = self.actors[*self.by_name.get(a0)?].body;
+        // No second actor: the world.
+        let b1 = match a1 {
+            Some(a1) => self.actors[*self.by_name.get(a1)?].body,
+            None => self.ground?,
         };
-        let (b0, b1) = (self.actors[i0].body, self.actors[i1].body);
         let p0 = *self.bodies[b0].position();
         let p1 = *self.bodies[b1].position();
         let anchor = Vec3::from(c.vec::<3>("point0").unwrap_or([0.0; 3]));
@@ -446,7 +561,7 @@ impl World {
             }
             "PointOnLineConstraint" => JointAxesMask::LIN_Y | JointAxesMask::LIN_Z,
             "DistanceConstraint" => JointAxesMask::empty(),
-            _ => return,
+            _ => return None,
         };
         let mut j = GenericJointBuilder::new(locked)
             .local_frame1(pose(f0))
@@ -491,10 +606,27 @@ impl World {
                 .build();
             j.data.set_local_anchor1(a0);
             j.data.set_local_anchor2(a1);
-            self.joints.insert(b0, b1, j, true);
-            return;
+            return Some(self.joints.insert(b0, b1, j, true));
         }
-        self.joints.insert(b0, b1, j, true);
+        Some(self.joints.insert(b0, b1, j, true))
+    }
+
+    /// PhysX breakable joints (`maxForce`, `maxTorque`): a joint whose force or torque
+    /// over a step passes its limit goes.
+    fn break_joints(&mut self) {
+        for b in &mut self.breakable {
+            let Some(h) = b.joint else { continue };
+            let Some(j) = self.joints.get(h) else {
+                continue;
+            };
+            let i = j.impulses;
+            let f = Vec3::new(i[0], i[1], i[2]).length() / STEP;
+            let t = Vec3::new(i[3], i[4], i[5]).length() / STEP;
+            if f > b.max_force || t > b.max_torque {
+                self.joints.remove(h, true);
+                b.joint = None;
+            }
+        }
     }
 
     /// Heightfield ground from the displacement map (`0x422d50`): the strip spans
@@ -569,6 +701,7 @@ impl World {
     }
 
     pub fn reset(&mut self) {
+        self.unexplode();
         for a in &self.actors {
             if let Some(b) = self.bodies.get_mut(a.body) {
                 b.set_position(a.rest, true);
@@ -588,6 +721,230 @@ impl World {
             }
         }
         self.destruct = Default::default();
+        for b in &mut self.breakable {
+            if b.joint.is_none() {
+                let (b0, b1, j) = b.def;
+                b.joint = Some(self.joints.insert(b0, b1, j, true));
+            }
+        }
+        // The skids back on the track.
+        if self.track_def.is_some() {
+            for k in &mut self.skids {
+                if let Some(j) = k.joint.take() {
+                    self.joints.remove(j, true);
+                }
+                k.broken = false;
+            }
+            if self.track_joint.is_none() {
+                let (g, b, j) = self.track_def.unwrap();
+                self.track_joint = Some(self.joints.insert(g, b, j, true));
+            }
+            self.pieces_hit_sled(false);
+        }
+    }
+
+    /// A skid's constraint point in the world.
+    pub fn skid_position(&self, k: usize) -> Vec3 {
+        let s = &self.skids[k];
+        let b = &self.bodies[self.actors[s.actor].body];
+        mat(b.position()).transform_point3(s.anchor)
+    }
+
+    /// Break a skid's constraint (`+0xa4`). The rigid sled's slide stands for all four;
+    /// the first break replaces it with a point-on-line joint per remaining skid.
+    pub fn break_skid(&mut self, k: usize) {
+        if self.skids[k].broken {
+            return;
+        }
+        self.skids[k].broken = true;
+        if let Some(j) = self.track_joint.take() {
+            self.joints.remove(j, true);
+            let g = self.ground.unwrap();
+            for s in 0..self.skids.len() {
+                if self.skids[s].broken {
+                    continue;
+                }
+                let b = self.actors[self.skids[s].actor].body;
+                let p = *self.bodies[b].position();
+                let at = mat(&p).transform_point3(self.skids[s].anchor);
+                let frame = Mat4::from_cols(
+                    Vec3::Z.extend(0.0),
+                    Vec3::Y.extend(0.0),
+                    Vec3::NEG_X.extend(0.0),
+                    at.extend(1.0),
+                );
+                let j = GenericJointBuilder::new(JointAxesMask::LIN_Y | JointAxesMask::LIN_Z)
+                    .local_frame1(pose(frame))
+                    .local_frame2(pose(mat(&p.inverse()) * frame))
+                    .contacts_enabled(false)
+                    .build();
+                self.skids[s].joint = Some(self.joints.insert(g, b, j, true));
+            }
+            // Off the track the sled meets the falling pieces.
+            self.pieces_hit_sled(true);
+        } else if let Some(j) = self.skids[k].joint.take() {
+            self.joints.remove(j, true);
+        }
+    }
+
+    /// `0x497300` with `+0x524` set: every sled constraint breaks but the skids' and the
+    /// pilot's (`constraint_tp`). The rigid sled splits into its parts, each moving as
+    /// the sled did at its place; skids still on the track keep their constraints.
+    pub fn explode(&mut self) {
+        let Some(sb) = self.sled_body else { return };
+        if self.exploded {
+            return;
+        }
+        self.exploded = true;
+        let (pose0, lin, ang, com) = {
+            let b = &self.bodies[sb];
+            (
+                *b.position(),
+                gv(b.linvel()),
+                gv(b.angvel()),
+                gv(b.center_of_mass()),
+            )
+        };
+        if let Some(j) = self.track_joint.take() {
+            self.joints.remove(j, true);
+        }
+        for k in &mut self.skids {
+            if let Some(j) = k.joint.take() {
+                self.joints.remove(j, true);
+            }
+        }
+        let chassis = self.sled.chassis;
+        for i in 0..self.actors.len() {
+            let Some(rel) = self.actors[i].merged_rel else {
+                continue;
+            };
+            if Some(i) == chassis {
+                // The chassis keeps the sled's body, holding only its own shapes.
+                continue;
+            }
+            let at = pose0 * rel;
+            let body = RigidBodyBuilder::dynamic()
+                .pose(at)
+                .angular_damping(0.05)
+                .additional_solver_iterations(7)
+                .build();
+            let nb = self.bodies.insert(body);
+            for &c in &self.actors[i].colliders {
+                let local = rel.inverse() * *self.colliders[c].position_wrt_parent().unwrap();
+                self.colliders.set_parent(c, Some(nb), &mut self.bodies);
+                self.colliders[c].set_position_wrt_parent(local);
+            }
+            let b = &mut self.bodies[nb];
+            let m = b.mass();
+            if m < MIN_MASS {
+                b.set_additional_mass(MIN_MASS - m, true);
+            }
+            let c = gv(b.center_of_mass());
+            b.set_linvel(v(lin + ang.cross(c - com)), true);
+            b.set_angvel(v(ang), true);
+            self.actors[i].body = nb;
+            self.actors[i].rel = rm::Pose::identity();
+        }
+        // Skids still on the track ride it on their own.
+        let g = self.ground.unwrap();
+        for k in 0..self.skids.len() {
+            if self.skids[k].broken {
+                continue;
+            }
+            let a = &self.actors[self.skids[k].actor];
+            let local = a
+                .merged_rel
+                .map(|r| r.inverse())
+                .unwrap_or(rm::Pose::identity());
+            let anchor = mat(&local).transform_point3(self.skids[k].anchor);
+            let b = a.body;
+            let p = *self.bodies[b].position();
+            let at = mat(&p).transform_point3(anchor);
+            let frame = Mat4::from_cols(
+                Vec3::Z.extend(0.0),
+                Vec3::Y.extend(0.0),
+                Vec3::NEG_X.extend(0.0),
+                at.extend(1.0),
+            );
+            let j = GenericJointBuilder::new(JointAxesMask::LIN_Y | JointAxesMask::LIN_Z)
+                .local_frame1(pose(frame))
+                .local_frame2(pose(mat(&p.inverse()) * frame))
+                .contacts_enabled(false)
+                .build();
+            self.skids[k].joint = Some(self.joints.insert(g, b, j, true));
+        }
+        self.pieces_hit_sled(true);
+    }
+
+    /// Put the exploded sled's parts back on its body (reset).
+    fn unexplode(&mut self) {
+        let Some(sb) = self.sled_body else { return };
+        if !self.exploded {
+            return;
+        }
+        self.exploded = false;
+        for k in &mut self.skids {
+            if let Some(j) = k.joint.take() {
+                self.joints.remove(j, true);
+            }
+        }
+        for i in 0..self.actors.len() {
+            let Some(rel) = self.actors[i].merged_rel else {
+                continue;
+            };
+            let old = self.actors[i].body;
+            if old == sb {
+                continue;
+            }
+            for c in self.actors[i].colliders.clone() {
+                let local = rel * *self.colliders[c].position_wrt_parent().unwrap();
+                self.colliders.set_parent(c, Some(sb), &mut self.bodies);
+                self.colliders[c].set_position_wrt_parent(local);
+            }
+            self.bodies.remove(
+                old,
+                &mut self.islands,
+                &mut self.colliders,
+                &mut self.joints,
+                &mut self.multibody,
+                &mut self.soft,
+                false,
+            );
+            self.actors[i].body = sb;
+            self.actors[i].rel = rel;
+        }
+        // The slide comes back with the rest of the reset.
+    }
+
+    pub fn derailed(&self) -> bool {
+        self.skids.iter().any(|k| k.broken)
+    }
+
+    /// Breakable pieces miss the sled while it rides the track (see `new`).
+    fn pieces_hit_sled(&mut self, on: bool) {
+        let filter = if on {
+            Group::ALL
+        } else {
+            Group::ALL ^ Group::GROUP_2
+        };
+        for a in &self.actors {
+            if a.piece.is_none() {
+                continue;
+            }
+            for &c in self.bodies[a.body].colliders() {
+                self.colliders[c].set_collision_groups(InteractionGroups::new(
+                    Group::GROUP_5,
+                    filter,
+                    InteractionTestMode::And,
+                ));
+            }
+        }
+    }
+
+    /// The C runtime's `rand()` (0 to 32767), sharing the controller's generator.
+    pub fn crt_rand(&mut self) -> u32 {
+        self.rng = self.rng.wrapping_mul(214013).wrapping_add(2531011);
+        (self.rng >> 16) & 0x7fff
     }
 
     /// `0x422c60` setEnabled: off is kinematic where it stands (`0x691fb0`).
@@ -683,20 +1040,19 @@ impl World {
             drag = s.drag * s.speed * s.speed * t;
         }
         let thrust = s.thrust;
-        let b = &mut self.bodies[body];
+        // Drag and thrust act on the engine (`+0x38`) as local forces (`0x692290`, smooth
+        // impulses of force · dt); drag's vector is the world one. Thrust is scaled by
+        // min(1, run time / 5)^2.5.
+        let engine = self.engine.unwrap_or(ci);
+        let eb = self.actors[engine].body;
+        let rot = gq(*self.bodies[eb].rotation()) * gq(self.actors[engine].rel.rotation);
+        let ramp = (input.run_time as f32 / 5.0).min(1.0).max(0.0).powf(2.5);
+        let b = &mut self.bodies[eb];
         if drag > 0.0 && s.speed > 0.0 {
-            b.add_force(v(-vel / s.speed * drag), true);
+            b.add_force(v(rot * (-vel / s.speed * drag)), true);
         }
-        // Thrust along the sled's forward axis (+z).
-        let fwd = gq(*b.rotation()) * Vec3::Z;
-        if std::env::var("SLED_DBG").is_ok() {
-            eprintln!(
-                "thrust {thrust} fwd {fwd:?} vel {vel:?} sleeping {} mass {}",
-                b.is_sleeping(),
-                b.mass()
-            );
-        }
-        b.add_force(v(fwd * thrust), true);
+        b.add_force(v(rot * Vec3::Z * (thrust * ramp)), true);
+        let b = &mut self.bodies[body];
         // Brakes (`0x497300`): the value ramps at -300/s to -1000; each of the four
         // skids gets dt · value against its velocity, and stops below 0.5 m/s.
         if input.brake {
@@ -714,8 +1070,14 @@ impl World {
 
     pub fn step(&mut self, dt: f32, input: &Input, h: &mut Hierarchy) {
         if dt > 0.0 {
-            self.sled_forces(dt, input);
-            crate::destruct::update(self, dt);
+            if self.destruct.explode {
+                // `0x497300`: the explosion takes the controller's whole update.
+                self.destruct.explode = false;
+                self.explode();
+            } else {
+                self.sled_forces(dt, input);
+                crate::destruct::update(self, dt);
+            }
             self.accum += dt;
             let mut n = 0;
             while self.accum >= STEP && n < 12 {
@@ -734,6 +1096,7 @@ impl World {
                     &(),
                     &(),
                 );
+                self.break_joints();
                 self.accum -= STEP;
                 n += 1;
             }

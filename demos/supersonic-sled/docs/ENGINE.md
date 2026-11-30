@@ -45,7 +45,10 @@ the demo's files, as used by this port. `[I]` marks what is inferred rather than
   point-on-line constraints along +z (`0x49b8c0`); the rails ignore the skids
   (`0x4ab9e0`).
 - Controller: thrust ramps between low- and high-speed settings (`0x49ae80`), forces and
-  drag at `0x497300`, brakes per skid. The engine lights 1.95–2.05 s after launch
+  drag at `0x497300`, brakes per skid. Thrust and drag push the engine actor (`+0x38`,
+  `Mid_Engine`) as local smooth impulses (`0x692290`); thrust is scaled by
+  min(1, t / 5)^2.5 with t the run clock (`+0x4f8`), which the first thrust press starts
+  (`0x46ae30` → `0x466c20`). The engine lights 1.95–2.05 s after launch
   (`0x4a4f90`), driving `isEngineOn` for the flame cones.
 - The pilot group is reparented to the seat (`0x4adf80`). Body clips follow the state
   machine at `0x4a9e00` (idle, brake release, launch, loops A and B with chance
@@ -98,10 +101,23 @@ the demo's files, as used by this port. `[I]` marks what is inferred rather than
   The shapes are drawn instanced from the matrix rows; reset hides them, start shows them.
 - PhysX solver iterations are per actor and an island uses its largest; the arch, shack
   and rubble pieces have 1.
-- The bridge demolition (`+0x4c4`, from the "!" button and hotkeys): seven blasts 0.1 s
-  apart push bridge pieces from a random element, then everything is enabled
-  (`0x497300`, `0x4ad250`); skids over a fallen track section or past z = 11852.5 leave
-  the track. Not ported.
+- The bridge has 131 fixed joints (108 between elements, 23 to the world) with PhysX
+  break limits (`maxForce`/`maxTorque` 5000 to 140000); a joint goes once the force or
+  torque over a step passes them (rapier's joint impulses / step here).
+- The bridge demolition (`+0x4c4`; the B key, `0x46a040`, also switches to camera 5 and
+  starts the bridge debris with a time limit): a blast centres on a random bridge
+  element (one retry if it is already loose) moved to x = 0; elements and track sections
+  within 1/8 of the bridge's length (z 6251.5 to 6858.7) and rubble within 0.175 are
+  enabled and pushed away with d · min(s, s / (d² + 0.01)), s = 12000 (x × 1.1), 3000 and
+  120000. Blasts repeat 0.1 s apart, seven in all, then every remaining piece drops
+  (`0x497300`, `0x4ad250`). Each frame, loose elements and rubble above 25 m lose 5 % of a
+  rising velocity (`0x4ad6a0`; the rubble loop reads heights from the element list).
+- Each skid's constraint (`+0x184`) breaks past z = 11852.5 or over a fallen track
+  section i (z 6251.5 + 75.9 i, 75.9 long). Ten seconds with all four broken set
+  `+0x524`, as the "!" button does (`0x466b70`): the next controller update breaks every
+  sled constraint but the skids' and the pilot's (`constraint_tp`) instead of its usual
+  work. The button also starts fire on the engine and chassis and, above 200 m/s, sparks
+  (`0x52b840`, styles 13 to 15, `args.txt` line 16).
 
 ## Cameras
 

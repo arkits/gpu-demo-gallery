@@ -91,7 +91,8 @@ pub mod arg {
     pub const MAX_DRAWN_PARTICLES: usize = 8;
     pub const THRUST_SMOKE_PARTICLES: usize = 9;
     pub const SLED_DUST_PARTICLES: usize = 11;
-    /// `# emitters, # particles per emitter` of the triggered dust styles.
+    /// `# emitters, # particles per emitter` of the explosion and triggered dust styles.
+    pub const EXPLOSION_PARTICLES: usize = 15;
     pub const SHACK_PARTICLES: usize = 16;
     pub const ARCH_PARTICLES: usize = 17;
     pub const BRIDGE_PARTICLES: usize = 18;

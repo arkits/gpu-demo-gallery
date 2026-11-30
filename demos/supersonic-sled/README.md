@@ -29,7 +29,8 @@ install folder (the one with `bin`, `models`, `shaders`, `textures`, `audio`, `u
 | ↓ (hold) | Brakes |
 | ← → | Cameras: automatic, pilot, two chase cameras, shack, arch, bridge |
 | Enter | Back to the start |
-| Mouse | The on-screen camera buttons; thrust, brake and reset buttons |
+| b | Blow up the bridge (switches to the bridge camera) |
+| Mouse | The on-screen camera buttons; thrust, brake, reset and "!" (blow the sled apart) buttons |
 | Space | Pause |
 | m | Mute |
 | F11 (native), f (page) | Full screen |
@@ -40,7 +41,7 @@ Ported: every scene file the demo loads, all 130 shaders it uses, the render pas
 including the supersample and composite passes, the sun's shadow map with the demo's
 four shadow rigs, colour correction from the sliders, the sky, the heightfield terrain
 (drawn without tessellation), the sled's physics (thrust ramp, drag, brakes, the skids held
-to the track), the pilot's body and face clips and the clip state machine, the cameras and
+to the track and breaking off it), the pilot's body and face clips and the clip state machine, the cameras and
 their speed-triggered cuts, the jet flame cones, the spline thrust fire, brake sparks, the
 thrust smoke with the CUDA stable-fluids grid it rides on (on the CPU here) and the sounds, the HUD (thrust, brakes, speedometer, run time, the camera, controls,
 boosters and replay tabs, laid out and scaled as the original's NVGUI does), and the
@@ -48,7 +49,10 @@ breakable scenery: above 600 m/s the shack, the bridge, its rubble and track sec
 come apart behind the sled, the canyon wall drops rocks, and above 750 m/s the rock arch
 can fall, each with its dust and its thousands of CUDA debris chips (bouncing off the
 terrain height texture, on the CPU here), following the controller's triggers and
-pushes.
+pushes. The bridge holds together with the breakable joints its file describes; the b key
+blows it up with the original's seven blasts, and a sled that reaches the gap, or the end
+of the track, leaves the rails and blows apart ten seconds later, as the "!" button does
+at once: every part flies off on its own, the engine still thrusting and on fire.
 The shipped `args.txt` asks for no sled-dust particles, so like the original there is
 no sled dust. The original could not be run here for comparison (it needs a CUDA GPU and
 renders black under CrossOver), so the smoke follows the decompiled code unchecked.
@@ -56,12 +60,14 @@ renders black under CrossOver), so the smoke follows the decompiled code uncheck
 Not ported yet, so different from the original:
 
 - Hull/domain shader tessellation of the terrain; the untessellated mesh is drawn.
-- The emitter particles other than brake sparks, the thrust smoke and the bridge, shack
-  and arch dust (impact, debris, steam, booster, eject, explosion); the low-resolution
+- The emitter particles other than brake sparks, the thrust smoke, the bridge, shack
+  and arch dust and the explosion fire (impact, debris, steam, booster, eject); the low-resolution
   particle path (off in the shipped `args.txt`).
 - The crates and barrels (and their debris), the debris dust (off in the shipped
-  `args.txt`), the bridge demolition charge (the "!" button), the explosion, eject,
-  boosters and ragdoll. The sled cannot fall through a broken bridge.
+  `args.txt`), eject, boosters and the pilot's ragdoll: after an explosion the pilot
+  stays seated instead of going limp.
+- The SledController's small random shaking forces on the sled's parts: on the track
+  the rigid sled cannot feel them; after an explosion they are missing.
 - The arch: its pieces are set loose as in the original, but rapier holds the stack of
   boxes up better than PhysX 2.8 with one solver iteration, so it only sags. How far the
   original's arch falls could not be checked.
@@ -72,10 +78,13 @@ Not ported yet, so different from the original:
   presets.
 - Collision sounds; which loop plays when is reconstructed from the sounds' names.
 
-PhysX 2.8 rigid bodies and joints are rebuilt on rapier; the sled is one rigid body on a
-slide along the track (the original holds four skids to the track with point-on-line
-constraints), so it cannot derail. Falling pieces do not hit the sled, which keeps the
-slide steady; the original lets them.
+PhysX 2.8 rigid bodies and joints are rebuilt on rapier; on the track the sled is one
+rigid body on a slide (the original holds four skids to the track with point-on-line
+constraints and joins its 81 parts with joints). When a skid comes off, the slide becomes
+one point-on-line joint per remaining skid; the explosion splits the body into its parts
+without the joints between them, as the original breaks them all. Falling pieces miss
+the sled while it is on the track, which keeps the slide steady; the original lets them
+hit it.
 
 The original's depth-resolve pass, as the files describe it, converts depth with the
 supersample camera's projection, which makes every view depth a tenth of the real one.

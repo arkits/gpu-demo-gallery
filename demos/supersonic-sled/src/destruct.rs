@@ -104,7 +104,25 @@ pub struct State {
     pub shack_hit: bool,
     /// The arch event started this frame (its debris starts, `0x4a7610`).
     pub arch_fall: bool,
+    /// The bridge debris starts this frame without a time limit (`0x4a7770` only).
+    pub bridge_debris: bool,
+    /// `+0x4c4`: a demolition blast is due (the B key sets it).
+    pub demolish: bool,
+    /// `+0x4c8`, `+0x4d0`: seconds since the last blast (0 when idle), blasts so far.
+    pub demolish_t: f64,
+    pub demolish_n: u32,
+    /// `+0x190`: seconds with every skid constraint broken.
+    pub derailed_t: f64,
+    /// `+0x524`: the sled is to break apart (the "!" button, or 10 s off the track).
+    pub explode: bool,
 }
+
+/// The bridge's extent along the track and its eight track sections (`0x497300`).
+pub const BRIDGE_Z0: f32 = 6251.5;
+pub const BRIDGE_Z1: f32 = 6858.699;
+pub const SECTION: f32 = 75.8999;
+/// A skid past this leaves the end of the track.
+pub const TRACK_END: f32 = 11852.5;
 
 fn list(w: &World, p: Piece) -> Vec<usize> {
     (0..w.actors.len())
@@ -112,13 +130,186 @@ fn list(w: &World, p: Piece) -> Vec<usize> {
         .collect()
 }
 
-/// `0x4a7770`.
+/// The SledController's destruction work for one frame, in `0x497300`'s order: the
+/// scenery triggers (`0x4a7770`), the skid constraints, a demolition blast, the damping
+/// of rising bridge pieces (`0x4ad6a0`) and the blast timer.
 pub fn update(w: &mut World, dt: f32) {
+    if w.sled.chassis.is_none() {
+        return;
+    }
+    scenery(w, dt);
+    skids(w, dt);
+    if w.destruct.demolish {
+        w.destruct.demolish = false;
+        w.destruct.demolish_t += dt as f64;
+        blast(w);
+    }
+    damp_rising(w);
+    let d = &mut w.destruct;
+    if d.demolish_t > 0.0 {
+        d.demolish_t += dt as f64;
+    }
+    if d.demolish_t > 0.1 {
+        if d.demolish_n == 6 {
+            collapse(w);
+            w.destruct.demolish_t = 0.0;
+            w.destruct.demolish_n = 0;
+        } else {
+            d.demolish = true;
+            d.demolish_t = 0.01;
+            d.demolish_n += 1;
+        }
+    }
+}
+
+/// `0x497300`: a skid's point-on-line constraint breaks past the end of the track or
+/// over a fallen bridge section; ten seconds with all four broken, the sled explodes.
+fn skids(w: &mut World, dt: f32) {
+    let track = list(w, Piece::Track);
+    let mut intact = 0;
+    for k in 0..w.skids.len() {
+        if w.skids[k].broken {
+            continue;
+        }
+        let z = w.skid_position(k).z;
+        if TRACK_END < z {
+            w.break_skid(k);
+        }
+        for (s, &i) in track.iter().enumerate() {
+            if w.enabled(i) {
+                let a = s as f32 * SECTION + BRIDGE_Z0;
+                if a < z && z < a + SECTION {
+                    w.break_skid(k);
+                    break;
+                }
+            }
+        }
+        // Counted even when it broke just now.
+        intact += 1;
+    }
+    if intact == 0 {
+        w.destruct.derailed_t += dt as f64;
+        if w.destruct.derailed_t > 10.0 {
+            w.destruct.explode = true;
+        }
+    }
+}
+
+/// The push on a piece at `p` from a blast at `c`: away from it, strength / (d² + 0.01),
+/// at most `strength` (`std::min`), x scaled by `xs`.
+fn push(p: Vec3, c: Vec3, strength: f32, xs: f32) -> Vec3 {
+    let d = p - c;
+    let s = (1.0 / (d.length_squared() + 0.01) * strength).min(strength);
+    Vec3::new(d.x * s * xs, d.y * s, d.z * s)
+}
+
+/// One demolition blast (`0x497300` with `+0x4c4` set): centred on a random bridge
+/// element (one retry if it has gone), moved to x = 0; bridge elements within 1/8 of the
+/// bridge's length, rubble within 0.175 and track sections within 1/8 are enabled and
+/// pushed away, 12000, 3000 and 120000 strong.
+fn blast(w: &mut World) {
+    // Three draws whose values the blast never uses.
+    let _ = w.rand_range(-10.0, 10.0);
+    let _ = w.rand_range(-100.0, 10.0);
+    let _ = w.rand_range(BRIDGE_Z0, BRIDGE_Z1);
+    let r1 = (BRIDGE_Z1 - BRIDGE_Z0) * 0.125;
+    let r2 = (BRIDGE_Z1 - BRIDGE_Z0) * 0.175;
+    let bridge = list(w, Piece::Bridge);
+    if bridge.is_empty() {
+        return;
+    }
+    let mut e = bridge[w.crt_rand() as usize % bridge.len()];
+    if w.enabled(e) {
+        e = bridge[w.crt_rand() as usize % bridge.len()];
+    }
+    let mut c = w.position(e);
+    c.x = 0.0;
+    for &i in &bridge {
+        if w.enabled(i) {
+            continue;
+        }
+        let p = w.position(i);
+        if p.distance(c) < r1 {
+            if !w.destruct.bridge_broken {
+                w.destruct.bridge_broken = true;
+                w.destruct.bridge_fall = true;
+            }
+            let j = push(p, c, 12000.0, 1.1);
+            w.set_enabled(i, true);
+            w.impulse(i, j);
+            if w.rand_range(0.0, 1.0) > 0.8 {
+                w.destruct.events.push((Piece::Bridge, p));
+            }
+        }
+    }
+    for i in list(w, Piece::Rubble) {
+        if w.enabled(i) {
+            continue;
+        }
+        let p = w.position(i);
+        if p.distance(c) < r2 {
+            let j = push(p, c, 3000.0, 1.0);
+            w.set_enabled(i, true);
+            w.impulse(i, j);
+        }
+    }
+    // The rubble shapes show once the bridge has gone (`+0x3b8`): `bridge_broken`.
+    for i in list(w, Piece::Track) {
+        if w.enabled(i) {
+            continue;
+        }
+        let p = w.position(i);
+        if p.distance(c) < r1 {
+            let j = push(p, c, 120000.0, 1.0);
+            w.set_enabled(i, true);
+            w.impulse(i, j);
+        }
+    }
+}
+
+/// `0x4ad250`, after the seventh blast: everything still standing drops.
+fn collapse(w: &mut World) {
+    for p in [Piece::Bridge, Piece::Rubble, Piece::Track] {
+        for i in list(w, p) {
+            if !w.enabled(i) {
+                w.set_enabled(i, true);
+                w.impulse(i, Vec3::new(0.0, -1.0, 0.0));
+            }
+        }
+    }
+}
+
+/// `0x4ad6a0`, every frame: falling bridge elements and rubble more than 25 m up lose
+/// 5% of a rising velocity. The rubble loop reads its heights from the bridge list at
+/// the same index (as the original does).
+fn damp_rising(w: &mut World) {
+    let bridge = list(w, Piece::Bridge);
+    let rubble = list(w, Piece::Rubble);
+    for (k, &i) in bridge.iter().chain(rubble.iter()).enumerate() {
+        if !w.enabled(i) {
+            continue;
+        }
+        let at = if k < bridge.len() {
+            i
+        } else {
+            *bridge.get(k - bridge.len()).unwrap_or(&i)
+        };
+        let mut v = w.linvel(i);
+        if w.position(at).y > 25.0 && v.y > 0.0 {
+            v.y -= v.y * 0.05;
+            w.set_linvel(i, v);
+        }
+    }
+}
+
+/// `0x4a7770`.
+fn scenery(w: &mut World, dt: f32) {
     let Some(ci) = w.sled.chassis else { return };
     w.destruct.events.clear();
     w.destruct.bridge_fall = false;
     w.destruct.shack_hit = false;
     w.destruct.arch_fall = false;
+    w.destruct.bridge_debris = false;
     w.destruct.time += dt as f64;
     let sled = w.position(ci);
     let z = sled.z;
@@ -206,6 +397,7 @@ pub fn update(w: &mut World, dt: f32) {
             if !w.destruct.bridge_broken {
                 w.destruct.bridge_broken = true;
                 w.destruct.bridge_fall = true;
+                w.destruct.bridge_debris = true;
             }
             w.set_enabled(i, true);
             let a = w.rand_range(-1.0, 1.0);
