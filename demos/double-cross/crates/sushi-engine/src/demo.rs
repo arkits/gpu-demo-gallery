@@ -1905,20 +1905,45 @@ fn fill(out: &mut [[f32; 4]], uniforms: &[Uniform], file: &ShaderFile, ctx: &Con
         // Replicated declarations become individual engine parameters in .ssh files,
         // while the HLSL still addresses them as elements of one array.
         if count > 1 && direct.is_none() {
-            let first = usize::from(!file.vars.contains_key(&format!("{}0", u.name)));
-            if let Some(var) = file.vars.get(&format!("{}{first}", u.name)) {
+            // This runs for every draw: the names are built in one buffer.
+            let mut name = String::with_capacity(u.name.len() + 4);
+            let first = usize::from(!file.vars.contains_key(numbered(&mut name, &u.name, 0)));
+            if let Some(var) = file.vars.get(numbered(&mut name, &u.name, first)) {
                 if fill_array(dst, stride, var, ctx) {
                     continue;
                 }
                 for (i, chunk) in dst.chunks_exact_mut(stride).enumerate() {
-                    let name = format!("{}{}", u.name, first + i);
-                    fill_value(chunk, &name, file, ctx, &[]);
+                    fill_value(
+                        chunk,
+                        numbered(&mut name, &u.name, first + i),
+                        file,
+                        ctx,
+                        &[],
+                    );
                 }
                 continue;
             }
         }
         fill_value(dst, &u.name, file, ctx, &u.default);
     }
+}
+
+/// `base` followed by `n` in decimal, written into `to`.
+fn numbered<'a>(to: &'a mut String, base: &str, n: usize) -> &'a str {
+    to.clear();
+    to.push_str(base);
+    let mut digits = [0u8; 20];
+    let (mut at, mut left) = (digits.len(), n);
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (left % 10) as u8;
+        left /= 10;
+        if left == 0 {
+            break;
+        }
+    }
+    to.extend(digits[at..].iter().map(|d| char::from(*d)));
+    to
 }
 
 /// Fills the large arrays, of bones and of transferred light, numbered from the first one's
@@ -1971,34 +1996,41 @@ fn fill_value(out: &mut [[f32; 4]], name: &str, file: &ShaderFile, ctx: &Context
         .get(name)
         .or_else(|| ctx.params.get(name))
         .copied();
-    let values = local
-        .map(|v| vec![v])
-        .or_else(|| edited.and_then(|v| v.at(ctx.time)).map(|v| vec![v]))
-        .or_else(|| {
-            source.and_then(|s| {
-                if s.first()?.eq_ignore_ascii_case("ScriptVariable") {
-                    ctx.frame.script.get(s.get(1)?.trim_matches('"')).cloned()
-                } else {
-                    builtin(s.first()?, &s[1..], ctx)
-                }
-            })
-        })
-        .or_else(|| builtin(name, &[], ctx))
-        .unwrap_or_else(|| {
-            let v = var
-                .map(|v| v.default.as_slice())
-                .filter(|v| !v.is_empty())
-                .unwrap_or(default);
-            (0..out.len().min(v.len().div_ceil(4)))
-                .map(|r| std::array::from_fn(|j| v.get(r * 4 + j).copied().unwrap_or(0.0)))
-                .collect()
-        });
-    for (dst, src) in out.iter_mut().zip(values) {
-        *dst = if var.is_some_and(|v| v.kind == VarKind::Float) {
-            [src[0]; 4]
-        } else {
-            src
-        };
+    let float = var.is_some_and(|v| v.kind == VarKind::Float);
+    let mut put = |values: &[[f32; 4]]| {
+        for (dst, src) in out.iter_mut().zip(values) {
+            *dst = if float { [src[0]; 4] } else { *src };
+        }
+    };
+    // In order: the object's own value, an edited one, the engine's for the declared
+    // source, the engine's for the name, the shader's default.
+    if let Some(v) = local.or_else(|| edited.and_then(|v| v.at(ctx.time))) {
+        return put(&[v]);
+    }
+    if let Some(s) = source
+        && let Some(first) = s.first()
+    {
+        if first.eq_ignore_ascii_case("ScriptVariable") {
+            if let Some(v) = s
+                .get(1)
+                .and_then(|n| ctx.frame.script.get(n.trim_matches('"')))
+            {
+                return put(v);
+            }
+        } else if let Some(v) = builtin(first, &s[1..], ctx) {
+            return put(&v);
+        }
+    }
+    if let Some(v) = builtin(name, &[], ctx) {
+        return put(&v);
+    }
+    let v = var
+        .map(|v| v.default.as_slice())
+        .filter(|v| !v.is_empty())
+        .unwrap_or(default);
+    for (r, dst) in out.iter_mut().enumerate().take(v.len().div_ceil(4)) {
+        let src: [f32; 4] = std::array::from_fn(|j| v.get(r * 4 + j).copied().unwrap_or(0.0));
+        *dst = if float { [src[0]; 4] } else { src };
     }
 }
 
@@ -2017,7 +2049,19 @@ fn scale_of(args: &[String]) -> f32 {
 }
 
 fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> {
-    let name_lc = name.trim_matches('"').to_ascii_lowercase();
+    // Lower case without allocating: this is asked for every constant of every draw.
+    let trimmed = name.trim_matches('"');
+    let mut short = [0u8; 64];
+    let long;
+    let name_lc: &str = if trimmed.len() <= short.len() && trimmed.is_ascii() {
+        let bytes = &mut short[..trimmed.len()];
+        bytes.copy_from_slice(trimmed.as_bytes());
+        bytes.make_ascii_lowercase();
+        std::str::from_utf8(bytes).unwrap_or_default()
+    } else {
+        long = trimmed.to_ascii_lowercase();
+        &long
+    };
     let idx = |prefix: &str| {
         name_lc
             .strip_prefix(prefix)
@@ -2077,7 +2121,7 @@ fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> 
         .unwrap_or(0);
     let eye = ctx.eye;
     let vector = |v: Vec3, w| vec![v.extend(w).to_array()];
-    Some(match name_lc.as_str() {
+    Some(match name_lc {
         "wvp" | "vp" => matrix_registers(eye.view_proj),
         "w" => matrix_registers(Mat4::IDENTITY),
         "view" | "v" => matrix_registers(eye.view),
@@ -2934,16 +2978,17 @@ impl Demo {
             })
             .collect();
         if flags & TRANS != 0 {
-            active.sort_by(|a, b| {
-                let distance = |i: &Instance| {
-                    i.clip
-                        .bounds(d.frame.time - i.start)
-                        .map_or(0.0, |(_, _, c, _)| {
-                            c.distance_squared(d.eye.camera.position)
-                        })
-                };
-                distance(b).total_cmp(&distance(a))
-            });
+            // Farthest first. The distances are worked out once, not in every comparison.
+            let distance = |i: &Instance| {
+                i.clip
+                    .bounds(d.frame.time - i.start)
+                    .map_or(0.0, |(_, _, c, _)| {
+                        c.distance_squared(d.eye.camera.position)
+                    })
+            };
+            let mut far: Vec<_> = active.iter().map(|i| (distance(i), *i)).collect();
+            far.sort_by(|a, b| b.0.total_cmp(&a.0));
+            active = far.into_iter().map(|f| f.1).collect();
         }
         for i in active {
             let model = &models[i.model];
