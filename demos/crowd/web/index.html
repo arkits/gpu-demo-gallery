@@ -140,7 +140,11 @@
       return status(`Could not start: ${e.message ?? e}`, true);
     }
     status("Preparing graphics…");
-    while (!player.ready()) await new Promise((r) => setTimeout(r, 30));
+    // Each call compiles the shaders of one more moment of the show.
+    while (!player.ready()) {
+      status(`Preparing graphics… ${Math.round(player.warmed() * 100)}%`);
+      await new Promise((r) => setTimeout(r, 30));
+    }
     data.archive = data.intro = data.loop = data.logo = null;
     $("start").hidden = true;
     canvas.focus();

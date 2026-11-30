@@ -32,8 +32,11 @@ impl WebPlayer {
             .map(WebPlayer)
             .map_err(|e| JsError::new(&e.to_string()))
     }
-    pub fn ready(&self) -> bool {
+    pub fn ready(&mut self) -> bool {
         self.0.ready()
+    }
+    pub fn warmed(&self) -> f32 {
+        self.0.warmed()
     }
     pub fn resize(&mut self, width: u32, height: u32) {
         self.0.resize(width, height);

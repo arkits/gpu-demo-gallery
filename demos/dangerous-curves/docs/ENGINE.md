@@ -32,3 +32,9 @@ Particle changes are stepped at a fixed rate for repeatable seeking. The samplin
 motion blur, and some lighting operations is an approximation of the Direct3D renderer.
 The player has its own controls and uses the archive's playable chapters. The original
 installer, menus, and legacy wireframe variants are outside the playback path.
+
+Before the start the player draws a moment every four seconds of every chapter, one per
+call of `Player::ready`. WebGPU and Metal compile a pipeline when it is first drawn, so
+without this each camera cut that brings in new shaders stalls the picture, for seconds at
+the worst, while the music goes on. The first visit waits longer for it; browsers keep the
+compiled shaders for later ones. `examples/bench.rs` times the drawing of a span.

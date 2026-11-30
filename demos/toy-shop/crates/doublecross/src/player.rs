@@ -11,6 +11,9 @@ use crate::Show;
 
 type Error = Box<dyn std::error::Error>;
 
+/// Seconds between the moments drawn before the start.
+const WARM_STEP: f32 = 4.0;
+
 pub struct Player {
     gpu: Gpu,
     surface: wgpu::Surface<'static>,
@@ -21,6 +24,10 @@ pub struct Player {
     demo: Demo,
     pub show: Show,
     ready: Arc<AtomicBool>,
+    /// Moments still to draw before the start, last first: see `ready`.
+    warm: Vec<(usize, f32)>,
+    /// How many there were.
+    warm_all: usize,
 }
 
 impl Player {
@@ -66,9 +73,23 @@ impl Player {
         demo.warm_up(&gpu, &mut enc, &targets, 0.0);
         demo.forget_files();
         gpu.queue.submit([enc.finish()]);
-        let done = ready.clone();
-        gpu.queue
-            .on_submitted_work_done(move || done.store(true, Ordering::Release));
+        // A moment every few seconds of every chapter, so that the shaders a later cut
+        // brings in are compiled before the start and not in the middle of the show,
+        // where each one stalls the picture while the music goes on.
+        let mut warm = Vec::new();
+        for (c, chapter) in demo.chapters().iter().enumerate() {
+            let mut t = WARM_STEP * 0.5;
+            while t < chapter.duration() {
+                warm.push((c, t));
+                t += WARM_STEP;
+            }
+        }
+        warm.reverse();
+        if warm.is_empty() {
+            let done = ready.clone();
+            gpu.queue
+                .on_submitted_work_done(move || done.store(true, Ordering::Release));
+        }
         let show = demo.chapters().iter().map(|c| f64::from(c.duration()));
         let fades = &demo.settings;
         let fades = (f64::from(fades.fade_in), f64::from(fades.fade_out));
@@ -84,6 +105,8 @@ impl Player {
             demo,
             show,
             ready,
+            warm_all: warm.len(),
+            warm,
         })
     }
 
@@ -95,10 +118,33 @@ impl Player {
             .collect()
     }
 
-    /// True once the GPU has compiled everything. Poll before starting.
-    pub fn ready(&self) -> bool {
+    /// True once the GPU has compiled everything. Poll before starting: each call draws
+    /// one of the moments that are left, so the caller stays responsive between them.
+    pub fn ready(&mut self) -> bool {
+        if let Some((chapter, time)) = self.warm.pop() {
+            let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+            self.demo
+                .draw(&self.gpu, &mut enc, &self.targets, chapter, time, None);
+            if self.warm.is_empty() {
+                // Leave the show where it was after loading, at its opening.
+                self.demo.warm_up(&self.gpu, &mut enc, &self.targets, 0.0);
+            }
+            self.gpu.queue.submit([enc.finish()]);
+            if self.warm.is_empty() {
+                let done = self.ready.clone();
+                self.gpu
+                    .queue
+                    .on_submitted_work_done(move || done.store(true, Ordering::Release));
+            }
+            return false;
+        }
         let _ = self.gpu.device.poll(wgpu::PollType::Poll);
         self.ready.load(Ordering::Acquire)
+    }
+
+    /// How far the drawing before the start has come, from 0 to 1.
+    pub fn warmed(&self) -> f32 {
+        1.0 - self.warm.len() as f32 / self.warm_all.max(1) as f32
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
