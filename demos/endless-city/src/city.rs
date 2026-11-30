@@ -99,6 +99,11 @@ struct Rule {
 
 #[derive(Clone, Copy)]
 struct State<'a> {
+    /// The product of the enclosing frames' transform records.
+    base: Mat4,
+    /// `base` with this frame's one pending record applied. A transform,
+    /// inverse, attachment transform or reset op replaces that record
+    /// (0x6dec60, 0x6deb00, 0x6df720, 0x6e0130); it does not compose with it.
     transform: Mat4,
     attachment: Option<&'a [Attachment]>,
     material: i32,
@@ -130,13 +135,6 @@ fn block_seed(coord: IVec2) -> u32 {
     (coord.x as u32 & 0xffff) | (coord.y as u32).wrapping_mul(0x0123_0000)
 }
 
-// Inverse transform constants read the node's cached inverse (0x1400933b0).
-// For shiftDownTransform that cache is never refreshed in the original, so
-// `!shiftDown` leaves the transform unchanged. Turning only this inverse into
-// a no-op matches 2,576 more instances in the captured 5x5 block window, and
-// no other inverse token improves the match.
-const STALE_INVERSES: [&str; 1] = ["shiftDown"];
-
 struct Random(u32);
 
 impl Random {
@@ -145,17 +143,20 @@ impl Random {
         self.0
     }
 
+    /// `min` plus an inclusive draw over `max - min` (0x6397f0). An unset
+    /// maximum reads as 0 and draws nothing. The original subtracts without
+    /// checking, so a maximum below the minimum still draws over the wrapped
+    /// range: RotationPlacer `count 6 maxCount 4` yields 6 or 7.
     fn between(&mut self, min: u32, max: u32) -> u32 {
-        if max <= min {
-            min
-        } else {
-            let count = 1 + max - min;
-            min + self.index(count)
+        if max == 0 || max == min {
+            return min;
         }
+        min.wrapping_add(self.index(max.wrapping_sub(min).wrapping_add(1)))
     }
 
     fn index(&mut self, count: u32) -> u32 {
-        let shift = 30u32.saturating_sub(count.ilog2());
+        // The shift wraps like the original's `(0x1e - bits) & 0x1f`.
+        let shift = 30u32.wrapping_sub(count.ilog2()) & 31;
         (self.next() >> shift) % count
     }
 
@@ -479,6 +480,7 @@ impl City {
             block_seed: block_seed(coord),
         };
         let mut state = State {
+            base: Mat4::IDENTITY,
             transform: Mat4::IDENTITY,
             attachment: None,
             material: 1,
@@ -523,6 +525,8 @@ impl<'a> Evaluator<'a, '_> {
                 "[" => {
                     stack.push((*state, self.rng.0));
                     state.parent_seed = Some(self.rng.0);
+                    // `[` copies the frame with an empty pending record.
+                    state.base = state.transform;
                 }
                 "]" => {
                     if let Some((prior, seed)) = stack.pop() {
@@ -578,12 +582,12 @@ impl<'a> Evaluator<'a, '_> {
                 };
             }
             Operation::Transform(t) => {
-                if inverse && STALE_INVERSES.contains(&token) {
-                    return;
-                }
-                state.transform *= if inverse { t.inverse() } else { *t }
+                state.transform = state.base * if inverse { t.inverse() } else { *t };
             }
             Operation::Reset(operation) => {
+                if operation.starts_with("reset_") {
+                    state.transform = state.base;
+                }
                 let m = &mut state.transform;
                 match operation.as_str() {
                     "reset_translation" => m.w_axis = Vec3::ZERO.extend(1.0),
@@ -646,6 +650,7 @@ impl<'a> Evaluator<'a, '_> {
                     };
                     let mut nested = State {
                         parent_seed: Some(seed),
+                        base: state.transform,
                         ..*state
                     };
                     let angle = start + (stop - start) * i as f32 / count as f32;
@@ -738,6 +743,7 @@ impl<'a> Evaluator<'a, '_> {
                         parent_seed: Some(seed),
                         ..*state
                     };
+                    nested.base = state.transform;
                     nested.transform *= transform;
                     sequence(self, &mut nested);
                 }
@@ -746,6 +752,7 @@ impl<'a> Evaluator<'a, '_> {
             Operation::AttachTransform(name) => {
                 if let Some(points) = state.attachment {
                     if let Some(point) = points.iter().find(|p| p.name == *name) {
+                        state.transform = state.base;
                         state.transform *= if inverse {
                             point.transform.inverse()
                         } else {
@@ -772,6 +779,7 @@ impl<'a> Evaluator<'a, '_> {
                             Random::nested_seed(seed, i as u32)
                         };
                         let mut nested = State {
+                            base: state.transform,
                             transform: state.transform * point.transform,
                             parent_seed: Some(seed),
                             ..*state
