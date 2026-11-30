@@ -38,8 +38,10 @@ impl Camera {
         self.frame.inverse()
     }
     pub fn projection(&self, aspect: f32) -> Mat4 {
-        // Square pixels: the vertical view follows the window's shape.
-        let fovy = 2.0 * ((self.fov * 0.5).tan() / aspect).atan();
+        // Square pixels. `fov` spans the original's 4:3 screen, which fixes the
+        // vertical view: a wider window shows more at the sides instead of
+        // cutting the top and bottom off, a narrower one more above and below.
+        let fovy = 2.0 * ((self.fov * 0.5).tan() / aspect.min(4.0 / 3.0)).atan();
         // x right, y up, z ahead; depth 0 at `near`, 1 at `far`.
         let f = 1.0 / (fovy * 0.5).tan();
         let (n, far) = (self.near, self.far.min(self.near * 1.0e5));
