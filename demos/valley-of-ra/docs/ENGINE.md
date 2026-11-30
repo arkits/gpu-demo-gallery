@@ -129,7 +129,9 @@ their files; that it opens with the same 1.7 is inferred. [I]
 
 The camera (`rcamera.c`): horizontal field of view 60 degrees by default,
 near 1, far 65535, looking along its frame's z with y up; the view is the
-inverse of its frame (`0x41e480`).
+inverse of its frame (`0x41e480`). That angle spans the original's 4:3
+screen. The port keeps the 4:3 vertical view in a wider window, which then
+shows more at the sides; a narrower one shows more above and below.
 
 ### 3D Studio and VQ models
 
