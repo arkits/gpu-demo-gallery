@@ -30,6 +30,13 @@ await page.keyboard.press("ArrowRight");
 await page.keyboard.down("ArrowUp");
 await page.waitForTimeout(8000);
 await page.screenshot({ path: `${out}/run.png` });
+// BLAST=1: press b (the bridge demolition) and measure through the collapse.
+if (process.env.BLAST) {
+  await page.keyboard.press("b");
+  const b = await frames(5000);
+  check(b.fps > 5, `demolition: ${b.fps.toFixed(0)} fps, worst ${b.worst.toFixed(0)} ms`);
+  await page.screenshot({ path: `${out}/blast.png` });
+}
 // RUN_SECS=24: keep going through the shack (≈13 s) and bridge (≈20 s) breaking.
 const more = Number(process.env.RUN_SECS || 0) * 1000 - 8000;
 if (more > 0) {
