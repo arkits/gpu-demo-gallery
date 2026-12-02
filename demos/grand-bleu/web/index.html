@@ -106,13 +106,6 @@
   const still = params.has("time");
   let files = null, player = null;
 
-  // No sound in this demo, but keep the small harness so cues() is harmless.
-  const sound = {
-    open() {},
-    cue() {},
-    mute() {},
-  };
-
   function offer() {
     $("play").hidden = false;
     $("play").focus();
@@ -157,7 +150,6 @@
         else document.documentElement.dataset.done = n;
         return;
       }
-      for (const c of player.cues()) sound.cue(c);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
