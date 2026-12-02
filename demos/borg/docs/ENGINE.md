@@ -19,8 +19,6 @@ inferences.
 
 ## Differences from the original
 
-- It begins with all textures on; the original begins with none and has the presenter add
-  them one by one.
 - 60 steps a second [I: the original moves once a frame].
 - Sides that face away are left out by their plane, and nothing needs a depth buffer.
 - Wide windows show more at the sides. Dragging and scrolling are new.

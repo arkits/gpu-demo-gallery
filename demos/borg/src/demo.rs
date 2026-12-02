@@ -204,7 +204,7 @@ impl Demo {
             sets: [sets[0], sets[1]],
             spot: gl.texture(gpu, &files.image("spot1.ppm")?, spot),
             // The original begins with none and lets the presenter add them.
-            on: 0xff,
+            on: 0,
             background: true,
             linear: true,
             ambient: 50.0,

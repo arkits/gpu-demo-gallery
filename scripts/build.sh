@@ -55,7 +55,7 @@ shot() {
   rm -f "$out"
 }
 crop=in_w:in_h
-shot borg 10 68
+shot borg 10 123457
 shot bubble 1 3p
 shot lightning 2 " "
 shot npr-hatching 1 1
