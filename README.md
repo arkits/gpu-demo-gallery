@@ -104,6 +104,7 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 - `scripts/build.sh` assembles `dist/` and renders or crops the gallery screenshots.
 - `scripts/deploy-cloudflare.sh` builds and deploys the gallery with Wrangler.
 - `scripts/telemetry.html` is the Sentry (errors) and PostHog (page views, usage) block that every page carries. `scripts/telemetry.py` copies it into `web/index.html` and each `demos/*/web/index.html`; `--check` reports pages that lack it or have an old copy. Telemetry is off on localhost, under WebDriver, for `?time=` and `?t=` stills, and with `?notrack`.
+- `tools/audit/audit.mjs` opens pages in headless Chrome, with WebGPU or without, and records console errors, failed requests, frame rates and screenshots: a check of every live page, or of sites built locally, before and after a deployment. Its header has the usage.
 - `docs/PORT_PLAN.md` records the format research and porting plan for the later demos.
 
 ## Build the gallery
