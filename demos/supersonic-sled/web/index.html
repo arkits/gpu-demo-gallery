@@ -94,6 +94,7 @@
     try {
       [canvas.width, canvas.height] = size();
       player = await WebPlayer.create(canvas, files);
+      files.free();
       files = null;
     } catch (e) {
       console.error(e);
@@ -117,34 +118,45 @@
     };
     requestAnimationFrame(tick);
     const key = (down) => (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (down && (e.metaKey || e.ctrlKey || e.altKey || e.repeat)) return;
       if (down && (e.key === "f" || e.key === "F")) {
         document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-      } else if (!(down && e.repeat) && player.key(e.key, down)) {
+      } else if (player.key(e.key, down)) {
         e.preventDefault();
       }
     };
-    const pointer = (down) => (e) => {
+    let pointerId = null;
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || pointerId !== null) return;
+      canvas.setPointerCapture(e.pointerId);
+      pointerId = e.pointerId;
       const r = canvas.getBoundingClientRect();
-      player.pointer((e.clientX - r.left) * scale(), (e.clientY - r.top) * scale(), down);
+      player.pointer((e.clientX - r.left) * scale(), (e.clientY - r.top) * scale(), true);
+    });
+    const releasePointer = (e) => {
+      if (e.pointerId !== pointerId) return;
+      pointerId = null;
+      player.pointer(0, 0, false);
     };
-    canvas.addEventListener("pointerdown", pointer(true));
-    addEventListener("pointerup", pointer(false));
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      canvas.addEventListener(type, releasePointer);
+    }
     addEventListener("keydown", key(true));
     addEventListener("keyup", key(false));
+    addEventListener("blur", () => {
+      const id = pointerId;
+      pointerId = null;
+      if (id !== null && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+      player.release_input();
+    });
     window.demo = { player };
   }
 
-  try {
-    await init();
-  } catch (e) {
-    console.error(e);
-    status(`Could not load the player: ${e.message ?? e}`, true);
-  }
   $("play").addEventListener("click", start);
   const mb = (n) => (n / 1e6).toFixed(1);
   try {
     if (!navigator.gpu) throw new Error("this browser has no WebGPU");
+    await init();
     const manifest = await fetch("./local/assets.json");
     if (!manifest.ok || !manifest.headers.get("content-type")?.includes("json")) throw new Error("the demo files are not on this server");
     const { files: names, size: total } = await manifest.json();
@@ -175,7 +187,7 @@
   } catch (e) {
     console.error(e);
     $("progress").hidden = true;
-    status(`Could not get the demo files: ${e.message ?? e}`, true);
+    status(`Could not load the demo: ${e.message ?? e}`, true);
   }
 </script>
 </body>

@@ -47,7 +47,7 @@ fn key_of(name: &str) -> Option<Key> {
 
 #[wasm_bindgen]
 impl WebPlayer {
-    pub async fn create(canvas: HtmlCanvasElement, files: WebFiles) -> Result<WebPlayer, JsError> {
+    pub async fn create(canvas: HtmlCanvasElement, files: &WebFiles) -> Result<WebPlayer, JsError> {
         let size = (canvas.width().max(1), canvas.height().max(1));
         let desc = wgpu::InstanceDescriptor::new_without_display_handle();
         let instance = wgpu::util::new_instance_with_webgpu_detection(desc).await;
@@ -85,7 +85,6 @@ impl WebPlayer {
         config.view_formats = vec![view_format];
         surface.configure(&device, &config);
         let demo = Demo::new(&files.0, device, queue, view_format, size);
-        drop(files);
         Ok(WebPlayer {
             surface,
             config,
@@ -163,6 +162,10 @@ impl WebPlayer {
     pub fn pointer(&mut self, x: f32, y: f32, down: bool) {
         let size = (self.config.width, self.config.height);
         self.demo.click(glam::Vec3::new(x, y, 0.0), down, size);
+    }
+
+    pub fn release_input(&mut self) {
+        self.demo.release_input();
     }
 
     /// A key by its DOM `KeyboardEvent.key`; returns whether the demo used it.

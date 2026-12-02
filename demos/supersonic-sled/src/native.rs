@@ -165,6 +165,7 @@ impl ApplicationHandler for App {
         let Some(g) = self.gfx.as_mut() else { return };
         match ev {
             WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Focused(false) => g.demo.release_input(),
             WindowEvent::Resized(s) => {
                 g.config.width = s.width.max(1);
                 g.config.height = s.height.max(1);

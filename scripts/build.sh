@@ -6,18 +6,37 @@ cd "$(dirname "$0")/.."
 D=${DEMOS:-$PWD/demos}
 # A port not yet moved into demos/ is still beside this repository.
 at() { if [ -d "$D/$1" ]; then echo "$D/$1"; else echo "$PWD/../$1"; fi; }
-mkdir -p dist/img
+mkdir -p dist/img/t
+scratch=$(mktemp -d "$PWD/dist/img/.build.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
 cp web/index.html dist/
+
+# Publish the JPEG only after ffmpeg produces a frame. Keep the last good one
+# if the source is missing, unreadable or too small for the expected crop.
+convert_frame() {
+  rm -f "$scratch/frame.jpg"
+  ffmpeg -v error -y -i "$1" -vf "$3" -frames:v 1 -q:v "$4" "$scratch/frame.jpg" &&
+    [ -s "$scratch/frame.jpg" ] && mv -f "$scratch/frame.jpg" "$2"
+}
+
+keep_or_skip() {
+  if [ -f "dist/img/$1.jpg" ]; then
+    echo "keep $1: $2, using existing image" >&2
+  else
+    echo "skip $1: $2 and no existing image" >&2
+  fi
+}
+
 # make NAME SOURCE CROP. Some frames are pre-rendered by another session's
 # `dev.sh compare`; when that PNG is absent, keep the image already in dist/img.
 make() {
   src=$(at "${2%%/*}")/${2#*/}
   if [ -f "$src" ]; then
-    ffmpeg -v error -y -i "$src" -vf "crop=$3,scale=1600:-2:flags=lanczos" -frames:v 1 -q:v 4 "dist/img/$1.jpg"
-  elif [ -f "dist/img/$1.jpg" ]; then
-    : # keep the previously rendered frame
-  else
-    echo "skip $1: no source $2 and no existing image" >&2
+    convert_frame "$src" "dist/img/$1.jpg" "crop=$3,scale=1600:-2:flags=lanczos" 4 ||
+      keep_or_skip "$1" "could not convert $2"
+  elif [ ! -f "dist/img/$1.jpg" ]; then
+    keep_or_skip "$1" "no source $2"
   fi
 }
 # shot REPOSITORY ARGUMENTS... renders a moment with the demo's own script.
@@ -26,14 +45,14 @@ make() {
 shot() {
   demo=$1; shift
   dir=$(at "$demo")
-  out=$dir/target/devtest/gallery.png
-  if sh "$dir/scripts/dev.sh" shot "$@" "$out" >/dev/null 2>&1 && [ -f "$out" ]; then
-    ffmpeg -v error -y -i "$out" -vf "crop=$crop,scale=1600:-2:flags=lanczos" -frames:v 1 -q:v 4 "dist/img/$demo.jpg"
-  elif [ -f "dist/img/$demo.jpg" ]; then
-    echo "keep $demo: render failed, using existing image" >&2
+  out=$scratch/$demo.png
+  if ! sh "$dir/scripts/dev.sh" shot "$@" "$out" >/dev/null 2>&1 || [ ! -s "$out" ]; then
+    keep_or_skip "$demo" "render failed"
   else
-    echo "skip $demo: render failed and no existing image" >&2
+    convert_frame "$out" "dist/img/$demo.jpg" "crop=$crop,scale=1600:-2:flags=lanczos" 4 ||
+      keep_or_skip "$demo" "could not convert rendered frame"
   fi
+  rm -f "$out"
 }
 crop=in_w:in_h
 shot borg 10 68
@@ -102,11 +121,12 @@ shot crowd 1 20
 shot subsurface-scattering 1 30
 shot toy-shop 1 40
 # Gas Station has no dev.sh; its example takes SECONDS OUT.png and reads data/.
-dir=$(at gas-station)
-if (cd "$dir" && mkdir -p target/devtest && cargo run -q --release --example shot -- 20 target/devtest/gallery.png) >/dev/null 2>&1; then
-  ffmpeg -v error -y -i "$dir/target/devtest/gallery.png" -vf "crop=$crop,scale=1600:-2:flags=lanczos" -frames:v 1 -q:v 4 dist/img/gas-station.jpg
-elif [ ! -f dist/img/gas-station.jpg ]; then
-  echo "skip gas-station: render failed and no existing image" >&2
+out=$scratch/gas-station.png
+if (cd "$(at gas-station)" && cargo run -q --release --example shot -- 20 "$out") >/dev/null 2>&1 && [ -s "$out" ]; then
+  convert_frame "$out" dist/img/gas-station.jpg "scale=1600:-2:flags=lanczos" 4 ||
+    keep_or_skip gas-station "could not convert rendered frame"
+else
+  keep_or_skip gas-station "render failed"
 fi
 crop=in_w:in_h
 shot surf 4 ''
@@ -122,10 +142,13 @@ for demo in dolphin nature rachel island1 island2 island3 treasure-chest geoform
   make "$demo" "radeon-8500/target/shots/$demo.png" in_w:in_h
 done
 # Grid and filmstrip thumbnails; the viewer loads the full frame.
-mkdir -p dist/img/t
 for f in dist/img/*.jpg; do
+  [ -f "$f" ] || continue
   t=dist/img/t/${f##*/}
-  [ "$t" -nt "$f" ] || ffmpeg -v error -y -i "$f" -vf "scale=720:-2:flags=lanczos" -q:v 5 "$t"
+  if [ ! "$t" -nt "$f" ]; then
+    convert_frame "$f" "$t" "scale=720:-2:flags=lanczos" 5 ||
+      echo "could not update thumbnail for ${f##*/}" >&2
+  fi
 done
 echo '<!doctype html><title>Not found</title><p>Not found.' > dist/404.html
 ls -l dist/img

@@ -10,26 +10,35 @@ old=../_standalone-git
 for name in "$@"; do
   src=../$name
   [ -d "$src/.git" ] || { echo "$name: no $src/.git" >&2; exit 1; }
-  [ -z "$(git -C "$src" status --porcelain)" ] || {
+  status=$(git -C "$src" status --porcelain)
+  [ -z "$status" ] || {
     echo "$name: commit its changes first" >&2; exit 1; }
   [ ! -e "demos/$name" ] || { echo "$name: demos/$name already exists" >&2; exit 1; }
+  [ ! -e "$old/$name.git" ] || { echo "$name: $old/$name.git already exists" >&2; exit 1; }
   git fetch -q "$src" main:refs/import/"$name" --force
   if ! git merge-base --is-ancestor refs/import/"$name" HEAD; then
     git merge -q --no-edit -X subtree="demos/$name/" refs/import/"$name" \
       -m "Merge later commits of $name from its own repository"
   fi
-  mkdir -p "$old"
-  mv "$src/.git" "$old/$name.git"
+  [ ! -e "demos/$name" ] || { echo "$name: merge populated demos/$name" >&2; exit 1; }
+  mkdir -p "$old" demos
   mv "$src" "demos/$name"
-  git sparse-checkout list | grep -vx "!/demos/$name/" > .git/absorb-patterns
-  if [ "$(grep -c '^!' .git/absorb-patterns || true)" = 0 ]; then
-    git sparse-checkout disable
-  else
-    git sparse-checkout set --no-cone --stdin < .git/absorb-patterns
+  if ! mv "demos/$name/.git" "$old/$name.git"; then
+    mv "demos/$name" "$src"
+    exit 1
   fi
-  rm .git/absorb-patterns
-  [ -z "$(git status --porcelain -- "demos/$name")" ] || {
+  if [ "$(git config --bool core.sparseCheckout)" = true ]; then
+    patterns=$(git sparse-checkout list)
+    patterns=$(printf '%s\n' "$patterns" | grep -Fxv "!/demos/$name/" || true)
+    if printf '%s\n' "$patterns" | grep -q '^!'; then
+      printf '%s\n' "$patterns" | git sparse-checkout set --no-cone --stdin
+    else
+      git sparse-checkout disable
+    fi
+  fi
+  status=$(git status --porcelain -- "demos/$name")
+  [ -z "$status" ] || {
     echo "$name: moved, but demos/$name differs from the merged tree:" >&2
-    git status --short -- "demos/$name" >&2; exit 1; }
+    printf '%s\n' "$status" >&2; exit 1; }
   echo "$name: now demos/$name"
 done

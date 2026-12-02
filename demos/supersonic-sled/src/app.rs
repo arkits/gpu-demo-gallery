@@ -321,23 +321,34 @@ impl Demo {
         self.depth = None;
     }
 
+    pub fn release_input(&mut self) {
+        self.held.clear();
+        self.mouse_key = None;
+    }
+
+    fn control_held(&self, key: Key) -> bool {
+        self.held.contains(&key) || self.mouse_key == Some(key)
+    }
+
+    // `0x46ae30`: the first thrust press starts the run clock (`+0x5f0` latch).
+    fn start_thrust(&mut self) {
+        if !self.thrust_pressed {
+            self.thrust_pressed = true;
+            if !self.run_finished {
+                self.run_started = true;
+            }
+        }
+    }
+
     pub fn key(&mut self, k: Key, down: bool) {
         if down {
             self.held.insert(k);
         } else {
             self.held.remove(&k);
-        }
-        if !down {
             return;
         }
         match k {
-            // `0x46ae30`: the first thrust press starts the run clock (`+0x5f0` latch).
-            Key::Up if !self.thrust_pressed => {
-                self.thrust_pressed = true;
-                if !self.run_finished {
-                    self.run_started = true;
-                }
-            }
+            Key::Up => self.start_thrust(),
             Key::Right => self.cams.cycle(1),
             Key::Left => self.cams.cycle(-1),
             Key::Space => self.paused = !self.paused,
@@ -415,9 +426,7 @@ impl Demo {
     /// thrust and brake act while held, reset restarts (`SSSGUI*PanelEventSink`).
     pub fn click(&mut self, p: Vec3, down: bool, size: (u32, u32)) {
         if !down {
-            if let Some(k) = self.mouse_key.take() {
-                self.key(k, false);
-            }
+            self.mouse_key = None;
             return;
         }
         let Some(gui) = &mut self.gui else { return };
@@ -427,13 +436,10 @@ impl Demo {
         match id.as_str() {
             "auto" => self.cams.auto(),
             "thrust" => {
-                self.key(Key::Up, true);
                 self.mouse_key = Some(Key::Up);
+                self.start_thrust();
             }
-            "brake" => {
-                self.key(Key::Down, true);
-                self.mouse_key = Some(Key::Down);
-            }
+            "brake" => self.mouse_key = Some(Key::Down),
             "reset" => self.key(Key::Enter, true),
             "!" => self.explode(),
             name => {
@@ -529,7 +535,7 @@ impl Demo {
         let vel = self.sim.sled_velocity();
         let sled = crate::fluid::SledState {
             thrust: self.sim.sled.thrust,
-            thrusting: self.held.contains(&Key::Up),
+            thrusting: self.control_held(Key::Up),
             since_reset: self.time as f32,
             engine_pos: engine.w_axis.truncate(),
             engine_vel: vel,
@@ -615,8 +621,8 @@ impl Demo {
         // Simulation (sled, pilot) writes transform overrides.
         self.run_clock(dt);
         let input = crate::sim::Input {
-            thrust: self.held.contains(&Key::Up),
-            brake: self.held.contains(&Key::Down),
+            thrust: self.control_held(Key::Up),
+            brake: self.control_held(Key::Down),
             run_time: self.run_time,
         };
         self.sim.step(dt as f32, &input, &mut self.h);
@@ -727,10 +733,10 @@ impl Demo {
                 .map(|p| p.name.clone())
                 .unwrap_or_default()
         }];
-        if self.held.contains(&Key::Up) {
+        if self.control_held(Key::Up) {
             hilite.push("thrust".into());
         }
-        if self.held.contains(&Key::Down) {
+        if self.control_held(Key::Down) {
             hilite.push("brake".into());
         }
         let st = crate::gui::State {
