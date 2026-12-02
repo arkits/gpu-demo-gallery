@@ -175,9 +175,11 @@ fn place(d: &[u8], address: usize) -> Option<usize> {
     (0..usize::from(u16_at(d, pe + 6)?)).find_map(|i| {
         let s = sections + 40 * i;
         let (size, start) = (int(d, s + 8)?.max(int(d, s + 16)?), int(d, s + 12)?);
-        (start..start + size)
-            .contains(&address)
-            .then_some(address - start + int(d, s + 20)?)
+        let offset = address.checked_sub(start)?;
+        if offset >= size {
+            return None;
+        }
+        int(d, s + 20)?.checked_add(offset)
     })
 }
 
