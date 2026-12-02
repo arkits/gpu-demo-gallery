@@ -170,6 +170,60 @@ pub struct Renderer {
     pub scene_depth: Option<wgpu::TextureView>,
     layouts: std::cell::RefCell<HashMap<(usize, u32, u32, bool, bool, bool), Vec<wgpu::VertexBufferLayout<'static>>>>,
     tess_meshes: HashMap<usize, Rc<tess::TessMesh>>,
+    /// The bind groups `stage_groups` has made, kept from frame to frame.
+    groups: std::cell::RefCell<GroupCache>,
+    /// Counts the frames, to tell the uses of a group within one apart.
+    frame: std::cell::Cell<u64>,
+}
+
+/// What a draw's bind groups are made from, besides its loose constants.
+#[derive(PartialEq, Eq, Hash)]
+struct GroupKey {
+    /// Each stage's bytecode, by its address (programs are kept for good),
+    /// and the layout it is bound through.
+    stages: Vec<(usize, wgpu::BindGroupLayout)>,
+    mat: usize,
+    view: wgpu::Buffer,
+    prim: wgpu::Buffer,
+}
+
+/// A loose-constant buffer: its size in bytes, and each named constant's
+/// offset and greatest length.
+type LooseLayout = (usize, Vec<(usize, usize, &'static str)>);
+
+/// The bind groups of one use, and its loose-constant buffers with what they
+/// hold.
+type GroupUse = (Vec<wgpu::BindGroup>, Vec<(wgpu::Buffer, Vec<u8>)>);
+
+/// Where a stage's constant buffer comes from.
+enum Constants {
+    View,
+    Primitive,
+    Material,
+    /// The shader type's loose constants: the buffer of that number.
+    Loose(usize),
+}
+
+/// A draw's bind groups and what its shader records say they hold. Reading
+/// the records and making the groups for every draw of every frame took
+/// most of a frame.
+struct StageGroups {
+    /// For each stage: its record's bindings, and each constant buffer of its
+    /// reflection in order.
+    stages: Vec<(ue::shrec::Bindings, Vec<Constants>)>,
+    loose: Vec<LooseLayout>,
+    /// A set for each use within a frame (a shadow map's matrices differ
+    /// from the next one's).
+    uses: Vec<GroupUse>,
+    frame: u64,
+    used: usize,
+}
+
+#[derive(Default)]
+struct GroupCache {
+    /// The scene depth the groups were made with.
+    depth: Option<wgpu::TextureView>,
+    made: HashMap<GroupKey, StageGroups>,
 }
 
 impl Renderer {
@@ -192,6 +246,8 @@ impl Renderer {
             scene_depth: None,
             layouts: Default::default(),
             tess_meshes: HashMap::new(),
+            groups: Default::default(),
+            frame: Default::default(),
         }
     }
 
@@ -706,7 +762,8 @@ impl Renderer {
     }
 
     /// One bind group per (stage, layout): the stage's resources from its
-    /// material shader record.
+    /// material shader record. They are kept: the next frame only writes the
+    /// loose constants that changed.
     pub fn stage_groups(
         &self,
         stages: &[(Option<&program::Stage>, &wgpu::BindGroupLayout)],
@@ -715,34 +772,91 @@ impl Renderer {
         prim: &wgpu::Buffer,
         consts: &[(&str, Vec<f32>)],
     ) -> Vec<wgpu::BindGroup> {
+        let key = GroupKey {
+            stages: stages
+                .iter()
+                .map(|&(st, layout)| (st.map_or(0, |s| s.dxbc.as_ptr() as usize), layout.clone()))
+                .collect(),
+            mat,
+            view: view.clone(),
+            prim: prim.clone(),
+        };
+        let mut cache = self.groups.borrow_mut();
+        if cache.depth != self.scene_depth {
+            cache.made.clear();
+            cache.depth = self.scene_depth.clone();
+        }
+        let frame = self.frame.get();
+        let entry = cache.made.entry(key).or_insert_with(|| self.stage_plan(stages, mat));
+        if entry.frame != frame {
+            entry.frame = frame;
+            entry.used = 0;
+        }
+        // Without loose constants every use of a frame is the same.
+        let n = if entry.loose.is_empty() { 0 } else { entry.used };
+        entry.used += 1;
+        let data: Vec<Vec<u8>> = entry
+            .loose
+            .iter()
+            .map(|(size, fields)| {
+                let mut data = vec![0u8; *size];
+                for &(o, most, name) in fields {
+                    if let Some((_, v)) = consts.iter().find(|c| c.0 == name) {
+                        let bytes: &[u8] = bytemuck::cast_slice(v);
+                        let n = bytes.len().min(most);
+                        if o + n <= data.len() {
+                            data[o..o + n].copy_from_slice(&bytes[..n]);
+                        }
+                    }
+                }
+                data
+            })
+            .collect();
+        if let Some((groups, buffers)) = entry.uses.get_mut(n) {
+            for ((buffer, held), data) in buffers.iter_mut().zip(data) {
+                if *held != data {
+                    self.gpu.queue.write_buffer(buffer, 0, &data);
+                    *held = data;
+                }
+            }
+            return groups.clone();
+        }
+        let buffers: Vec<(wgpu::Buffer, Vec<u8>)> = data.into_iter().map(|d| (self.gpu.uniform("globals", &d), d)).collect();
+        let groups = self.make_groups(stages, mat, view, prim, entry, &buffers);
+        entry.uses.push((groups.clone(), buffers));
+        groups
+    }
+
+    /// What the shader records of a draw's stages bind, read once.
+    fn stage_plan(&self, stages: &[(Option<&program::Stage>, &wgpu::BindGroupLayout)], mat: usize) -> StageGroups {
         let gm = &self.gpu_materials[mat];
         let sm = gm.instance.shader_map();
-        let mut out = Vec::new();
-        for &(st, layout) in stages {
-            let mut bufs: Vec<(u32, wgpu::Buffer)> = Vec::new();
-            let mut views: Vec<(u32, wgpu::TextureView)> = Vec::new();
-            let mut samplers: Vec<(u32, wgpu::Sampler)> = Vec::new();
-            if let Some(st) = st {
-                let b = sm
-                    .shaders
-                    .iter()
-                    .find(|s| s.dxbc == st.dxbc)
-                    .and_then(|s| ue::shrec::material(&s.record))
-                    .unwrap_or_default();
+        let mut loose = Vec::new();
+        let stages = stages
+            .iter()
+            .map(|&(st, _)| {
+                let Some(st) = st else {
+                    return (ue::shrec::Bindings::default(), Vec::new());
+                };
+                let rec = sm.shaders.iter().find(|s| s.dxbc == st.dxbc);
+                let b = rec.and_then(|s| ue::shrec::material(&s.record)).unwrap_or_default();
                 if std::env::var_os("APOLLO_PARAMS_DEBUG").is_some() {
-                    let ty = sm.shaders.iter().find(|s| s.dxbc == st.dxbc).map(|r| r.ty.clone()).unwrap_or_default();
+                    let ty = rec.map(|r| r.ty.clone()).unwrap_or_default();
                     eprintln!("binds {} {ty}: cbs {:?} view {:?} prim {:?} material {:?} tex {:?}", gm.instance.path, st.reflect.cbuffers, b.ub("FViewUniformShaderParameters"), b.ub("FPrimitiveUniformShaderParameters"), b.material, b.textures2d);
                 }
-                for &(slot, size) in &st.reflect.cbuffers {
-                    let buf = if b.ub("FViewUniformShaderParameters") == Some(slot) {
-                        view.clone()
-                    } else if b.ub("FPrimitiveUniformShaderParameters") == Some(slot) {
-                        prim.clone()
-                    } else if b.material == Some(slot) {
-                        gm.uniform.clone()
-                    } else {
+                let constants = st
+                    .reflect
+                    .cbuffers
+                    .iter()
+                    .map(|&(slot, size)| {
+                        if b.ub("FViewUniformShaderParameters") == Some(slot) {
+                            return Constants::View;
+                        } else if b.ub("FPrimitiveUniformShaderParameters") == Some(slot) {
+                            return Constants::Primitive;
+                        } else if b.material == Some(slot) {
+                            return Constants::Material;
+                        }
                         // loose constants of this shader type
-                        let rec = sm.shaders.iter().find(|s| s.dxbc == st.dxbc);
                         let mut params = rec
                             .and_then(|r| ue::shrec::params(&r.ty, &r.record, r.params_start?))
                             .unwrap_or_default();
@@ -759,25 +873,49 @@ impl Renderer {
                                 }
                             }
                         }
-                        let mut data = vec![0u8; (size as usize * 16).max(16)];
                         if std::env::var_os("APOLLO_PARAMS_DEBUG").is_some() {
                             let ty = rec.map(|r| r.ty.clone()).unwrap_or_default();
                             eprintln!("params {ty} cb{slot}: {:?}", params.iter().filter(|p| p.kind == 'P').map(|p| (p.name, p.buffer, p.slot, p.size)).collect::<Vec<_>>());
                         }
-                        for p in params
+                        let fields = params
                             .iter()
                             .filter(|p| p.kind == 'P' && p.bound() && p.buffer as u32 == slot)
-                        {
-                            if let Some((_, v)) = consts.iter().find(|c| c.0 == p.name) {
-                                let bytes: &[u8] = bytemuck::cast_slice(v);
-                                let n = bytes.len().min(p.size as usize);
-                                let o = p.slot as usize;
-                                if o + n <= data.len() {
-                                    data[o..o + n].copy_from_slice(&bytes[..n]);
-                                }
-                            }
-                        }
-                        self.gpu.uniform("globals", &data)
+                            .map(|p| (p.slot as usize, p.size as usize, p.name))
+                            .collect();
+                        loose.push(((size as usize * 16).max(16), fields));
+                        Constants::Loose(loose.len() - 1)
+                    })
+                    .collect();
+                (b, constants)
+            })
+            .collect();
+        StageGroups { stages, loose, uses: Vec::new(), frame: self.frame.get(), used: 0 }
+    }
+
+    /// The bind groups of a draw's stages, with `loose` as their
+    /// loose-constant buffers.
+    fn make_groups(
+        &self,
+        stages: &[(Option<&program::Stage>, &wgpu::BindGroupLayout)],
+        mat: usize,
+        view: &wgpu::Buffer,
+        prim: &wgpu::Buffer,
+        plan: &StageGroups,
+        loose: &[(wgpu::Buffer, Vec<u8>)],
+    ) -> Vec<wgpu::BindGroup> {
+        let gm = &self.gpu_materials[mat];
+        let mut out = Vec::new();
+        for (&(st, layout), (b, constants)) in stages.iter().zip(&plan.stages) {
+            let mut bufs: Vec<(u32, wgpu::Buffer)> = Vec::new();
+            let mut views: Vec<(u32, wgpu::TextureView)> = Vec::new();
+            let mut samplers: Vec<(u32, wgpu::Sampler)> = Vec::new();
+            if let Some(st) = st {
+                for (&(slot, _), from) in st.reflect.cbuffers.iter().zip(constants) {
+                    let buf = match from {
+                        Constants::View => view.clone(),
+                        Constants::Primitive => prim.clone(),
+                        Constants::Material => gm.uniform.clone(),
+                        Constants::Loose(i) => loose[*i].0.clone(),
                     };
                     bufs.push((slot, buf));
                 }
@@ -877,6 +1015,8 @@ impl Renderer {
     /// FNoLightMapPolicy: the level has no built lighting).
     /// `world_to_clip` culls draws outside the view frustum.
     pub fn base_pass(&mut self, enc: &mut wgpu::CommandEncoder, t: &Targets, view: &wgpu::Buffer, world_to_clip: Mat4, pre_view_translation: Vec3) {
+        // The first pass of a frame.
+        self.frame.set(self.frame.get() + 1);
         let mut items = Vec::new();
         for d in 0..self.draws.len() {
             if !self.draws[d].visible(world_to_clip, true) {

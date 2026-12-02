@@ -159,6 +159,7 @@ impl Frame {
         let g = &self.r.gpu;
         self.targets = Targets::new(g, w, h);
         self.lt = LightTargets::new(g, w, h);
+        self.r.scene_depth = None;
     }
 
     /// Renders the scene for `cam` and post-processes into `out`.
@@ -193,7 +194,10 @@ impl Frame {
         self.r.base_pass(&mut enc, &self.targets, &view_buf, world_to_clip, vm.pre_view_translation);
         self.depth_copy.run(&self.r.gpu, &mut enc, &self.targets.depth, &self.lt.scene_depth);
         // deferred decals (GBuffer stage) read the scene depth
-        self.r.scene_depth = Some(self.lt.scene_depth.create_view(&Default::default()));
+        // The same view from frame to frame: the bind groups made with it are kept.
+        if self.r.scene_depth.is_none() {
+            self.r.scene_depth = Some(self.lt.scene_depth.create_view(&Default::default()));
+        }
         if std::env::var_os("APOLLO_NO_DECALS").is_none() {
             self.r.decal_pass(&mut enc, &self.targets, &view_buf, vm.translated_world_to_clip, vm.world_to_clip, vm.proj, vm.pre_view_translation, cam.location, cam.near);
         }
