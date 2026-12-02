@@ -1,8 +1,18 @@
-use std::path::Path;
+use supersonic_sled::scene::{MemFs, Scene, installed_data_path};
+
+#[test]
+fn reports_truncated_args() {
+    let mut fs = MemFs::default();
+    fs.files.insert("bin/args.txt".into(), b"true\n".to_vec());
+    match Scene::load(&fs) {
+        Ok(_) => panic!("accepted truncated args.txt"),
+        Err(error) => assert!(error.to_string().contains("sled model list"), "{error}"),
+    }
+}
 
 #[test]
 fn parses_every_text_scene() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    let root = installed_data_path();
     let mut bad = Vec::new();
     let mut n = 0;
     for dir in ["models", "ui", "util/models", "util/models/helpers"] {
@@ -25,7 +35,7 @@ fn parses_every_text_scene() {
 
 #[test]
 fn reads_every_geometry_and_animation_file() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/models");
+    let root = installed_data_path().join("models");
     let mut n = 0;
     for e in std::fs::read_dir(&root).unwrap() {
         let p = e.unwrap().path();

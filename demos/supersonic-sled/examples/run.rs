@@ -1,6 +1,6 @@
 //! Headless run: `run OUT.png SECONDS [PRESET] [THRUST_FROM]`.
 use supersonic_sled::app::{Demo, Key};
-use supersonic_sled::scene::DirFs;
+use supersonic_sled::scene::{DirFs, installed_data_path};
 
 pub fn device() -> (wgpu::Device, wgpu::Queue) {
     let inst = wgpu::Instance::default();
@@ -33,10 +33,7 @@ fn main() {
             (v.len() == 2).then(|| (v[0], v[1]))
         })
         .unwrap_or((1280, 720));
-    let dfs = DirFs::new(std::path::Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/data"
-    )));
+    let dfs = DirFs::new(&installed_data_path());
     let fs = supersonic_sled::scene::RecordFs {
         inner: &dfs,
         seen: Default::default(),

@@ -5,9 +5,7 @@ fn main() {
             .skip_while(|a| a != "--data")
             .nth(1)
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data"))
-            });
+            .unwrap_or_else(supersonic_sled::scene::installed_data_path);
         supersonic_sled::native::run(data);
     }
 }

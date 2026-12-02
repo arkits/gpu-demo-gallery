@@ -78,7 +78,7 @@ pub struct Actor {
 /// `+0x184` list).
 pub struct Skid {
     pub actor: usize,
-    /// The skid's bounding-box centre in its body's frame: the constraint point.
+    /// The skid's bounding-box centre in the actor's local frame.
     pub anchor: Vec3,
     /// Its own joint, once the rigid slide has been split up.
     pub joint: Option<ImpulseJointHandle>,
@@ -364,14 +364,9 @@ impl World {
                 }
                 let i = w.actors.len();
                 if a.name.contains("_Skid_SimActor") && dynamic_scene {
-                    let anchor = bounds.map(|(a, b)| (a + b) * 0.5).unwrap_or(Vec3::ZERO);
-                    // Unmerged bodies: the anchor relative to the body's pose.
-                    let anchor = if merged {
-                        anchor
-                    } else {
-                        let pi = p.inverse();
-                        mat(&pi).transform_point3(anchor)
-                    };
+                    let anchor = bounds
+                        .map(|(a, b)| mat(&rel.inverse()).transform_point3((a + b) * 0.5))
+                        .unwrap_or(Vec3::ZERO);
                     skid_anchor.insert(a.name.clone(), (i, anchor));
                 }
                 let offset = pose(world).inverse();
@@ -419,7 +414,7 @@ impl World {
             } else {
                 continue;
             };
-            for &c in w.bodies[a.body].colliders() {
+            for &c in &a.colliders {
                 w.colliders[c].set_collision_groups(g);
             }
         }
@@ -485,30 +480,9 @@ impl World {
                 });
             }
         }
-        for s in ["FL", "FR", "RL", "RR"] {
-            if sled_body.is_some() {
-                break;
-            }
-            let Some(&i) = w.by_name.get(&format!("s_p:sled:{s}_Skid_SimActor")) else {
-                continue;
-            };
-            let b = w.actors[i].body;
-            let c = gv(w.bodies[b].center_of_mass());
-            let frame = Mat4::from_cols(
-                Vec3::Z.extend(0.0),
-                Vec3::Y.extend(0.0),
-                Vec3::NEG_X.extend(0.0),
-                c.extend(1.0),
-            );
-            let p = *w.bodies[b].position();
-            let j = GenericJointBuilder::new(JointAxesMask::LIN_Y | JointAxesMask::LIN_Z)
-                .local_frame1(pose(frame))
-                .local_frame2(pose(mat(&p.inverse()) * frame))
-                .contacts_enabled(false)
-                .build();
-            let h = w.joints.insert(ground, b, j, true);
-            if let Some(k) = w.skids.iter().position(|k| k.actor == i) {
-                w.skids[k].joint = Some(h);
+        if sled_body.is_none() {
+            for k in 0..w.skids.len() {
+                w.attach_skid(k);
             }
         }
         w.add_terrain(scene);
@@ -728,26 +702,48 @@ impl World {
             }
         }
         // The skids back on the track.
-        if self.track_def.is_some() {
-            for k in &mut self.skids {
-                if let Some(j) = k.joint.take() {
-                    self.joints.remove(j, true);
-                }
-                k.broken = false;
+        for k in &mut self.skids {
+            if let Some(j) = k.joint.take() {
+                self.joints.remove(j, true);
             }
+            k.broken = false;
+        }
+        if let Some((g, b, j)) = self.track_def {
             if self.track_joint.is_none() {
-                let (g, b, j) = self.track_def.unwrap();
                 self.track_joint = Some(self.joints.insert(g, b, j, true));
             }
-            self.pieces_hit_sled(false);
+        } else {
+            for k in 0..self.skids.len() {
+                self.attach_skid(k);
+            }
         }
+        self.pieces_hit_sled(false);
     }
 
     /// A skid's constraint point in the world.
     pub fn skid_position(&self, k: usize) -> Vec3 {
         let s = &self.skids[k];
-        let b = &self.bodies[self.actors[s.actor].body];
-        mat(b.position()).transform_point3(s.anchor)
+        let a = &self.actors[s.actor];
+        let b = &self.bodies[a.body];
+        mat(&(*b.position() * a.rel)).transform_point3(s.anchor)
+    }
+
+    fn attach_skid(&mut self, k: usize) {
+        let b = self.actors[self.skids[k].actor].body;
+        let p = self.bodies[b].position();
+        let at = self.skid_position(k);
+        let frame = Mat4::from_cols(
+            Vec3::Z.extend(0.0),
+            Vec3::Y.extend(0.0),
+            Vec3::NEG_X.extend(0.0),
+            at.extend(1.0),
+        );
+        let j = GenericJointBuilder::new(JointAxesMask::LIN_Y | JointAxesMask::LIN_Z)
+            .local_frame1(pose(frame))
+            .local_frame2(pose(mat(&p.inverse()) * frame))
+            .contacts_enabled(false)
+            .build();
+        self.skids[k].joint = Some(self.joints.insert(self.ground.unwrap(), b, j, true));
     }
 
     /// Break a skid's constraint (`+0xa4`). The rigid sled's slide stands for all four;
@@ -759,26 +755,10 @@ impl World {
         self.skids[k].broken = true;
         if let Some(j) = self.track_joint.take() {
             self.joints.remove(j, true);
-            let g = self.ground.unwrap();
             for s in 0..self.skids.len() {
-                if self.skids[s].broken {
-                    continue;
+                if !self.skids[s].broken {
+                    self.attach_skid(s);
                 }
-                let b = self.actors[self.skids[s].actor].body;
-                let p = *self.bodies[b].position();
-                let at = mat(&p).transform_point3(self.skids[s].anchor);
-                let frame = Mat4::from_cols(
-                    Vec3::Z.extend(0.0),
-                    Vec3::Y.extend(0.0),
-                    Vec3::NEG_X.extend(0.0),
-                    at.extend(1.0),
-                );
-                let j = GenericJointBuilder::new(JointAxesMask::LIN_Y | JointAxesMask::LIN_Z)
-                    .local_frame1(pose(frame))
-                    .local_frame2(pose(mat(&p.inverse()) * frame))
-                    .contacts_enabled(false)
-                    .build();
-                self.skids[s].joint = Some(self.joints.insert(g, b, j, true));
             }
             // Off the track the sled meets the falling pieces.
             self.pieces_hit_sled(true);
@@ -846,32 +826,10 @@ impl World {
             self.actors[i].rel = rm::Pose::identity();
         }
         // Skids still on the track ride it on their own.
-        let g = self.ground.unwrap();
         for k in 0..self.skids.len() {
-            if self.skids[k].broken {
-                continue;
+            if !self.skids[k].broken {
+                self.attach_skid(k);
             }
-            let a = &self.actors[self.skids[k].actor];
-            let local = a
-                .merged_rel
-                .map(|r| r.inverse())
-                .unwrap_or(rm::Pose::identity());
-            let anchor = mat(&local).transform_point3(self.skids[k].anchor);
-            let b = a.body;
-            let p = *self.bodies[b].position();
-            let at = mat(&p).transform_point3(anchor);
-            let frame = Mat4::from_cols(
-                Vec3::Z.extend(0.0),
-                Vec3::Y.extend(0.0),
-                Vec3::NEG_X.extend(0.0),
-                at.extend(1.0),
-            );
-            let j = GenericJointBuilder::new(JointAxesMask::LIN_Y | JointAxesMask::LIN_Z)
-                .local_frame1(pose(frame))
-                .local_frame2(pose(mat(&p.inverse()) * frame))
-                .contacts_enabled(false)
-                .build();
-            self.skids[k].joint = Some(self.joints.insert(g, b, j, true));
         }
         self.pieces_hit_sled(true);
     }

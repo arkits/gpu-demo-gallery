@@ -262,12 +262,11 @@ impl Scene {
             ..Default::default()
         };
         // Model and geometry files, then the jet flame geometry and the animations.
-        let files: Vec<String> = args.values[arg::SLED_MODEL..]
-            .iter()
-            .filter(|v| v.contains('.'))
-            .cloned()
-            .collect();
-        for f in &files {
+        let files = args
+            .values
+            .get(arg::SLED_MODEL..)
+            .ok_or_else(|| Error("bin/args.txt ends before the sled model list".into()))?;
+        for f in files.iter().filter(|v| v.contains('.')) {
             s.load_file(fs, f)?;
         }
         // Background (absent in this install), user interface, particles.
@@ -401,6 +400,14 @@ pub fn set_num(n: &mut Node, field: &str, v: f64) {
 /// A directory on disk, matched case-insensitively (the demo was written for Windows).
 pub struct DirFs {
     pub files: HashMap<String, std::path::PathBuf>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn installed_data_path() -> std::path::PathBuf {
+    std::env::var_os("SLED_DATA")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data"))
 }
 
 impl DirFs {

@@ -50,17 +50,29 @@ async function withModels(missing, apply) {
     player.provide_model(p, bytes);
   }
   apply();
-  busy('');
   refresh(true);
 }
 
 let loadingQueue = Promise.resolve();
+function loadSelection(findMissing, apply) {
+  loadingQueue = loadingQueue.then(async () => {
+    try {
+      await withModels(findMissing(), apply);
+    } catch (error) {
+      console.error(error);
+      alert(error.message || error);
+    } finally {
+      busy('');
+    }
+  });
+}
+
 function select(kind, index) {
-  loadingQueue = loadingQueue.then(() => withModels(player.missing(kind, index), () => {
+  loadSelection(() => player.missing(kind, index), () => {
     if (kind === 'scene') player.load_scene(index);
     else if (kind === 'vehicle') player.set_vehicle(index);
     else player.set_environment(index);
-  })).catch((e) => { busy(''); console.error(e); alert(e.message || e); });
+  });
 }
 
 // --- ribbon -------------------------------------------------------------------------------
@@ -69,7 +81,7 @@ const TABS = ['Scene', 'Vehicle', 'Environment', 'Camera', 'Lighting', 'Customiz
 let tab = -1;
 let renderingBeforePanel = true;
 
-function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 
 function group(label, wide) {
   const g = el('div', 'group' + (wide ? ' wide' : ''));
@@ -84,7 +96,9 @@ function gallery(body, items, current, onPick) {
   items.forEach((it, i) => {
     const d = el('div', 'item' + (i === current ? ' on' : ''));
     const img = el('img');
-    img.src = thumb(it.thumb); img.alt = ''; img.onerror = () => { img.src = ui(19); };
+    img.alt = '';
+    img.addEventListener('error', () => { img.src = ui(19); }, { once: true });
+    img.src = thumb(it.thumb);
     d.append(img, el('div', '', it.name));
     d.title = 'Double-click to load';
     d.ondblclick = () => onPick(i);
@@ -212,11 +226,20 @@ function rgb2hsv(r, g, b) {
 }
 const css = (c) => `rgb(${c.slice(0, 3).map((x) => Math.round(Math.min(Math.max(x, 0), 1) * 255)).join(',')})`;
 
+function showHsv(info, h, s, v) {
+  info.replaceChildren(
+    el('span', '', `H:${(h * 360).toFixed(0)}`),
+    el('span', '', `S:${(s * 100).toFixed(0)}`),
+    el('span', '', `V:${(v * 100).toFixed(0)}`),
+  );
+}
+
 function colorEditor(p) {
   const d = el('div', 'color');
   const sw = el('div', 'swatch'); sw.style.background = css(p.value);
   const [h, s, v] = rgb2hsv(...p.value);
-  const info = el('div', 'hsv', `<span>H:${(h * 360).toFixed(0)}</span><span>S:${(s * 100).toFixed(0)}</span><span>V:${(v * 100).toFixed(0)}</span>`);
+  const info = el('div', 'hsv');
+  showHsv(info, h, s, v);
   d.append(sw, el('div', '', p.label), info);
   sw.onclick = (e) => openPicker(e, p, sw, info);
   return d;
@@ -240,7 +263,7 @@ function openPicker(e, p, sw, info) {
   const apply = () => {
     const rgb = hsv2rgb(h, s, v);
     sw.style.background = css(rgb);
-    info.innerHTML = `<span>H:${(h * 360).toFixed(0)}</span><span>S:${(s * 100).toFixed(0)}</span><span>V:${(v * 100).toFixed(0)}</span>`;
+    showHsv(info, h, s, v);
     player.set_material_param(p.name, new Float32Array([...rgb, alpha]));
   };
   draw();
@@ -266,7 +289,12 @@ function tbButton(w, g, title, onClick) {
 function menu(btn, entries) {
   document.querySelector('.menu')?.remove();
   const m = el('div', 'menu');
-  for (const [label, f] of entries) { const d = el('div', '', label); d.onclick = (e) => { e.stopPropagation(); m.remove(); f(e); }; m.append(d); }
+  for (const [label, f, hint] of entries) {
+    const d = el('div', '', label);
+    if (hint) d.append(' ', el('small', '', hint));
+    d.onclick = (e) => { e.stopPropagation(); m.remove(); f(e); };
+    m.append(d);
+  }
   btn.style.position = 'relative'; btn.append(m);
   setTimeout(() => document.addEventListener('pointerdown', function out(ev) { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('pointerdown', out); } }), 0);
 }
@@ -284,20 +312,20 @@ function openFile(accept, then) {
 let modeButtons = {}, hqButton;
 function buildToolbar() {
   const load = tbButton(8, 12, 'Load', () => menu(load, [
-    ['Load Scene…', () => openFile('.sf', (t) => { loadingQueue = loadingQueue.then(() => withModels(player.missing_for_scene_text(t), () => player.load_scene_text(t))).catch((e) => alert(e.message || e)); })],
+    ['Load Scene…', () => openFile('.sf', (t) => loadSelection(() => player.missing_for_scene_text(t), () => player.load_scene_text(t)))],
     ['Load Style…', () => openFile('.mf', (t) => { try { player.load_style_text(t); } catch (e) { alert(e.message || e); } })],
   ]));
   const save = tbButton(4, 34, 'Save', () => menu(save, [
     ['Save Scene…', () => download('scene.sf', player.scene_file())],
     ['Save Style…', () => download('style.mf', player.style_file())],
   ]));
-  const cams = tbButton(10, 29, 'Cameras', () => menu(cams, [1, 2, 3, 4].map((n) => [`Camera ${n} <small>(Shift stores)</small>`, (e) => player.camera(n - 1, e.shiftKey)])));
+  const cams = tbButton(10, 29, 'Cameras', () => menu(cams, [1, 2, 3, 4].map((n) => [`Camera ${n}`, (e) => player.camera(n - 1, e.shiftKey), '(Shift stores)'])));
   tbButton(13, 33, 'Save Image', () => { snapshot = true; });
   modeButtons.material = tbButton(7, 9, 'Get Material', () => setPick('material'));
   modeButtons.focus = tbButton(5, 15, 'Set Focus', () => setPick('focus'));
   modeButtons.pivot = tbButton(20, 6, 'Set Pivot', () => setPick('pivot'));
   hqButton = tbButton(null, null, 'Toggle Photorealism', () => player.toggle('hq'));
-  hqButton.innerHTML = '<b>HQ</b>';
+  hqButton.append(el('b', '', 'HQ'));
 }
 
 function setPick(m) { player.set_pick(player_state().pick === m ? '' : m); refresh(true); }
