@@ -50,8 +50,12 @@ reached through the south door of room 3.
 
 ### Not checked
 
-- Some white patches near the floor of room 2: not yet traced to a
-  material or to the light-map placement.
+- The white rim of the sunken floor in room 2 is what the file says, but
+  no frame of the original confirms it. The rim (material 837) has no
+  texture and white vertex colours (lighting 2 copies them, `0x447960`),
+  its colour combine is the disabled texture unit plus the vertex colour,
+  and all 22 of its light maps are white inside their triangle, as for a
+  surface lit to saturation by the lit floor below it (`WA-LITE3`). [I]
 
 ## The ATB engine (shared by the ATB ports)
 
