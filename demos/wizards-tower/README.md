@@ -17,7 +17,7 @@ The demo's files are 3dfx's and are not in this repository. Put its `data` folde
 |---|---|
 | Up / Down | Walk |
 | Left / Right | Turn |
-| Drag | Look |
+| Shift + Up / Down, drag | Look |
 | 1-5 | Go to room 1-5 |
 | w / t | Wireframe / textures |
 | Enter, Esc | Full screen, quit (native) |

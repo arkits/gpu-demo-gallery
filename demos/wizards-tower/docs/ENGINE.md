@@ -15,11 +15,38 @@ Only the room the player is in is drawn (`0x402fb0`); keys put the player
 at a start in each room. The camera is 70 degrees wide, far 5000
 (`0x4039b0`), with a white ambient light.
 
+### Walking (`0x4026d0`)
+
+The player is a point on the `floor` mesh, the eye 45 above it (`0x403b30`),
+starting at (0, -362) in room 1. Each frame:
+
+- A doorway: each room has one to three rectangles in x and z; standing in
+  one moves the player to the room behind it, at a place the table gives
+  (`DOORS` in `demo.rs`). The rooms share one space, so a door only changes
+  which room is drawn. Room 3's west door sets the player down inside room
+  2's door there, so only someone walking on at speed stays in room 2.
+- Turning: the turn speed is three quarters of the last frame's plus a degree
+  for a held key, so up to four degrees a frame; the same for looking up and
+  down with Shift (`0x402440`).
+- Walking: the speed keeps 0.85 of itself and gains one unit along the
+  heading for a held key, so up to 6.7 units a frame; 5 a frame are taken
+  from the vertical speed.
+- The floor (`0x40e780`): the highest triangle of the mesh under the place
+  the player stood, counting only triangles wound to face up (`0x40e980`):
+  the mesh holds the ceilings and walls too. Where there is none the answer
+  is 10000. A player below the floor is put on it; if it is more than 76.5
+  (1.7 eye heights) above where the feet were, that is a wall: the player
+  goes back to where they were two frames before, the speed reversed.
+
+Key 4 in the original puts the player at room 2's start with room 4 drawn,
+so nothing is seen; the port keeps that and has no button for it. Room 4 is
+reached through the south door of room 3.
+
 ### Differences from the original
 
 - Bats, warriors, shooting, sound and networked play are not ported.
-- Eye height (55) and walking speed are guesses, and the room drawn is the
-  one whose centre is nearest. [I]
+- Frames are counted at 60 a second; the original's own rate is not known. [I]
+- The tilt stops at 89 degrees, and dragging turns the view.
 
 ### Not checked
 
