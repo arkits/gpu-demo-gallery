@@ -1,4 +1,5 @@
 //! The whole demo: loaded data plus everything needed to draw one frame.
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -409,6 +410,8 @@ pub struct Demo {
     textures: Textures,
     by_file: HashMap<String, TextureId>,
     pipelines: Pipelines,
+    /// What each pipeline's constants are filled from, by pipeline.
+    plans: Vec<Option<Plan>>,
     arena: Arena,
     buffers: Vec<wgpu::Buffer>,
     index_formats: HashMap<usize, wgpu::IndexFormat>,
@@ -594,6 +597,7 @@ impl Demo {
             textures: Textures::new(gpu),
             by_file: HashMap::new(),
             pipelines: Pipelines::default(),
+            plans: Vec::new(),
             arena: Arena::new(gpu),
             buffers: Vec::new(),
             index_formats: HashMap::new(),
@@ -1800,10 +1804,14 @@ impl Demo {
         let file = &self.shaders[key.0];
         let pass = &file.shaders[key.1].passes[key.2];
         let module = &self.pipelines.list[id].module;
+        if self.plans.len() <= id {
+            self.plans.resize_with(id + 1, || None);
+        }
+        let plan = self.plans[id].get_or_insert_with(|| Plan::new(module, file));
         let mut vs = vec![[0.0; 4]; module.vs_consts as usize];
-        fill(&mut vs, &module.vs, file, ctx);
+        fill(&mut vs, &plan.vs, file, ctx);
         let mut ps = vec![[0.0; 4]; module.ps_consts as usize];
-        fill(&mut ps, &module.ps, file, ctx);
+        fill(&mut ps, &plan.ps, file, ctx);
         let mut textures = Vec::new();
         for (name, ..) in &module.samplers {
             let decl = file.textures.iter().find(|t| t.name == *name);
@@ -1891,59 +1899,146 @@ fn upright(t: &sushi_formats::texture::Texture) -> Result<Vec<sushi_formats::tex
     Ok(mips)
 }
 
-fn matrix_registers(m: Mat4) -> Vec<[f32; 4]> {
-    m.transpose().to_cols_array_2d().to_vec()
+/// The registers of one constant from the engine: a vector or a matrix. Every constant
+/// of every draw is one, so they are not allocated.
+#[derive(Clone, Copy)]
+struct Rows {
+    rows: [[f32; 4]; 4],
+    len: usize,
 }
 
-fn fill(out: &mut [[f32; 4]], uniforms: &[Uniform], file: &ShaderFile, ctx: &Context) {
-    for u in uniforms {
-        let direct = file.vars.get(&u.name);
-        let stride = u.registers as usize;
-        let count = u.count.unwrap_or(1) as usize;
-        let begin = u.at as usize;
-        let dst = &mut out[begin..begin + count * stride];
-        // Replicated declarations become individual engine parameters in .ssh files,
-        // while the HLSL still addresses them as elements of one array.
-        if count > 1 && direct.is_none() {
-            // This runs for every draw: the names are built in one buffer.
-            let mut name = String::with_capacity(u.name.len() + 4);
-            let first = usize::from(!file.vars.contains_key(numbered(&mut name, &u.name, 0)));
-            if let Some(var) = file.vars.get(numbered(&mut name, &u.name, first)) {
-                if fill_array(dst, stride, var, ctx) {
-                    continue;
-                }
-                for (i, chunk) in dst.chunks_exact_mut(stride).enumerate() {
-                    fill_value(
-                        chunk,
-                        numbered(&mut name, &u.name, first + i),
-                        file,
-                        ctx,
-                        &[],
-                    );
-                }
-                continue;
-            }
+impl Rows {
+    fn one(row: [f32; 4]) -> Self {
+        Self {
+            rows: [row, [0.0; 4], [0.0; 4], [0.0; 4]],
+            len: 1,
         }
-        fill_value(dst, &u.name, file, ctx, &u.default);
     }
 }
 
-/// `base` followed by `n` in decimal, written into `to`.
-fn numbered<'a>(to: &'a mut String, base: &str, n: usize) -> &'a str {
-    to.clear();
-    to.push_str(base);
-    let mut digits = [0u8; 20];
-    let (mut at, mut left) = (digits.len(), n);
-    loop {
-        at -= 1;
-        digits[at] = b'0' + (left % 10) as u8;
-        left /= 10;
-        if left == 0 {
-            break;
+impl std::ops::Deref for Rows {
+    type Target = [[f32; 4]];
+
+    fn deref(&self) -> &Self::Target {
+        &self.rows[..self.len]
+    }
+}
+
+fn matrix_registers(m: Mat4) -> Rows {
+    Rows {
+        rows: m.transpose().to_cols_array_2d(),
+        len: 4,
+    }
+}
+
+/// A constant's name with what its shader file declares for it. Every constant of every
+/// draw asks for this, so a pipeline looks it up once.
+struct Named {
+    name: String,
+    var: Option<Var>,
+    /// The name, and the declared source, as the engine's own names are written.
+    plain: String,
+    source: Option<String>,
+    /// Whether the engine has no value for the declared source, and none for the name:
+    /// found out the first time each is asked for.
+    no_source: Cell<bool>,
+    no_name: Cell<bool>,
+}
+
+impl Named {
+    fn new(name: &str, file: &ShaderFile) -> Self {
+        let plain = |n: &str| n.trim_matches('"').to_ascii_lowercase();
+        let var = file.vars.get(name).cloned();
+        Self {
+            name: name.to_string(),
+            plain: plain(name),
+            source: var
+                .as_ref()
+                .and_then(|v| v.source.as_ref()?.first())
+                .map(|first| plain(first)),
+            var,
+            no_source: Cell::new(false),
+            no_name: Cell::new(false),
         }
     }
-    to.extend(digits[at..].iter().map(|d| char::from(*d)));
-    to
+}
+
+/// One constant of a program: where its registers are and what fills them.
+struct Constant {
+    at: usize,
+    stride: usize,
+    count: usize,
+    default: Vec<f32>,
+    whole: Named,
+    /// Replicated declarations become individual engine parameters in .ssh files,
+    /// while the HLSL still addresses them as elements of one array: the
+    /// first of them, its number, and all of them once they are needed by name.
+    parts: Option<(Named, usize, OnceCell<Vec<Named>>)>,
+}
+
+/// The constants of a pipeline's two programs.
+struct Plan {
+    vs: Vec<Constant>,
+    ps: Vec<Constant>,
+}
+
+impl Plan {
+    fn new(module: &wgsl::Module, file: &ShaderFile) -> Self {
+        let constants = |uniforms: &[Uniform]| {
+            uniforms
+                .iter()
+                .map(|u| {
+                    let parts = (u.count.is_some_and(|c| c > 1)
+                        && !file.vars.contains_key(&u.name))
+                    .then(|| {
+                        let first = usize::from(!file.vars.contains_key(&format!("{}0", u.name)));
+                        let name = format!("{}{first}", u.name);
+                        file.vars
+                            .contains_key(&name)
+                            .then(|| (Named::new(&name, file), first, OnceCell::new()))
+                    })
+                    .flatten();
+                    Constant {
+                        at: u.at as usize,
+                        stride: u.registers as usize,
+                        count: u.count.unwrap_or(1) as usize,
+                        default: u.default.clone(),
+                        whole: Named::new(&u.name, file),
+                        parts,
+                    }
+                })
+                .collect()
+        };
+        Self {
+            vs: constants(&module.vs),
+            ps: constants(&module.ps),
+        }
+    }
+}
+
+fn fill(out: &mut [[f32; 4]], constants: &[Constant], file: &ShaderFile, ctx: &Context) {
+    for c in constants {
+        let dst = &mut out[c.at..c.at + c.count * c.stride];
+        let Some((first, number, all)) = &c.parts else {
+            fill_value(dst, &c.whole, ctx, &c.default);
+            continue;
+        };
+        if first
+            .var
+            .as_ref()
+            .is_some_and(|var| fill_array(dst, c.stride, var, ctx))
+        {
+            continue;
+        }
+        let all = all.get_or_init(|| {
+            (0..c.count)
+                .map(|i| Named::new(&format!("{}{}", c.whole.name, number + i), file))
+                .collect()
+        });
+        for (chunk, named) in dst.chunks_exact_mut(c.stride).zip(all) {
+            fill_value(chunk, named, ctx, &[]);
+        }
+    }
 }
 
 /// Fills the large arrays, of bones and of transferred light, numbered from the first one's
@@ -1987,8 +2082,9 @@ fn fill_array(out: &mut [[f32; 4]], stride: usize, first: &Var, ctx: &Context) -
     true
 }
 
-fn fill_value(out: &mut [[f32; 4]], name: &str, file: &ShaderFile, ctx: &Context, default: &[f32]) {
-    let var = file.vars.get(name);
+fn fill_value(out: &mut [[f32; 4]], named: &Named, ctx: &Context, default: &[f32]) {
+    let name = named.name.as_str();
+    let var = named.var.as_ref();
     let source = var.and_then(|v| v.source.as_deref());
     let edited = ctx.edited.iter().find(|v| v.name == name);
     let local = ctx
@@ -2017,12 +2113,21 @@ fn fill_value(out: &mut [[f32; 4]], name: &str, file: &ShaderFile, ctx: &Context
             {
                 return put(v);
             }
-        } else if let Some(v) = builtin(first, &s[1..], ctx) {
-            return put(&v);
+        } else if !named.no_source.get() {
+            let mut known = true;
+            let first = named.source.as_deref().unwrap_or_default();
+            if let Some(v) = builtin(first, &s[1..], ctx, &mut known) {
+                return put(&v);
+            }
+            named.no_source.set(!known);
         }
     }
-    if let Some(v) = builtin(name, &[], ctx) {
-        return put(&v);
+    if !named.no_name.get() {
+        let mut known = true;
+        if let Some(v) = builtin(&named.plain, &[], ctx, &mut known) {
+            return put(&v);
+        }
+        named.no_name.set(!known);
     }
     let v = var
         .map(|v| v.default.as_slice())
@@ -2048,20 +2153,17 @@ fn scale_of(args: &[String]) -> f32 {
         .unwrap_or(1.0)
 }
 
-fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> {
-    // Lower case without allocating: this is asked for every constant of every draw.
-    let trimmed = name.trim_matches('"');
-    let mut short = [0u8; 64];
-    let long;
-    let name_lc: &str = if trimmed.len() <= short.len() && trimmed.is_ascii() {
-        let bytes = &mut short[..trimmed.len()];
-        bytes.copy_from_slice(trimmed.as_bytes());
-        bytes.make_ascii_lowercase();
-        std::str::from_utf8(bytes).unwrap_or_default()
-    } else {
-        long = trimmed.to_ascii_lowercase();
-        &long
+/// A constant of one register.
+macro_rules! one {
+    ($row:expr) => {
+        Rows::one($row)
     };
+}
+
+/// The engine's value for a name, given in lower case without quotes. `known` is
+/// cleared when the name is not one of the engine's at all, which no draw changes, so
+/// the caller need not ask again.
+fn builtin(name_lc: &str, args: &[String], ctx: &Context, known: &mut bool) -> Option<Rows> {
     let idx = |prefix: &str| {
         name_lc
             .strip_prefix(prefix)
@@ -2098,7 +2200,7 @@ fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> 
                 light.map_or(Mat4::IDENTITY, Light::texture_matrix),
             ));
         }
-        return Some(vec![light.map_or([0.0; 4], |l| match n {
+        return Some(one![light.map_or([0.0; 4], |l| match n {
             "pos" => l.place(),
             "vec" => l.vector(),
             "param" | "params" => l.params(),
@@ -2120,7 +2222,7 @@ fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> 
         .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(0);
     let eye = ctx.eye;
-    let vector = |v: Vec3, w| vec![v.extend(w).to_array()];
+    let vector = |v: Vec3, w| one![v.extend(w).to_array()];
     Some(match name_lc {
         "wvp" | "vp" => matrix_registers(eye.view_proj),
         "w" => matrix_registers(Mat4::IDENTITY),
@@ -2136,17 +2238,17 @@ fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> 
         "cameraaxisx" => vector(eye.view.inverse().x_axis.truncate(), 0.0),
         "cameraaxisy" => vector(eye.view.inverse().y_axis.truncate(), 0.0),
         "cameraaxisz" => vector(eye.view.inverse().z_axis.truncate(), 0.0),
-        "time" | "currenttime" => vec![clock(ctx.frame.time)],
-        "objecttime" => vec![clock(ctx.time)],
-        "dofparams" => vec![ctx.frame.focus],
-        "morphlerp0" => vec![[1.0 - ctx.tween, ctx.tween, 0.0, 0.0]],
+        "time" | "currenttime" => one![clock(ctx.frame.time)],
+        "objecttime" => one![clock(ctx.time)],
+        "dofparams" => one![ctx.frame.focus],
+        "morphlerp0" => one![[1.0 - ctx.tween, ctx.tween, 0.0, 0.0]],
         "worldmat" => matrix_registers(world(slot)),
         "worldmatrow1" | "worldmatrow2" | "worldmatrow3" => {
             let i = name_lc.as_bytes().last().copied().unwrap_or(b'1') - b'1';
-            vec![world(slot).transpose().to_cols_array_2d()[usize::from(i)]]
+            one![world(slot).transpose().to_cols_array_2d()[usize::from(i)]]
         }
-        "visibility" => vec![[bone(slot).map_or(1.0, |b| b.visible); 4]],
-        "visibilityframe" => vec![bone(slot).map_or([1.0, 0.0, 0.0, 0.0], |b| {
+        "visibility" => one![[bone(slot).map_or(1.0, |b| b.visible); 4]],
+        "visibilityframe" => one![bone(slot).map_or([1.0, 0.0, 0.0, 0.0], |b| {
             [b.visible, b.frame, b.frames, 0.0]
         })],
         "solobjectcenter" => vector(ctx.center, 1.0),
@@ -2164,27 +2266,27 @@ fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> 
         }
         "viewportsize" => {
             let (w, h) = (ctx.frame.window.0 as f32, ctx.frame.window.1 as f32);
-            vec![[w, h, w / h, 0.0]]
+            one![[w, h, w / h, 0.0]]
         }
         // Of a pixel of the window, and of a buffer a quarter as large.
         "invwindowsize" => {
             let (w, h) = ctx.frame.window;
             let of = |n: u32| 1.0 / n.max(1) as f32;
-            vec![[of(w), of(h), of(w >> 2), of(h >> 2)]]
+            one![[of(w), of(h), of(w >> 2), of(h >> 2)]]
         }
-        "dofenabled" => vec![[f32::from(u8::from(ctx.frame.focused)); 4]],
+        "dofenabled" => one![[f32::from(u8::from(ctx.frame.focused)); 4]],
         "screenres" | "screensize" => {
             let (w, h) = (ctx.frame.window.0 as f32, ctx.frame.window.1 as f32);
-            vec![[w, h, w.recip(), h.recip()]]
+            one![[w, h, w.recip(), h.recip()]]
         }
         "psbillboardscalefactor" => {
-            vec![[eye.projection.x_axis.x, -eye.projection.y_axis.y, 0.0, 0.0]]
+            one![[eye.projection.x_axis.x, -eye.projection.y_axis.y, 0.0, 0.0]]
         }
-        "pstextile" | "particletexturescale" => vec![[ctx.tile[0], ctx.tile[1], 0.0, 0.0]],
+        "pstextile" | "particletexturescale" => one![[ctx.tile[0], ctx.tile[1], 0.0, 0.0]],
         "prtcpcabuffer" => {
             let i = args.get(1)?.parse::<usize>().ok()?;
             let scale = scale_of(args);
-            vec![ctx.around?.1.get(i)?.map(|v| v * scale)]
+            one![ctx.around?.1.get(i)?.map(|v| v * scale)]
         }
         "irradiancesamplepos" => vector(ctx.around?.0.position, 1.0),
         "irradiancesample" | "irradiancegradient" => {
@@ -2197,7 +2299,7 @@ fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> 
             };
             let light = &ctx.around?.0;
             if name_lc == "irradiancesample" {
-                vec![std::array::from_fn(|c| {
+                one![std::array::from_fn(|c| {
                     light.colors[color]
                         .get(index * 4 + c)
                         .copied()
@@ -2205,7 +2307,7 @@ fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> 
                 })]
             } else {
                 let slopes = light.slopes.as_ref()?;
-                vec![std::array::from_fn(|axis| {
+                one![std::array::from_fn(|axis| {
                     slopes
                         .get(axis)
                         .and_then(|v| v[color].get(index))
@@ -2230,15 +2332,18 @@ fn builtin(name: &str, args: &[String], ctx: &Context) -> Option<Vec<[f32; 4]>> 
         }
         _ if idx("solmorphweightsadb").is_some() => {
             let group = idx("solmorphweightsadb")?;
-            vec![std::array::from_fn(|i| {
+            one![std::array::from_fn(|i| {
                 ctx.weights.get(group * 4 + i).map_or(0.0, |w| w.1)
             })]
         }
         _ if idx("morphweight").is_some() => {
             let n = idx("morphweight").unwrap();
-            vec![[ctx.weights.get(n).map_or(0.0, |w| w.1); 4]]
+            one![[ctx.weights.get(n).map_or(0.0, |w| w.1); 4]]
         }
-        _ => return None,
+        _ => {
+            *known = false;
+            return None;
+        }
     })
 }
 
@@ -3410,5 +3515,82 @@ mod tests {
         let [fraction, seconds, sine, all] = clock(120.5);
         assert_eq!((fraction, seconds, all), (0.5, 0.5, 120.5));
         assert!((sine - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn constants_are_looked_up_once_and_filled_alike() {
+        let var = |kind, default: &[f32], source: &[&str]| Var {
+            kind,
+            default: default.to_vec(),
+            source: (!source.is_empty()).then(|| source.iter().map(|s| s.to_string()).collect()),
+        };
+        let mut file = ShaderFile::default();
+        for (name, v) in [
+            ("mWVP", var(VarKind::Matrix, &[], &["WVP"])),
+            ("vTint", var(VarKind::Vector, &[1.0, 2.0, 3.0, 4.0], &[])),
+            ("fGloss", var(VarKind::Float, &[0.5], &["NoSuchSource"])),
+            ("vRow1", var(VarKind::Vector, &[1.0, 0.0, 0.0, 0.0], &[])),
+            ("vRow2", var(VarKind::Vector, &[2.0, 0.0, 0.0, 0.0], &[])),
+        ] {
+            file.vars.insert(name.into(), v);
+        }
+        let uniform = |name: &str, at, registers, count| Uniform {
+            name: name.into(),
+            at,
+            registers,
+            count,
+            default: vec![9.0; 4],
+        };
+        let module = wgsl::Module {
+            vs: vec![
+                uniform("mWVP", 0, 4, None),
+                uniform("vTint", 4, 1, None),
+                uniform("fGloss", 5, 1, None),
+                uniform("vRow", 6, 1, Some(2)),
+                uniform("vUnknown", 8, 1, None),
+            ],
+            ..Default::default()
+        };
+        let plan = Plan::new(&module, &file);
+        let eye = Eye {
+            camera: Camera {
+                position: Vec3::ZERO,
+                rotation: glam::Quat::IDENTITY,
+                fov: 60.0,
+                focus: [0.0; 3],
+            },
+            view: Mat4::IDENTITY,
+            projection: Mat4::IDENTITY,
+            view_proj: Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0)),
+            mirror: None,
+            to: Destination {
+                colors: [None; 4],
+                face: 0,
+                depth: None,
+            },
+            formats: Formats {
+                colors: [None; 4],
+                depth: false,
+                samples: 1,
+            },
+            depth_only: false,
+        };
+        let (moment, none) = (Moment::default(), BTreeMap::new());
+        let ctx = Context::new(&eye, &moment, 0.0, &none);
+        // The second time nothing is looked up by name; the values are the same.
+        for _ in 0..2 {
+            let mut out = vec![[0.0; 4]; 9];
+            fill(&mut out, &plan.vs, &file, &ctx);
+            assert_eq!(out[..4], *matrix_registers(eye.view_proj));
+            assert_eq!(out[4], [1.0, 2.0, 3.0, 4.0]);
+            assert_eq!(out[5], [0.5; 4]);
+            assert_eq!((out[6][0], out[7][0]), (1.0, 2.0));
+            assert_eq!(out[8], [9.0; 4]);
+        }
+        // What the engine has no value for is not asked for again; what it has is.
+        let named = |i: usize| &plan.vs[i].whole;
+        assert!(!named(0).no_source.get());
+        assert!(named(2).no_source.get() && named(2).no_name.get());
+        assert!(named(4).no_name.get());
     }
 }
