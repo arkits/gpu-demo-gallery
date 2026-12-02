@@ -4,6 +4,7 @@
 use crate::Error;
 use crate::d3d::{self, Device, Gpu, Source, TextureId, Vertex};
 use crate::data::Files;
+use crate::particles;
 use crate::prism::{self, Light, State, View};
 use crate::scene::{Chapter, Event, Scene};
 
@@ -31,6 +32,21 @@ struct Run {
     ending: Option<f32>,
     /// Tag 1: the Rage logo in the corner.
     logo: bool,
+    /// The chapter's particle systems, in the order of its particle events.
+    particles: Vec<Emission>,
+}
+
+/// A particle system as the script runs it (`0x40a1d0`, `0x40ac30`).
+struct Emission {
+    event: usize,
+    system: particles::System,
+    /// Still within its Delay: it does not move.
+    waiting: f32,
+    /// Seconds since it last started; past ResetTimeOut it starts again.
+    since: f32,
+    /// Starts left before it goes for good (0: there is no end).
+    repeats: i32,
+    gone: bool,
 }
 
 pub struct Demo {
@@ -40,6 +56,8 @@ pub struct Demo {
     logo_tex: Option<TextureId>,
     /// gfx/glow000-003 with their .pcx alpha: the FlareReflection glows (0x420ac0).
     glow_tex: Vec<TextureId>,
+    /// The pictures of each particle file.
+    particle_tex: Vec<Vec<TextureId>>,
     run: Run,
     logo_on: bool,
     pub time: f64,
@@ -81,9 +99,20 @@ impl Demo {
             let a = crate::image::read("glow.pcx", files.get(&format!("gfx/glow{i:03}.pcx"))?)?;
             glow_tex.push(dev.texture(gpu, &img.with_alpha(&a), false));
         }
+        let particle_tex = scene
+            .particles
+            .iter()
+            .map(|(_, def)| {
+                def.images
+                    .iter()
+                    .map(|img| dev.texture(gpu, img, false))
+                    .collect()
+            })
+            .collect();
         let run = Run::start(&scene, 0);
         Ok(Self {
             glow_tex,
+            particle_tex,
             scene,
             tex,
             white,
@@ -166,8 +195,9 @@ impl Demo {
     pub fn set_slider(&mut self, _i: usize, _v: f32) {}
     pub fn report(&self) -> String {
         let ch = &self.scene.chapters[self.run.chapter];
+        let particles: usize = self.run.particles.iter().map(|e| e.system.count()).sum();
         format!(
-            "{} frame {:.1} t {:.2}s, {} draws, {} triangles",
+            "{} frame {:.1} t {:.2}s, {} draws, {} triangles, {particles} particles",
             ch.name, self.run.states[self.run.camera].frame, self.time, self.stats.0, self.stats.1
         )
     }
@@ -209,7 +239,66 @@ impl Demo {
         };
         prism::draw(&frame, dev);
         self.flares(dev, &view, &lights);
+        self.particles(dev, &view);
         self.overlays(dev, (x0, y0, vw as f32, vh as f32));
+    }
+
+    /// The particles (0x429df0): each a square facing the camera, turned in the picture's
+    /// plane, in the order they appeared.
+    fn particles(&self, dev: &mut Device, view: &View) {
+        let ch = &self.scene.chapters[self.run.chapter];
+        for e in self.run.particles.iter().filter(|e| !e.gone) {
+            let Event::Particle { system, .. } = &ch.events[e.event] else {
+                continue;
+            };
+            let def = &self.scene.particles[*system].1;
+            for s in e.system.sprites(def) {
+                if view.to_view(s.position)[2] < view.front {
+                    continue;
+                }
+                let h = s.size * 0.5;
+                let (sin, cos) = s.angle.sin_cos();
+                let (r, u) = (view.rows[0], view.rows[1]);
+                let corner = |x: f32, y: f32, uv: [f32; 2]| {
+                    let (x, y) = ((x * cos - y * sin) * h, (x * sin + y * cos) * h);
+                    let p = [0, 1, 2].map(|c| s.position[c] + r[c] * x + u[c] * y);
+                    let mut v = Vertex::at(glam::Vec3::new(p[0], p[1], p[2]));
+                    v.uv[0] = uv;
+                    v
+                };
+                let verts = [
+                    corner(-1.0, 1.0, [0.0, 0.0]),
+                    corner(1.0, 1.0, [1.0, 0.0]),
+                    corner(-1.0, -1.0, [0.0, 1.0]),
+                    corner(1.0, -1.0, [1.0, 1.0]),
+                ];
+                // The three materials of 0x42c140: by the picture's alpha, added, multiplied.
+                let (src, dst) = match def.kinds[s.image] {
+                    particles::Kind::Alpha => (5, 6),
+                    particles::Kind::Added => (2, 2),
+                    particles::Kind::Multiplied => (1, 3),
+                };
+                dev.set_texture(0, Some(self.particle_tex[*system][s.image]));
+                dev.set_texture(1, None);
+                dev.set_texture_stage_state(0, d3d::COLOROP, d3d::SELECTARG1);
+                dev.set_texture_stage_state(0, d3d::COLORARG1, d3d::TA_TEXTURE);
+                dev.set_texture_stage_state(0, d3d::ALPHAOP, d3d::SELECTARG1);
+                dev.set_texture_stage_state(0, d3d::ALPHAARG1, d3d::TA_TEXTURE);
+                dev.set_texture_stage_state(0, d3d::MAGFILTER, 2);
+                dev.set_texture_stage_state(0, d3d::MINFILTER, 2);
+                dev.set_texture_stage_state(0, d3d::MIPFILTER, 0);
+                dev.set_texture_stage_state(1, d3d::COLOROP, d3d::DISABLE);
+                dev.set_render_state(d3d::ALPHABLENDENABLE, 1);
+                dev.set_render_state(d3d::SRCBLEND, src);
+                dev.set_render_state(d3d::DESTBLEND, dst);
+                dev.set_render_state(d3d::ZENABLE, 1);
+                dev.set_render_state(d3d::ZWRITEENABLE, 0);
+                dev.set_render_state(d3d::FOGENABLE, 0);
+                dev.set_render_state(d3d::CULLMODE, 1);
+                let fvf = d3d::FVF_XYZ | d3d::FVF_DIFFUSE | 0x100;
+                dev.draw(d3d::TRIANGLESTRIP, fvf, Source::Data(&verts), None);
+            }
+        }
     }
 
     /// FlareReflection lights (0x4212f0): a glow billboard at the light, as wide as the
@@ -406,7 +495,29 @@ impl Run {
             time: 0.0,
             ending: None,
             logo: true,
+            particles: Vec::new(),
         };
+        // `0x40a9e0`: every system from its start, a Delay still to wait out.
+        for (event, e) in ch.events.iter().enumerate() {
+            if let Event::Particle {
+                system,
+                delay,
+                repeat,
+                ..
+            } = e
+            {
+                let mut s = particles::System::new(1 + event as u32);
+                s.restart(&scene.particles[*system].1);
+                r.particles.push(Emission {
+                    event,
+                    system: s,
+                    waiting: delay.max(0.0),
+                    since: 0.0,
+                    repeats: *repeat,
+                    gone: false,
+                });
+            }
+        }
         r.states[camera].anim = ch.start_camera_index;
         r.states[camera].frame = ch.start_frame;
         r.events(ch);
@@ -442,10 +553,77 @@ impl Run {
             }
         }
         self.events(ch);
+        self.emit(scene, dt);
         let frame = self.states[self.camera].frame;
         if frame >= ch.end_frame {
             self.states[self.camera].frame = ch.end_frame;
             *self.ending.get_or_insert(0.0) += dt;
+        }
+    }
+
+    /// `0x40ac30`: the particle systems' own clocks, then their particles.
+    fn emit(&mut self, scene: &Scene, dt: f32) {
+        let ch = &scene.chapters[self.chapter];
+        for k in 0..self.particles.len() {
+            if self.particles[k].gone {
+                continue;
+            }
+            let Event::Particle {
+                system,
+                target,
+                position,
+                reset,
+                ..
+            } = &ch.events[self.particles[k].event]
+            else {
+                continue;
+            };
+            let def = &scene.particles[*system].1;
+            // A target's first mesh carries the system (`0x40a7a0`); else it stays put.
+            let (rows, place) = target
+                .as_deref()
+                .and_then(|name| Self::object(ch, name))
+                .and_then(|i| {
+                    let (o, st) = (&ch.objects[i], &self.states[i]);
+                    let a = st.anim(o)?;
+                    let node = a.nodes.iter().flatten().copied().find(|&n| n < 0x1000)?;
+                    let (r, t) = prism::node_transform(a, node, st.frame);
+                    Some((
+                        if o.orthonormal {
+                            prism::orthonormal(r)
+                        } else {
+                            r
+                        },
+                        t,
+                    ))
+                })
+                .unwrap_or((
+                    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    *position,
+                ));
+            let e = &mut self.particles[k];
+            let mut still = false;
+            if e.waiting > 0.0 {
+                e.waiting -= dt;
+                still = e.waiting > 0.0;
+            }
+            if *reset < e.since {
+                e.since = 0.0;
+                e.system.restart(def);
+                if e.repeats != 0 {
+                    e.repeats -= 1;
+                    if e.repeats == 0 {
+                        e.gone = true;
+                        continue;
+                    }
+                }
+            }
+            e.system.rows = rows;
+            e.system.place = place;
+            e.since += dt;
+            if !still {
+                e.system.step(def, dt);
+            }
         }
     }
 

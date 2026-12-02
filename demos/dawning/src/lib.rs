@@ -11,6 +11,7 @@ pub mod data;
 pub mod demo;
 pub mod formats;
 pub mod image;
+pub mod particles;
 mod player;
 pub mod prism;
 pub mod ras;

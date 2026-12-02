@@ -289,7 +289,8 @@ pub enum Event {
     },
     Particle {
         name: String,
-        file: String,
+        /// Which of the scene's particle files.
+        system: usize,
         target: Option<String>,
         position: [f32; 3],
         reset: f32,
@@ -383,6 +384,8 @@ impl Textures {
 pub struct Scene {
     pub chapters: Vec<Chapter>,
     pub textures: Textures,
+    /// The particle files, each once, by name.
+    pub particles: Vec<(String, crate::particles::Definition)>,
 }
 
 impl Scene {
@@ -395,13 +398,25 @@ impl Scene {
         let blocks = script::parse(&text, &open)?;
         let mut textures = Textures::default();
         let mut chapters = Vec::new();
+        let mut particles = Vec::new();
+        let mut pictures = std::collections::HashMap::new();
         for b in blocks
             .iter()
             .filter(|b| b.kind().eq_ignore_ascii_case("animation"))
         {
-            chapters.push(chapter(files, b, &mut textures)?);
+            chapters.push(chapter(
+                files,
+                b,
+                &mut textures,
+                &mut particles,
+                &mut pictures,
+            )?);
         }
-        Ok(Self { chapters, textures })
+        Ok(Self {
+            chapters,
+            textures,
+            particles,
+        })
     }
 }
 
@@ -410,7 +425,13 @@ fn color(b: &Block, key: &str, default: [f32; 3]) -> [f32; 3] {
     b.triple(key, d).map(|v| v / 255.0)
 }
 
-fn chapter(files: &Files, b: &Block, textures: &mut Textures) -> Result<Chapter, Error> {
+fn chapter(
+    files: &Files,
+    b: &Block,
+    textures: &mut Textures,
+    particles: &mut Vec<(String, crate::particles::Definition)>,
+    pictures: &mut std::collections::HashMap<String, crate::image::Image>,
+) -> Result<Chapter, Error> {
     let props = b
         .child("properties")
         .ok_or("chapter without [Properties]")?;
@@ -467,15 +488,28 @@ fn chapter(files: &Files, b: &Block, textures: &mut Textures) -> Result<Chapter,
                 mesh: c.text("meshname", "*").to_ascii_lowercase(),
                 speed: [c.float("uspeed", 0.0), c.float("vspeed", 0.0)],
             }),
-            "particle" => events.push(Event::Particle {
-                name: c.title().to_string(),
-                file: join("", &c.text("file", "")),
-                target: opt(c.get("target")),
-                position: c.triple("position", [0.0; 3]),
-                reset: c.float("resettimeout", 0.0),
-                delay: c.float("delay", 0.0),
-                repeat: c.float("repeat", 0.0) as i32,
-            }),
+            "particle" => {
+                let file = join("", &c.text("file", "")).to_ascii_lowercase();
+                let system = match particles.iter().position(|(name, _)| *name == file) {
+                    Some(i) => i,
+                    None => {
+                        let def = crate::particles::Definition::read(files.get(&file)?, pictures)
+                            .map_err(|e| format!("{file}: {e}"))?;
+                        particles.push((file.clone(), def));
+                        particles.len() - 1
+                    }
+                };
+                events.push(Event::Particle {
+                    name: c.title().to_string(),
+                    system,
+                    target: opt(c.get("target")),
+                    position: c.triple("position", [0.0; 3]),
+                    // The script's defaults (`0x409f70`).
+                    reset: c.float("resettimeout", 100_000.0),
+                    delay: c.float("delay", 0.0),
+                    repeat: c.float("repeat", 0.0) as i32,
+                })
+            }
             _ => {}
         }
     }

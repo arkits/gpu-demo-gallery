@@ -19,7 +19,7 @@ The final column records selected differences from the port’s engine notes and
 | [Surf](../demos/surf/docs/ENGINE.md) | Still rendered | Patch subdivision uses one level across the surface. Lighting and UV generation remain approximate. |
 | [60Hz / 30Hz / 15Hz](../demos/sixty-hertz/docs/ENGINE.md) | Still rendered | Chrome ball shading is approximate. Original preset saving needs verification. |
 | [MGA-G200 Tech Demo](../demos/mga-g200/docs/ENGINE.md) | Still rendered | Launcher and in-demo resolution, filtering and buffering overlay are absent. |
-| [Rage Dawning](../demos/dawning/docs/ENGINE.md) | Still rendered | Particle systems, educational mode and music fades are absent. |
+| [Rage Dawning](../demos/dawning/docs/ENGINE.md) | Still rendered | Particle systems are in but unconfirmed against the original; emitter lights, educational mode and music fades are absent. |
 | [Bubble](../demos/bubble/docs/ENGINE.md) | Still rendered | Help box is absent. Environment depth handling differs. |
 | [G400 Tech Demo](../demos/matrox-g400/docs/ENGINE.md) | Still rendered | Missing developer camera, bookmarks, statistics, filtering and bump switches. |
 | [Lightning](../demos/lightning/docs/ENGINE.md) | Still rendered | Lighting is evaluated per pixel. The original interpolates vertex lighting across grids. |

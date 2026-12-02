@@ -73,6 +73,35 @@ world normal, phong mapping the view-space normal, as `u = (x + 1) / 2, v = (1 -
   full at the back plane, per vertex.
 - Blended polygons are sorted back to front per triangle; opaque ones are drawn first.
 - The transitions run over their duration at the start and after the last frame.
-- Not yet ported: the `.rps` particle systems (PS_RTSystem, loader 0x42c7d0), lens and
-  glow reflections other than FlareReflection (none are used), the educational mode, and
-  the music's fades.
+- Not yet ported: lens and glow reflections other than FlareReflection (none are used),
+  the educational mode, and the music's fades.
+
+## Particles (`.rps`, PS_RTSystem)
+
+A file (`0x428e10`) is a Configuration (pool size; whether particles are let go into the
+world where they appear or stay in the system's frame; what happens when the pool is full)
+holding a System (`0x42d6a0`) of pairs: a Particle (`0x42c7d0`: fall and drag, the size and
+turn over its life as graphs, its pictures in sets, laid on by alpha, added or multiplied,
+`0x42c140`) and its ParticleEmitter (`0x42d170`, `0x42b850`: rate, speed and life as
+graphs of a least and a most, a push with a spread, a place with a radius, a duration).
+Pictures are files inside the file, each once: later ones come as a name alone.
+
+An emitter (`0x427d50`) runs its own clock from 0 to 1 over its duration. Each step it
+lets out the area under its rate graph for that stretch, times the duration, carrying the
+fraction over; each particle gets its share of the step already behind it. A particle
+(`0x427ab0`) ages, falls (`0x426e30`: half a step at the old speed, the change of speed,
+half a step at the new; the script loader hands every system a gravity of 9.81, and drag
+stops a particle but never turns it round) and takes the picture, size and turn for its
+age (`0x427b00`). They are drawn as squares facing the camera (`0x429df0`), without depth
+writes or fog [I], in the order they appeared.
+
+The script (`0x40a1d0`, `0x40ac30`) starts every system with its chapter; one waits out
+its `Delay` without moving, starts again whenever `ResetTimeOut` (100000 unless given) has
+passed, and after `Repeat` starts is taken away. A system with a `Target` rides that
+object's first mesh (`0x40a7a0`); otherwise it stays at its `Position`.
+
+Choices: the program's `rand` is the C runtime's, seeded here per system so that a
+moment looks the same every time; the particle field taken for its size in the drag is
+inferred; the point light an emitter can carry (its colour and reach as graphs) is read
+past and not lit; `Scale` and `AllMeshes` are not read (no script sets them). No frame
+of the original was at hand to compare with.

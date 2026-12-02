@@ -15,8 +15,10 @@ script's moving point lights, environment and phong mapping, vertex fog, skinnin
 targets, the scripts' hides, fades, flashes, syncs and transitions, and the lens glows.
 [docs/ENGINE.md](docs/ENGINE.md) has the findings and the choices made.
 
-Not yet ported: the particle systems (`.rps`: the entity's spark trail, smoke, rockfall,
-the card's impact) and the educational mode.
+The particle systems (`.rps`: the entity's spark trail, smoke, rockfall, the card's
+impact) follow the program's emitter and physics code; no frame of the original was at
+hand to compare them with. Not yet ported: the lights some emitters carry and the
+educational mode.
 
 ## Running
 
