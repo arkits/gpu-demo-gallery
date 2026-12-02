@@ -214,6 +214,9 @@ struct Placement {
 @group(1) @binding(7) var<storage, read> control_points: array<ControlPoint>;
 @group(1) @binding(8) var<storage, read> tess_instances: array<Placement>;
 @group(1) @binding(9) var<storage, read> tess_jobs: array<vec4<u32>>;
+// The tessellator's points and triangle corners, for the wireframe only.
+@group(1) @binding(10) var<storage, read> tess_points: array<vec2<u32>>;
+@group(1) @binding(11) var<storage, read> tess_corners: array<u32>;
 
 struct DomainVertex {
     attributes: Vertex,
@@ -259,6 +262,32 @@ fn domain_vertex(record: vec2<u32>, index: u32) -> DomainVertex {
 @vertex
 fn city_tess_vs(@location(0) record: vec2<u32>, @builtin(vertex_index) index: u32) -> Fragment {
     let vertex = domain_vertex(record, index);
+    return fragment_vertex(vertex.attributes, vertex.world);
+}
+
+// A tessellated part far enough away for every patch to stay one triangle: the
+// corners are where the domain shader would put them.
+fn flat_position(v: Vertex) -> vec3<f32> {
+    let sample = textureSampleLevel(displacement, repeat_sampler, v.uv, i32(v.flags.x), 0.0);
+    let offset = mat3x3(v.basis_x.xyz, v.basis_y.xyz, v.basis_z.xyz) * ((sample.xyz * 2.0 - 1.0) * sample.w);
+    return world_position(v) + offset;
+}
+
+@vertex
+fn city_flat_vs(v: Vertex) -> Fragment {
+    return fragment_vertex(v, flat_position(v));
+}
+
+@vertex
+fn shadow_flat_vs(v: Vertex) -> @builtin(position) vec4<f32> {
+    return shadow_proj * vec4(flat_position(v), 1.0);
+}
+
+// The wireframe needs to know which corner of its triangle a vertex is, which a
+// point shared between triangles cannot say: here every corner is its own vertex.
+@vertex
+fn city_tess_wire_vs(@builtin(vertex_index) index: u32) -> Fragment {
+    let vertex = domain_vertex(tess_points[tess_corners[index]], index);
     return fragment_vertex(vertex.attributes, vertex.world);
 }
 

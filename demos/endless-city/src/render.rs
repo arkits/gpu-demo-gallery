@@ -96,6 +96,9 @@ pub struct Renderer {
     parts: Vec<GpuMesh>,
     tessellation: Tessellation,
     tess_city_pipeline: wgpu::RenderPipeline,
+    flat_city_pipeline: wgpu::RenderPipeline,
+    flat_shadow_pipeline: wgpu::RenderPipeline,
+    tess_wire_pipeline: wgpu::RenderPipeline,
     tess_shadow_pipeline: wgpu::RenderPipeline,
     tess_resources: TessInputs,
     instances: wgpu::Buffer,
@@ -1385,6 +1388,27 @@ impl Renderer {
             wgpu::CompareFunction::Less,
             Default::default(),
         );
+        let flat_city_pipeline = pipeline(
+            "City, displaced corners",
+            &base_pipeline_layout,
+            "city_flat_vs",
+            Some(("city_fs", None)),
+            &mesh_layout,
+            true,
+            wgpu::CompareFunction::Less,
+            Default::default(),
+        );
+        let tess_wire_layout = pipeline_layout(&device, &[&layout, &tessellation.wire_layout]);
+        let tess_wire_pipeline = pipeline(
+            "Tessellated city in wireframe",
+            &tess_wire_layout,
+            "city_tess_wire_vs",
+            Some(("city_fs", None)),
+            &[],
+            true,
+            wgpu::CompareFunction::Less,
+            Default::default(),
+        );
         let smoke_pipeline = pipeline(
             "Smoke",
             &base_pipeline_layout,
@@ -1467,6 +1491,20 @@ impl Renderer {
                 clamp: 0.0,
             },
         );
+        let flat_shadow_pipeline = pipeline(
+            "Sun shadow, displaced corners",
+            &base_pipeline_layout,
+            "shadow_flat_vs",
+            None,
+            &mesh_layout,
+            true,
+            wgpu::CompareFunction::Less,
+            wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 1.5,
+                clamp: 0.0,
+            },
+        );
         let tess_shadow_pipeline = pipeline(
             "Tessellated sun shadow",
             &tess_layout,
@@ -1509,6 +1547,9 @@ impl Renderer {
             parts,
             tessellation,
             tess_city_pipeline,
+            flat_city_pipeline,
+            flat_shadow_pipeline,
+            tess_wire_pipeline,
             tess_shadow_pipeline,
             tess_resources,
             instances,
@@ -1936,7 +1977,39 @@ impl Renderer {
     pub fn render(&mut self, view: &wgpu::TextureView, metrics: Option<&Metrics>) {
         self.advance();
         self.update_audio();
-        let (grouped, mut lights) = self.placements();
+        let (mut grouped, mut lights) = self.placements();
+        let vp = self
+            .sim
+            .view_projection(self.size.0 as f32 / self.size.1 as f32);
+        // Of each tessellated part: first the placements far enough for every patch
+        // to stay one triangle, then the ones to tessellate, then those out of view.
+        let mut split = vec![[0u32; 2]; grouped.len()];
+        if self.sim.tessellate {
+            let limit = 2.0 * self.tessellation.scale * self.size.1 as f32
+                / ((0.660595_f32 * 0.5).tan() * self.size.0 as f32);
+            for (part, group) in grouped.iter_mut().enumerate() {
+                let Some(&[reach, edge]) = self.tessellation.extents.get(part) else {
+                    continue;
+                };
+                if self.tessellation.patches[part][1] == 0 {
+                    continue;
+                }
+                let shape = &self.city.parts[part];
+                let class = |instance: &Instance| {
+                    view_class(
+                        &vp,
+                        instance,
+                        shape.center,
+                        reach,
+                        edge * shape.tess_factor * limit,
+                    )
+                };
+                group.sort_by_cached_key(class);
+                let flat = group.partition_point(|i| class(i) == 0) as u32;
+                let seen = group.partition_point(|i| class(i) < 2) as u32;
+                split[part] = [flat, seen - flat];
+            }
+        }
         let is_sprite = |light: &Light| light.position[3] == 0.0;
         lights.sort_unstable_by_key(is_sprite);
         let sprite_start = lights.partition_point(|light| !is_sprite(light)) as u32;
@@ -1971,9 +2044,6 @@ impl Renderer {
             &lights,
             wgpu::BufferUsages::VERTEX,
         );
-        let vp = self
-            .sim
-            .view_projection(self.size.0 as f32 / self.size.1 as f32);
         let [fog, night_fog, day_fog, night_tint, day_tint] = self.atmosphere;
         let frame = Frame {
             view_proj: vp.to_cols_array(),
@@ -2021,21 +2091,25 @@ impl Renderer {
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let mut jobs = Vec::new();
+        // The patches in view, flat ones too: what the batches are sized by.
+        let mut patches = 0;
         if self.sim.tessellate {
             for (part, (&[first, count], range)) in
                 self.tessellation.patches.iter().zip(&ranges).enumerate()
             {
                 if count > 0 {
                     let factor = self.city.parts[part].tess_factor.to_bits();
+                    let [flat, tessellated] = split[part];
+                    patches += (count * (flat + tessellated)) as usize;
+                    let begin = range.start + flat;
                     jobs.extend(
-                        range
-                            .clone()
+                        (begin..begin + tessellated)
                             .map(|instance| [first, count, instance, factor]),
                     );
                 }
             }
         }
-        let adaptive = !jobs.is_empty() && jobs.len() <= MAX_JOBS;
+        let adaptive = self.sim.tessellate && patches > 0 && jobs.len() <= MAX_JOBS;
         let tessellated_part = |id| {
             adaptive
                 && self
@@ -2050,8 +2124,14 @@ impl Renderer {
                 .iter()
                 .zip(&ranges)
                 .enumerate()
-                .filter(|(id, _)| !tessellated_part(*id))
-                .map(|(_, (mesh, range))| u64::from(mesh.count / 3) * range.len() as u64)
+                .map(|(id, (mesh, range))| {
+                    let placed = if tessellated_part(id) {
+                        split[id][0]
+                    } else {
+                        range.len() as u32
+                    };
+                    u64::from(mesh.count / 3) * u64::from(placed)
+                })
                 .sum();
             self.hud.update(
                 &self.queue,
@@ -2064,7 +2144,7 @@ impl Renderer {
         }
         let batches = if adaptive {
             self.tessellation
-                .begin_frame(&self.queue, &mut encoder, jobs)
+                .begin_frame(&self.queue, &mut encoder, jobs, patches)
         } else {
             Vec::new()
         };
@@ -2082,14 +2162,33 @@ impl Renderer {
                 pass.draw(0..part.count, range.clone());
             }
         };
+        // The far placements of the tessellated parts: their triangles as they are,
+        // each corner moved by the displacement map as a patch of factor 1 moves it.
+        let draw_flat = |pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline| {
+            if !adaptive {
+                return;
+            }
+            pass.set_pipeline(pipeline);
+            for (id, (part, range)) in self.parts.iter().zip(&ranges).enumerate() {
+                let flat = split[id][0];
+                if tessellated_part(id) && flat > 0 && part.count > 0 {
+                    pass.set_vertex_buffer(0, part.buffer.slice(..));
+                    pass.draw(0..part.count, range.start..range.start + flat);
+                }
+            }
+        };
         let draw_tessellated = |pass: &mut wgpu::RenderPass<'_>,
                                 pipeline: &wgpu::RenderPipeline| {
             if adaptive {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.resources, &[]);
                 pass.set_bind_group(1, &self.tess_resources.draw, &[]);
-                pass.set_vertex_buffer(0, self.tessellation.mesh.slice(..));
-                pass.draw_indirect(&self.tessellation.arguments, 0);
+                pass.set_vertex_buffer(0, self.tessellation.points.slice(..));
+                pass.set_index_buffer(
+                    self.tessellation.indices.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                pass.draw_indexed_indirect(&self.tessellation.arguments, 0);
             }
         };
         {
@@ -2110,6 +2209,7 @@ impl Renderer {
                 pass.set_pipeline(&self.shadow_pipeline);
                 pass.set_bind_group(0, &self.resources, &[]);
                 draw_parts(&mut pass, false);
+                draw_flat(&mut pass, &self.flat_shadow_pipeline);
             }
         }
         let target = |view, load| {
@@ -2152,6 +2252,7 @@ impl Renderer {
             pass.set_pipeline(&self.city_pipeline);
             pass.set_bind_group(0, &self.resources, &[]);
             draw_parts(&mut pass, false);
+            draw_flat(&mut pass, &self.flat_city_pipeline);
         }
         for (batch, count) in batches.into_iter().enumerate() {
             self.tessellation
@@ -2180,7 +2281,15 @@ impl Renderer {
                 depth_stencil_attachment: depth(wgpu::LoadOp::Load),
                 ..Default::default()
             });
-            draw_tessellated(&mut pass, &self.tess_city_pipeline);
+            if self.sim.wire {
+                // Every corner its own vertex: the same count, read as a plain draw.
+                pass.set_pipeline(&self.tess_wire_pipeline);
+                pass.set_bind_group(0, &self.resources, &[]);
+                pass.set_bind_group(1, &self.tess_resources.wire, &[]);
+                pass.draw_indirect(&self.tessellation.arguments, 0);
+            } else {
+                draw_tessellated(&mut pass, &self.tess_city_pipeline);
+            }
         }
         self.occlusion.encode(&mut encoder);
         {
@@ -2354,6 +2463,77 @@ impl Player {
             Some(&self.metrics),
         );
         self.renderer.queue.present(frame);
+    }
+}
+
+/// What to do with a placed part that is tessellated: 0 draw its triangles as they
+/// are, 1 tessellate it, 2 leave it out.
+///
+/// The hull shader drops a patch whose corners are all past the same side of the
+/// screen by a tenth, or all nearer than 1. A part whose bounding sphere is past such
+/// a side or that near has only patches like that or ones that cannot be seen: 2. The
+/// sphere is taken half again as large there, for the displacement.
+///
+/// An edge's factor is the sum of its ends' shape factors (both the part's, when both
+/// are on the screen) times its length on the screen times the scale, and a patch
+/// whose three are 1 or less is one triangle. `flat_from` is the part's longest edge
+/// times all of that but the depth: at a depth beyond it, with the whole sphere on the
+/// screen, no edge can reach 1.
+fn view_class(
+    view_proj: &Mat4,
+    instance: &Instance,
+    center: Vec3,
+    reach: f32,
+    flat_from: f32,
+) -> u8 {
+    let model = Mat4::from_cols_array(&instance.model);
+    let (x, y, z) = (
+        model.x_axis.truncate(),
+        model.y_axis.truncate(),
+        model.z_axis.truncate(),
+    );
+    // The most the placement stretches a length.
+    let square = x
+        .length_squared()
+        .max(y.length_squared())
+        .max(z.length_squared());
+    let skew = x.dot(y).abs() + y.dot(z).abs() + z.dot(x).abs();
+    let scale = if skew <= square * 1e-4 {
+        square.sqrt()
+    } else {
+        (x.length_squared() + y.length_squared() + z.length_squared()).sqrt()
+    };
+    // A floating part drifts up to 9 from its place, and stretches a little.
+    let floats = (instance.flags[1] as i32 & 224) != 0;
+    let (drift, stretch) = if floats { (9.0, 1.03) } else { (0.0, 1.0) };
+    let rows = view_proj.transpose();
+    let point = model.transform_point3(center).extend(1.0);
+    // x = ±1.1 w and y = ±1.1 w.
+    let sides = [
+        rows.w_axis * 1.1 + rows.x_axis,
+        rows.w_axis * 1.1 - rows.x_axis,
+        rows.w_axis * 1.1 + rows.y_axis,
+        rows.w_axis * 1.1 - rows.y_axis,
+    ];
+    let depth = rows.w_axis.dot(point);
+    let depth_length = rows.w_axis.truncate().length();
+    let wide = reach * scale * 1.5 + drift;
+    if sides
+        .iter()
+        .any(|side| side.dot(point) < -wide * side.truncate().length())
+        || depth - 1.0 < -wide * depth_length
+    {
+        return 2;
+    }
+    let near = reach * scale + drift;
+    let nearest = depth - near * depth_length;
+    let inside = sides
+        .iter()
+        .all(|side| side.dot(point) > near * side.truncate().length());
+    if inside && nearest > 1.0 && flat_from * scale * stretch < nearest * 0.999 {
+        0
+    } else {
+        1
     }
 }
 

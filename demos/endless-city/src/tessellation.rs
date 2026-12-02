@@ -3,8 +3,11 @@ use wgpu::util::DeviceExt;
 
 use crate::{Error, city::Part};
 
-// At most 64 MiB of post-tessellation vertex references, within core WebGPU
-// limits. The output records reference the original patch and its domain point.
+// At most 32 MiB of triangle corners after tessellation, and as many domain
+// points of 8 bytes (a patch never has more points than corners), within core
+// WebGPU limits. A point names its patch and where in it; the corners are
+// numbers of points, so the domain shader runs once for a point however many
+// triangles meet in it.
 const MAX_VERTICES: u64 = 8_388_606;
 pub const MAX_JOBS: usize = 65_536;
 const MAX_BATCHES: usize = 32;
@@ -19,19 +22,25 @@ struct ControlPoint {
 
 pub struct TessInputs {
     pub draw: wgpu::BindGroup,
+    /// With the points and corners as well, for the wireframe's unshared corners.
+    pub wire: wgpu::BindGroup,
     count: wgpu::BindGroup,
     build: wgpu::BindGroup,
 }
 
 pub struct Tessellation {
     pub draw_layout: wgpu::BindGroupLayout,
+    pub wire_layout: wgpu::BindGroupLayout,
     source: wgpu::Buffer,
     jobs: wgpu::Buffer,
-    pub mesh: wgpu::Buffer,
+    pub points: wgpu::Buffer,
+    pub indices: wgpu::Buffer,
     pub arguments: wgpu::Buffer,
     pub budget: wgpu::Buffer,
     params_by_batch: wgpu::Buffer,
     pub patches: Vec<[u32; 2]>,
+    /// Of each part: how far its vertices are from its centre, and its longest edge.
+    pub extents: Vec<[f32; 2]>,
     params: wgpu::Buffer,
     count: wgpu::ComputePipeline,
     choose: wgpu::ComputePipeline,
@@ -39,7 +48,7 @@ pub struct Tessellation {
     build: wgpu::ComputePipeline,
     finish: wgpu::ComputePipeline,
     finish_bind: wgpu::BindGroup,
-    scale: f32,
+    pub scale: f32,
     max_factor: f32,
 }
 
@@ -52,6 +61,26 @@ impl Tessellation {
     ) -> Result<Self, Error> {
         let mut vertices = Vec::new();
         let mut patches = Vec::with_capacity(parts.len());
+        let extents = parts
+            .iter()
+            .map(|part| {
+                let at = |i: u32| glam::Vec3::from(part.mesh.vertices[i as usize].position);
+                let reach = part
+                    .mesh
+                    .vertices
+                    .iter()
+                    .map(|v| glam::Vec3::from(v.position).distance(part.center))
+                    .fold(0.0, f32::max);
+                let edge = part
+                    .mesh
+                    .indices
+                    .chunks_exact(3)
+                    .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+                    .map(|(a, b)| at(a).distance(at(b)))
+                    .fold(0.0, f32::max);
+                [reach, edge]
+            })
+            .collect();
         for part in parts {
             if part.map.is_none() || part.smoke {
                 patches.push([0, 0]);
@@ -84,16 +113,22 @@ impl Tessellation {
             (MAX_JOBS * 16) as u64,
             wgpu::BufferUsages::COPY_DST,
         );
-        let mesh = storage(
+        let points = storage(
             device,
-            "Tessellated triangle stream",
+            "Tessellated domain points",
             MAX_VERTICES * 8,
             wgpu::BufferUsages::VERTEX,
+        );
+        let indices = storage(
+            device,
+            "Tessellated triangle corners",
+            MAX_VERTICES * 4,
+            wgpu::BufferUsages::INDEX,
         );
         let arguments = storage(
             device,
             "Tessellation indirect draw",
-            16,
+            24,
             wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
         );
         let budget = storage(
@@ -131,37 +166,45 @@ impl Tessellation {
         let choose_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Tessellation budget"),
             layout: &choose.get_bind_group_layout(0),
-            entries: &[entry(5, &mesh), entry(7, &budget)],
+            entries: &[entry(7, &budget), entry(8, &indices)],
         });
         let build = make_pipeline("build_mesh");
         let finish = make_pipeline("prepare_draw");
         let finish_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Tessellation indirect draw"),
             layout: &finish.get_bind_group_layout(0),
-            entries: &[entry(5, &mesh), entry(6, &arguments), entry(7, &budget)],
+            entries: &[entry(6, &arguments), entry(7, &budget), entry(8, &indices)],
         });
+        let read = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Triangle domain inputs"),
-            entries: &[7, 8, 9].map(|binding| wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }),
+            entries: &[7, 8, 9].map(read),
+        });
+        let wire_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Triangle domain inputs, points and corners"),
+            entries: &[7, 8, 9, 10, 11].map(read),
         });
         Ok(Self {
             draw_layout,
+            wire_layout,
             source,
             jobs,
-            mesh,
+            points,
+            indices,
             arguments,
             budget,
             params_by_batch,
             patches,
+            extents,
             params,
             count,
             choose,
@@ -189,6 +232,17 @@ impl Tessellation {
                 entry(9, &self.jobs),
             ],
         });
+        let wire = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Triangle domain inputs, points and corners"),
+            layout: &self.wire_layout,
+            entries: &[
+                entry(7, &self.source),
+                entry(8, instances),
+                entry(9, &self.jobs),
+                entry(10, &self.points),
+                entry(11, &self.indices),
+            ],
+        });
         let common = [
             entry(0, frame),
             entry(1, &self.params),
@@ -207,11 +261,20 @@ impl Tessellation {
             layout: &self.build.get_bind_group_layout(0),
             entries: &[
                 &common[..],
-                &[entry(5, &self.mesh), entry(6, &self.arguments)],
+                &[
+                    entry(5, &self.points),
+                    entry(6, &self.arguments),
+                    entry(8, &self.indices),
+                ],
             ]
             .concat(),
         });
-        TessInputs { draw, count, build }
+        TessInputs {
+            draw,
+            wire,
+            count,
+            build,
+        }
     }
 
     pub fn begin_frame(
@@ -219,9 +282,9 @@ impl Tessellation {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         jobs: Vec<[u32; 4]>,
+        patches: usize,
     ) -> Vec<u32> {
         encoder.clear_buffer(&self.budget, 0, None);
-        let patches = jobs.iter().map(|job| job[1] as usize).sum::<usize>();
         let batch_count = patches
             .div_ceil(320_000)
             .max(1)

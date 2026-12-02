@@ -31,9 +31,13 @@ struct Placement {
 @group(0) @binding(2) var<storage, read> source: array<ControlPoint>;
 @group(0) @binding(3) var<storage, read> instances: array<Placement>;
 @group(0) @binding(4) var<storage, read> jobs: array<vec4<u32>>;
-@group(0) @binding(5) var<storage, read_write> vertices: array<vec2<u32>>;
-@group(0) @binding(6) var<storage, read_write> draw_args: array<atomic<u32>, 4>;
+// Each domain point of a patch once: the patch it belongs to and where in it.
+@group(0) @binding(5) var<storage, read_write> points: array<vec2<u32>>;
+// The indexed indirect draw's five words, then the number of points made.
+@group(0) @binding(6) var<storage, read_write> draw_args: array<atomic<u32>, 6>;
 @group(0) @binding(7) var<storage, read_write> budget: array<atomic<u32>, 9>;
+// Three point numbers a triangle.
+@group(0) @binding(8) var<storage, read_write> indices: array<u32>;
 var<workgroup> tally: array<atomic<u32>, 7>;
 
 const SCALES = array(1.0, 0.85, 0.65, 0.5, 0.33, 0.125, 0.0);
@@ -100,9 +104,17 @@ struct Ring {
     edge: Edge,
     side: u32,
     level: u32,
+    // The number of the ring's first point; the others follow it.
+    first: u32,
 };
-fn ring_point(ring: Ring, index: u32) -> vec2<u32> {
-    return point(ring.edge, ring.side, ring.level, index);
+fn ring_point(ring: Ring, index: u32) -> u32 {
+    return ring.first + index;
+}
+
+fn write_ring(ring: Ring, count: u32, patch_ref: u32) {
+    for (var i = 0u; i < count; i += 1u) {
+        points[ring.first + i] = vec2(patch_ref, vertex_word(point(ring.edge, ring.side, ring.level, i)));
+    }
 }
 
 fn vertex_word(p: vec2<u32>) -> u32 {
@@ -111,16 +123,14 @@ fn vertex_word(p: vec2<u32>) -> u32 {
 }
 
 struct Output {
-    patch_index: u32,
     offset: u32,
 };
-fn triangle(out: ptr<function, Output>, a: vec2<u32>, b: vec2<u32>, c: vec2<u32>) {
+fn triangle(out: ptr<function, Output>, a: u32, b: u32, c: u32) {
     let offset = (*out).offset;
-    if offset + 2u < arrayLength(&vertices) {
-        let patch_index = (*out).patch_index;
-        vertices[offset] = vec2(patch_index, vertex_word(a));
-        vertices[offset + 1u] = vec2(patch_index, vertex_word(b));
-        vertices[offset + 2u] = vec2(patch_index, vertex_word(c));
+    if offset + 2u < arrayLength(&indices) {
+        indices[offset] = a;
+        indices[offset + 1u] = b;
+        indices[offset + 2u] = c;
     }
     (*out).offset += 3u;
 }
@@ -281,7 +291,7 @@ fn count_mesh(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation
 fn choose_budget() {
     var level = 6u;
     for (var candidate = 0u; candidate < 6u; candidate += 1u) {
-        if atomicLoad(&budget[candidate]) <= arrayLength(&vertices) {
+        if atomicLoad(&budget[candidate]) <= arrayLength(&indices) {
             level = candidate;
             break;
         }
@@ -295,25 +305,71 @@ fn tessellate(job_index: u32, patch_index: u32, job: vec4<u32>) {
     let fixed = fixed_factors(factors, SCALES[atomicLoad(&budget[7])]);
     let patch_ref = job_index | (patch_index << 16u);
     if all(fixed == vec4(ONE)) {
-        var out = Output(patch_ref, atomicAdd(&draw_args[0], 3u));
-        triangle(&out, vec2(0u, ONE), vec2(0u, 0u), vec2(ONE, 0u));
+        let first = atomicAdd(&draw_args[5], 3u);
+        var out = Output(atomicAdd(&draw_args[0], 3u));
+        if first + 3u > arrayLength(&points) {
+            // No room: a triangle without area.
+            triangle(&out, 0u, 0u, 0u);
+            return;
+        }
+        points[first] = vec2(patch_ref, vertex_word(vec2(0u, ONE)));
+        points[first + 1u] = vec2(patch_ref, vertex_word(vec2(0u, 0u)));
+        points[first + 2u] = vec2(patch_ref, vertex_word(vec2(ONE, 0u)));
+        triangle(&out, first, first + 1u, first + 2u);
         return;
     }
 
     let inner = make_edge(max(ONE + 1u, fixed.w));
     let rings = inner.half_points - 1u;
+    let steps = edge_steps(inner);
     let edges = array(make_edge(fixed.x), make_edge(fixed.y), make_edge(fixed.z));
-    var out = Output(patch_ref, atomicAdd(&draw_args[0], triangle_count(fixed) * 3u));
-    if out.offset >= arrayLength(&vertices) { return; }
+    // The boundary's points side by side (a corner belongs to both its sides), then
+    // ring by ring inwards: ring r has steps + 1 - 2r points a side.
+    let boundary = array(edge_steps(edges[0]) + 1u, edge_steps(edges[1]) + 1u, edge_steps(edges[2]) + 1u);
+    let boundary_points = boundary[0] + boundary[1] + boundary[2];
+    let point_count = boundary_points + 3u * rings * (steps - rings);
+    let index_count = triangle_count(fixed) * 3u;
+    let first = atomicAdd(&draw_args[5], point_count);
+    var out = Output(atomicAdd(&draw_args[0], index_count));
+    if out.offset >= arrayLength(&indices) { return; }
+    if first + point_count > arrayLength(&points) {
+        for (var i = 0u; i < index_count; i += 3u) {
+            triangle(&out, 0u, 0u, 0u);
+        }
+        return;
+    }
+    var outer: array<Ring, 3>;
+    var next = first;
     for (var side = 0u; side < 3u; side += 1u) {
-        transition(&out, Ring(inner, side, 1u), Ring(edges[side], side, 0u));
+        outer[side] = Ring(edges[side], side, 0u, next);
+        write_ring(outer[side], boundary[side], patch_ref);
+        next += boundary[side];
+    }
+    let inside = first + boundary_points;
+    for (var ring = 1u; ring <= rings; ring += 1u) {
+        for (var side = 0u; side < 3u; side += 1u) {
+            write_ring(inner_ring(inner, side, ring, inside, steps), steps + 1u - 2u * ring, patch_ref);
+        }
+    }
+    for (var side = 0u; side < 3u; side += 1u) {
+        transition(&out, inner_ring(inner, side, 1u, inside, steps), outer[side]);
     }
     for (var ring = 2u; ring <= rings; ring += 1u) {
         for (var side = 0u; side < 3u; side += 1u) {
-            stitch_inner(&out, Ring(inner, side, ring), Ring(inner, side, ring - 1u));
+            stitch_inner(&out, inner_ring(inner, side, ring, inside, steps),
+                inner_ring(inner, side, ring - 1u, inside, steps));
         }
     }
-    triangle(&out, point(inner, 0u, rings, 0u), point(inner, 1u, rings, 0u), point(inner, 2u, rings, 0u));
+    triangle(&out, inner_ring(inner, 0u, rings, inside, steps).first,
+        inner_ring(inner, 1u, rings, inside, steps).first,
+        inner_ring(inner, 2u, rings, inside, steps).first);
+}
+
+// Ring `level` (from 1) of the inside: the rings before it hold
+// 3 (level - 1)(steps + 1 - level) points.
+fn inner_ring(edge: Edge, side: u32, level: u32, inside: u32, steps: u32) -> Ring {
+    return Ring(edge, side, level,
+        inside + 3u * (level - 1u) * (steps + 1u - level) + side * (steps + 1u - 2u * level));
 }
 
 @compute @workgroup_size(32)
@@ -329,7 +385,7 @@ fn build_mesh(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation
 
 @compute @workgroup_size(1)
 fn prepare_draw() {
-    let vertex_count = min(atomicLoad(&draw_args[0]), (arrayLength(&vertices) / 3u) * 3u);
+    let vertex_count = min(atomicLoad(&draw_args[0]), (arrayLength(&indices) / 3u) * 3u);
     atomicStore(&draw_args[0], vertex_count);
     atomicStore(&draw_args[1], 1u);
     atomicAdd(&budget[8], vertex_count / 3u);
