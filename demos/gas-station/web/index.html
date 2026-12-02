@@ -2,6 +2,54 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- telemetry: copied in by scripts/telemetry.py from scripts/telemetry.html; edit there -->
+<script>
+  // Sentry for errors, PostHog for page views and usage. Off for local builds,
+  // automated checks (?time= or ?t= stills, WebDriver) and with ?notrack.
+  window.telemetry = {
+    demo: "gas-station",
+    on: !/^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(location.hostname) && !navigator.webdriver && !/[?&](time|t|notrack)(=|&|$)/.test(location.search),
+  };
+</script>
+<script src="https://browser.sentry-cdn.com/11.22.0/bundle.tracing.logs.metrics.min.js" integrity="sha384-A6zIaEIOLk536QmMSpagNYOodKjGLUZqbEifqYTuKsxtHdj8vp2gJxI6MCsKfnZ0" crossorigin="anonymous"></script>
+<script src="https://browser.sentry-cdn.com/11.22.0/captureconsole.min.js" integrity="sha384-PzDsUhsu6oZCnX0cnn+Y9NdTBm5yY9TIqchkXBG/QOnVd6hlXzZf45T0jqLvnjPL" crossorigin="anonymous"></script>
+<script>
+  // A page can log the same GPU error every frame; at most 25 events a visit.
+  let sentryEvents = 0;
+  if (telemetry.on && window.Sentry) Sentry.init({
+    dsn: "https://d7b4ca69f7a5b7b70a5f43ba12a43e73@o425745.ingest.us.sentry.io/4512531001311232",
+    environment: location.hostname.endsWith(".pages.dev") && location.hostname.split(".").length > 3 ? "preview" : "production",
+    // The pages catch start-up failures and wgpu reports GPU errors with
+    // console.error, so those are sent too, not only uncaught exceptions.
+    integrations: [Sentry.browserTracingIntegration(), Sentry.captureConsoleIntegration({ levels: ["error"] })],
+    tracesSampleRate: 0.2,
+    enableLogs: true,
+    beforeSend: (event) => (++sentryEvents <= 25 ? event : null),
+    initialScope: { tags: { demo: telemetry.demo, webgpu: "gpu" in navigator } },
+  });
+</script>
+<script type="importmap">{ "imports": { "posthog-js": "https://nazar.archit.xyz/static/module.js" } }</script>
+<script type="module" async>
+  if (telemetry.on) {
+    // async and loaded on its own, so the demo never waits for it.
+    const { default: posthog } = await import("posthog-js");
+    posthog.init("phc_yXnUejYijcWDr7KuwBVpFPWzSa8jGkv2nRAtAuXbgrHv", {
+      api_host: "https://nazar.archit.xyz",
+      defaults: "2026-05-30",
+      capture_exceptions: true,
+    });
+    posthog.register({ demo: telemetry.demo, webgpu: "gpu" in navigator });
+    window.Sentry?.setTag("posthog_id", posthog.get_distinct_id());
+    // Which GPUs people run the demos on.
+    const info = await navigator.gpu?.requestAdapter().then((a) => a?.info).catch(() => null);
+    if (info) {
+      const gpu = { gpu_vendor: info.vendor, gpu_architecture: info.architecture };
+      posthog.register(gpu);
+      window.Sentry?.setTags(gpu);
+    }
+  }
+</script>
+<!-- /telemetry -->
 <title>Last Chance Gas</title>
 <link rel="icon" href="data:,">
 <style>

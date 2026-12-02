@@ -103,6 +103,7 @@ Each port has its own `Cargo.toml`, development scripts and deployment script. T
 - `demos/atb-runtime/` contains research and format readers for the 3dfx Arcade Tool Box runtime. It is not a separate gallery demo.
 - `scripts/build.sh` assembles `dist/` and renders or crops the gallery screenshots.
 - `scripts/deploy-cloudflare.sh` builds and deploys the gallery with Wrangler.
+- `scripts/telemetry.html` is the Sentry (errors) and PostHog (page views, usage) block that every page carries. `scripts/telemetry.py` copies it into `web/index.html` and each `demos/*/web/index.html`; `--check` reports pages that lack it or have an old copy. Telemetry is off on localhost, under WebDriver, for `?time=` and `?t=` stills, and with `?notrack`.
 - `docs/PORT_PLAN.md` records the format research and porting plan for the later demos.
 
 ## Build the gallery
@@ -129,7 +130,8 @@ Wrangler handles the Cloudflare project and deployment. You need to authenticate
 1. Add the port under `demos/<name>/`. New ports belong here rather than in separate repositories.
 2. Add an `<article class="tile">` to `web/index.html` with the demo's name, year, vendor, hardware, description and links. Tiles can go in any order: the page groups them by year. The `id` must match the image name in `dist/img/`.
 3. Add a screenshot rule to `scripts/build.sh`.
-4. Run `scripts/build.sh` and check the generated gallery in `dist/`.
+4. Run `scripts/telemetry.py` so the new page reports errors and visits.
+5. Run `scripts/build.sh` and check the generated gallery in `dist/`.
 
 Keep original demo content and gallery images out of Git.
 
