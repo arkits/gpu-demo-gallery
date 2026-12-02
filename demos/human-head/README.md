@@ -46,8 +46,6 @@ How it was rebuilt is in [the engine notes](docs/ENGINE.md); how to check it, in
   [I: about the frame rate the demo had on the GeForce 8800 Ultra].
 - Menus are laid out in CSS pixels (1/devicePixelRatio of a screen pixel), so they keep the size
   they had on the 1920 × 1200 screen the demo was made for.
-- WebGL2 only: the shadow of light 2 comes out harder, with speckles, than in WebGPU and the
-  native player (which agree). Light 1 matches.
 - Not ported: the developer keys (F3, F10 slider panel, record and playback `c` `p`, slider files
   `[` `]`, `z` `y` `Z`, `r`, `e`, `t`, `v`, `H`).
 

@@ -341,11 +341,11 @@ impl Renderer {
             view_formats: &[],
         });
         let bpp = if f == Texels::Rgba8 { 4 } else { 8 };
-        for (layer, img) in imgs.iter().enumerate() {
+        let write = |img: &Image, level: u32, layer: usize| {
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
-                    mip_level: 0,
+                    mip_level: level,
                     origin: wgpu::Origin3d {
                         x: 0,
                         y: 0,
@@ -356,19 +356,34 @@ impl Renderer {
                 &img.data,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(w * bpp),
-                    rows_per_image: Some(h),
+                    bytes_per_row: Some(img.width * bpp),
+                    rows_per_image: Some(img.height),
                 },
                 wgpu::Extent3d {
-                    width: w,
-                    height: h,
+                    width: img.width,
+                    height: img.height,
                     depth_or_array_layers: 1,
                 },
             );
+        };
+        for (layer, img) in imgs.iter().enumerate() {
+            write(img, 0, layer);
         }
         // GL_GENERATE_MIPMAP: each level a box filter of the one above (0x4a3c60 sets it when
         // the image brings fewer levels than the texture has).
-        self.mips(&texture, format, levels, imgs.len() as u32);
+        if cube {
+            // Here, not on the GPU: WebGL2 cannot sample one face of a cube as a 2D texture,
+            // and the levels came out black there.
+            for (layer, img) in imgs.iter().enumerate() {
+                let mut level = img.halved();
+                for l in 1..levels {
+                    write(&level, l, layer);
+                    level = level.halved();
+                }
+            }
+        } else {
+            self.mips(&texture, format, levels, imgs.len() as u32);
+        }
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(if cube {
                 wgpu::TextureViewDimension::Cube

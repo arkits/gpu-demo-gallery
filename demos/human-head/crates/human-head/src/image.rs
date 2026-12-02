@@ -36,6 +36,55 @@ impl Image {
         }
     }
 
+    /// The next mip level: each texel the mean of the four above it, as GL_GENERATE_MIPMAP
+    /// makes it.
+    pub fn halved(&self) -> Image {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let bpp = self.bpp();
+        let at = |x: usize, y: usize| (y.min(h - 1) * w + x.min(w - 1)) * bpp;
+        let mut data = vec![0u8; nw * nh * bpp];
+        for y in 0..nh {
+            for x in 0..nw {
+                let from = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| at(2 * x + i, 2 * y + j));
+                let to = (y * nw + x) * bpp;
+                match self.texels {
+                    Texels::Rgba8 => {
+                        for c in 0..4 {
+                            let sum: u32 = from.iter().map(|&o| u32::from(self.data[o + c])).sum();
+                            data[to + c] = ((sum + 2) / 4) as u8;
+                        }
+                    }
+                    Texels::Rgba16F => {
+                        use exr::prelude::f16;
+                        for c in 0..4 {
+                            let sum: f32 = from
+                                .iter()
+                                .map(|&o| {
+                                    let o = o + 2 * c;
+                                    f16::from_bits(u16::from_le_bytes([
+                                        self.data[o],
+                                        self.data[o + 1],
+                                    ]))
+                                    .to_f32()
+                                })
+                                .sum();
+                            let v = f16::from_f32(sum / 4.0).to_bits().to_le_bytes();
+                            data[to + 2 * c..to + 2 * c + 2].copy_from_slice(&v);
+                        }
+                    }
+                }
+            }
+        }
+        Image {
+            width: nw as u32,
+            height: nh as u32,
+            texels: self.texels,
+            data,
+            alpha: self.alpha,
+        }
+    }
+
     fn flip_rows(&mut self) {
         let row = self.width as usize * self.bpp();
         let h = self.height as usize;
