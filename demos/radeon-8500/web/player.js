@@ -17,6 +17,7 @@ async function download(config) {
     if (!response.ok) throw new Error(`Content request failed (${response.status}).`);
     return new Uint8Array(await response.arrayBuffer());
   }));
+  if (parts.length === 1) return parts[0];
   const content = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
   let offset = 0;
   for (const part of parts) {
@@ -182,7 +183,12 @@ async function start() {
       + (slug === "dolphin" ? " · T toggles TruForm" : "")
       + (slug === "treasure-chest" ? " · 0–7 select a showpiece" : "");
   document.addEventListener("keydown", (event) => {
-    if (event.target.matches("button,input,select,summary") || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.target.matches("input,select,textarea")) return;
+    if (event.target.closest("button,summary") && [" ", "Enter"].includes(event.key)) return;
+    if (event.repeat && [" ", "r", "f", "t", "m", "s"].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+      return;
+    }
     if (event.key.toLowerCase() === "f") {
       if (document.fullscreenEnabled) event.preventDefault();
       fullscreen();
