@@ -22,6 +22,7 @@ type Error = Box<dyn std::error::Error>;
 
 #[derive(Default)]
 struct Options {
+    debug: bool,
     path: Option<PathBuf>,
     /// Run this many seconds in a hidden window, report, and quit.
     smoke: Option<f64>,
@@ -32,6 +33,7 @@ fn options() -> Result<Options, Error> {
     let mut args = std::env::args_os().skip(1);
     while let Some(a) = args.next() {
         match a.to_str() {
+            Some("-debug" | "--debug") => o.debug = true,
             Some("--smoke") => {
                 let v = args.next().and_then(|v| v.to_str()?.parse().ok());
                 o.smoke = Some(v.ok_or("--smoke needs a number")?);
@@ -333,6 +335,7 @@ impl Shell {
             (size.width, size.height),
             bundles,
         ))?;
+        player.game.debug = self.options.debug;
         if !shown {
             // A hidden window cannot present: draw into a texture of its size.
             player.resize(size.width, size.height);

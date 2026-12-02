@@ -38,9 +38,13 @@ the demo (or unpack its installer with `innoextract`) and put the folder holding
 | F11 (native), Full screen button (page) | Full screen |
 | Esc (native) | Quit |
 
+Run the native player with `scripts/dev.sh run -debug` to enable the benchmark debug controls.
+P suspends or resumes the cinematic, O toggles world animation while suspended, and
+Page Up and Page Down change cinematic speed during playback.
+
 Not ported yet: F3's alternative depth of field (NVIDIA's diffusion DOF, off by
-default: compute kernels over structured buffers), the reverb submix the sound engine
-adds (I3DL2), and the debug-only pause state (`-debug`). PhysX is replaced by ray casts
+default: compute kernels over structured buffers) and the reverb submix the sound engine
+adds (I3DL2). PhysX is replaced by ray casts
 against the level's cooked collision meshes, which is all the scripts use it for. Frames
 of the original captured under CrossOver look brighter than the port because CrossOver
 shows the back buffer as gamma 1.8; `tools/cmp.py` applies that curve before

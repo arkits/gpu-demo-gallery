@@ -169,9 +169,12 @@ impl Player {
     /// Updates by `dt` seconds and renders into `target`.
     pub fn step(&mut self, dt: f32, target: &wgpu::TextureView) {
         let size = Vec2::new(self.size[0] as f32, self.size[1] as f32);
-        let input = std::mem::take(&mut self.input);
-        self.input.held = input.held.clone();
-        let gui = self.game.update(&self.gpu, &mut self.res, dt, &input, size);
+        let gui = self
+            .game
+            .update(&self.gpu, &mut self.res, dt, &self.input, size);
+        self.input.pressed.clear();
+        self.input.mouse = Vec2::ZERO;
+        self.input.wheel = 0.0;
         self.renderer.settings.tessellation = self.game.tessellation;
         // The nv_dof branch (compute kernels over structured buffers) is not ported.
         self.renderer.settings.nv_dof = false;

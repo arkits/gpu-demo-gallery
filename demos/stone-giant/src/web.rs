@@ -82,10 +82,12 @@ impl WebPlayer {
         desc.backends = wgpu::Backends::BROWSER_WEBGPU;
         let instance = wgpu::Instance::new(desc);
         let target = wgpu::SurfaceTarget::Canvas(canvas);
-        Player::create(&instance, Some(target), size, files.0)
+        let mut player = Player::create(&instance, Some(target), size, files.0)
             .await
-            .map(WebPlayer)
-            .map_err(|e| JsError::new(&e))
+            .map_err(|e| JsError::new(&e))?;
+        // The page exposes the benchmark pause control.
+        player.game.debug = true;
+        Ok(WebPlayer(player))
     }
     pub fn resize(&mut self, width: u32, height: u32) {
         self.0.resize(width, height);

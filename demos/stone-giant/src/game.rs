@@ -672,13 +672,20 @@ impl Game {
         let mut gui = Vec::new();
         // GameStateManager:update
         if let Some(n) = self.next.take() {
-            self.exit_state(gpu, res);
+            // Debug pause suspends the current benchmark run. Preserve its camera
+            // time, level and statistics until the cinematic actually ends.
+            let resuming = self.state == State::Pause && n == State::Play;
+            if n != State::Pause {
+                self.exit_state(gpu, res);
+            }
             self.state = n;
             if !self.entered.contains(&n) {
                 self.entered.insert(n);
                 self.enter_once(gpu, res);
             }
-            self.enter(gpu, res);
+            if !resuming {
+                self.enter(gpu, res);
+            }
         }
         match self.state {
             State::Load0 | State::Load1 | State::Load2 | State::Load3 => {
