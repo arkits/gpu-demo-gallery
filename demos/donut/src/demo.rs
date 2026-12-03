@@ -8,6 +8,7 @@ use crate::gl::{
     CLAMP, Depth, Gl, Gpu, REPEAT, State, Surface, TextureId, Vertex, from_opengl, perspective,
 };
 use crate::image::Image;
+use crate::opening::{self, Opening};
 
 pub const FILES: &[&str] = &[
     "tex.dat",
@@ -17,9 +18,15 @@ pub const FILES: &[&str] = &[
     "bump2.dat",
     "bump3.dat",
     "bump4.dat",
+    opening::PICTURES[0],
+    opening::PICTURES[1],
+    opening::PICTURES[2],
+    opening::PICTURES[3],
+    opening::FONT.0,
+    opening::PEN.0,
 ];
 /// Files that are parts of a program: name, address, length.
-pub const PARTS: &[(&str, usize, usize)] = &[];
+pub const PARTS: &[(&str, usize, usize)] = &[opening::FONT, opening::PEN];
 pub const SOUNDS: &[&str] = &[];
 pub const SHADER: &str = include_str!("../shaders/demo.wgsl");
 pub const PROGRAMS: &[&str] = &["plain", "textured", "base", "emboss", "mirror"];
@@ -35,10 +42,10 @@ pub const BUTTONS: &[(&str, &str)] = &[
     ("r", "Reset"),
 ];
 
-const PLAIN: usize = 0;
-const TEXTURED: usize = 1;
+pub(crate) const PLAIN: usize = 0;
+pub(crate) const TEXTURED: usize = 1;
 const BASE: usize = 2;
-const EMBOSS: usize = 3;
+pub(crate) const EMBOSS: usize = 3;
 const MIRROR: usize = 4;
 
 /// Texels that each bump picture is first shifted by (0x41c610).
@@ -80,6 +87,8 @@ struct Corner {
 }
 
 pub struct Demo {
+    /// Shown first, until Space.
+    opening: Option<Opening>,
     base: TextureId,
     background: TextureId,
     environment: TextureId,
@@ -180,7 +189,7 @@ impl Demo {
     pub fn new(gpu: &Gpu, gl: &mut Gl, files: &Files) -> Result<Self, Error> {
         let background = files.image("bg.dat")?;
         let mut bumps = Vec::new();
-        for n in &FILES[2..] {
+        for n in FILES.iter().filter(|n| n.starts_with("bump")) {
             let gray = files.image(n)?.map(|[r, g, b, _]| {
                 let i = ((u16::from(r) + u16::from(g) + u16::from(b)) / 3) as u8;
                 [i, i, i, 255]
@@ -188,6 +197,7 @@ impl Demo {
             bumps.push(gl.texture(gpu, &gray, REPEAT));
         }
         let mut demo = Self {
+            opening: Opening::new(gpu, gl, files)?,
             base: gl.texture(gpu, &files.image("tex.dat")?, REPEAT),
             environment: gl.texture(gpu, &warp(&background), CLAMP),
             background: gl.texture(gpu, &background, CLAMP),
@@ -239,6 +249,14 @@ impl Demo {
     /// The original turns once a frame, which is taken as 60 a second.
     pub fn step(&mut self, dt: f64) {
         self.due += dt * 60.0;
+        if let Some(opening) = &mut self.opening {
+            opening.pass(dt);
+            while self.due >= 1.0 {
+                self.due -= 1.0;
+                opening.step();
+            }
+            return;
+        }
         while self.due >= 1.0 {
             self.due -= 1.0;
             // What the last frame was dragged by goes on after letting go (0x405a00).
@@ -257,7 +275,12 @@ impl Demo {
         }
     }
 
+    /// A still of the torus; of the opening if the keys begin with "!".
     pub fn freeze(&mut self, seconds: f64, keys: &str) {
+        let keys = keys.strip_prefix('!').unwrap_or_else(|| {
+            self.opening = None;
+            keys
+        });
         for k in keys.chars() {
             self.key(&k.to_string(), true);
         }
@@ -281,6 +304,14 @@ impl Demo {
     pub fn key(&mut self, key: &str, down: bool) -> bool {
         if !down {
             return false;
+        }
+        // The opening knows only the key that ends it (0x402020).
+        if self.opening.is_some() {
+            let on = key == " ";
+            if on {
+                self.opening = None;
+            }
+            return on;
         }
         match key {
             "+" | "=" => self.shape(self.detail + 1, self.inner),
@@ -313,6 +344,13 @@ impl Demo {
     /// brightens the light (0x404d50). `buttons`: 1 left, 2 right, 8 with Shift held.
     pub fn pointer(&mut self, x: f64, y: f64, buttons: u8) {
         self.pointer = (x, y);
+        // A press goes on from the opening as Space does: there is no key on a phone.
+        if self.opening.is_some() {
+            if buttons & 1 != 0 {
+                self.opening = None;
+            }
+            return;
+        }
         if let Some((x0, y0, held)) = self.held.take() {
             let (dx, dy) = ((x - x0) as f32, (y - y0) as f32);
             if buttons & held & 1 != 0 {
@@ -345,6 +383,9 @@ impl Demo {
     }
 
     pub fn report(&self) -> String {
+        if self.opening.is_some() {
+            return "opening".into();
+        }
         let mode = ["plain", "bumps", "reflection", "bumps and reflection"][self.mode as usize];
         let triangles = self.detail * self.detail * 2;
         format!(
@@ -353,7 +394,10 @@ impl Demo {
         )
     }
 
-    pub fn draw(&mut self, _: &Gpu, gl: &mut Gl, (w, h): (u32, u32)) {
+    pub fn draw(&mut self, gpu: &Gpu, gl: &mut Gl, (w, h): (u32, u32)) {
+        if let Some(opening) = &mut self.opening {
+            return opening.draw(gpu, gl);
+        }
         gl.begin([0.0, 0.0, 0.0, 1.0]);
         let aspect = w as f32 / h as f32;
         // From 2 away, 0.8 of the half width for each unit at the middle (0x4070f0), in 4:3.

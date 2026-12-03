@@ -3,6 +3,7 @@ pub mod data;
 pub mod demo;
 pub mod gl;
 pub mod image;
+mod opening;
 mod player;
 #[cfg(target_arch = "wasm32")]
 mod web;
