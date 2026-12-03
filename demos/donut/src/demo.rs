@@ -43,21 +43,30 @@ const MIRROR: usize = 4;
 
 /// Texels that each bump picture is first shifted by (0x41c610).
 const DEPTHS: [f32; 5] = [4.0, 4.0, 3.0, 3.0, 2.0];
-/// Ambient, diffuse and highlight, of 255 (0x4150c8).
-const LIGHT: [f32; 3] = [32.0, 192.0, 128.0];
+/// Ambient light and the highlight at the start, of 255 (0x4150c8, 0x4150d0).
+const AMBIENT: f32 = 32.0;
+const HIGHLIGHT: f32 = 128.0;
+/// In a pointer's buttons: Shift is held.
+const SHIFT: u8 = 8;
 const EMBOSSED: u32 = 1;
 const MIRRORED: u32 = 2;
 
-/// Turns by degrees a frame about x and y (0x401000).
+/// Turns by degrees a frame: about x and y, or about the view's axis instead (0x401000).
 struct Spin {
     rate: (f32, f32),
+    roll: Option<f32>,
     rotation: Mat3,
 }
 
 impl Spin {
     fn step(&mut self) {
-        let (x, y) = (self.rate.0.to_radians(), self.rate.1.to_radians());
-        self.rotation = Mat3::from_rotation_y(y) * Mat3::from_rotation_x(x) * self.rotation;
+        self.rotation = match self.roll {
+            Some(z) => Mat3::from_rotation_z(z.to_radians()),
+            None => {
+                let (x, y) = (self.rate.0.to_radians(), self.rate.1.to_radians());
+                Mat3::from_rotation_y(y) * Mat3::from_rotation_x(x)
+            }
+        } * self.rotation;
     }
 }
 
@@ -94,10 +103,29 @@ pub struct Demo {
     normals: bool,
     /// Dragging turns the light.
     turn_light: bool,
+    /// The light's highlight, of 255; its diffuse part is one and a half of it.
+    highlight: f32,
     due: f64,
     held: Option<(f64, f64, u8)>,
     /// Degrees dragged since the last frame.
     drag: (f32, f32),
+    /// Where the pointer is, and where it was at the last frame.
+    pointer: (f64, f64),
+    before: (f64, f64),
+}
+
+/// Degrees about the view's axis for a pointer dragged with Shift: 50 times the sine of
+/// the angle it went around the middle of the 640 by 480 screen (0x405a00).
+fn roll(before: (f64, f64), now: (f64, f64)) -> f32 {
+    let from_middle =
+        |p: (f64, f64)| Vec3::new((p.0 as f32 - 0.5) * 640.0, (p.1 as f32 - 0.5) * 480.0, 0.0);
+    let (before, now) = (from_middle(before), from_middle(now));
+    let lengths = now.length() * before.length();
+    if lengths > 0.0 {
+        (before.y * now.x - before.x * now.y) / lengths * 50.0
+    } else {
+        0.0
+    }
 }
 
 /// Bends a picture so that a sphere mapped flat over a hemisphere shows it (0x407cd0).
@@ -166,10 +194,12 @@ impl Demo {
             bumps,
             torus: Spin {
                 rate: (0.0, 0.0),
+                roll: None,
                 rotation: Mat3::IDENTITY,
             },
             light: Spin {
                 rate: (0.0, 0.0),
+                roll: None,
                 rotation: Mat3::IDENTITY,
             },
             scale: 1.0,
@@ -186,9 +216,12 @@ impl Demo {
             wireframe: false,
             normals: false,
             turn_light: false,
+            highlight: HIGHLIGHT,
             due: 0.0,
             held: None,
             drag: (0.0, 0.0),
+            pointer: (0.5, 0.5),
+            before: (0.5, 0.5),
         };
         demo.reset();
         Ok(demo)
@@ -199,6 +232,7 @@ impl Demo {
         self.light.rotation = Mat3::IDENTITY;
         self.torus.rate = (30f32.to_radians(), 10f32.to_radians());
         self.light.rate = (0.0, 0.0);
+        (self.torus.roll, self.light.roll) = (None, None);
         self.scale = 1.0;
     }
 
@@ -208,10 +242,16 @@ impl Demo {
         while self.due >= 1.0 {
             self.due -= 1.0;
             // What the last frame was dragged by goes on after letting go (0x405a00).
-            if self.held.is_some_and(|h| h.2 & 1 != 0) {
+            if let Some((.., buttons)) = self.held.filter(|h| h.2 & 1 != 0) {
                 let drag = std::mem::take(&mut self.drag);
-                self.turned().rate = drag;
+                let roll = (buttons & SHIFT != 0).then(|| roll(self.before, self.pointer));
+                let turned = self.turned();
+                turned.roll = roll;
+                if roll.is_none() {
+                    turned.rate = drag;
+                }
             }
+            self.before = self.pointer;
             self.torus.step();
             self.light.step();
         }
@@ -269,8 +309,10 @@ impl Demo {
         true
     }
 
-    /// The left button turns, and lets go spinning; the right one scales.
+    /// The left button turns, and lets go spinning; the right one scales the torus or
+    /// brightens the light (0x404d50). `buttons`: 1 left, 2 right, 8 with Shift held.
     pub fn pointer(&mut self, x: f64, y: f64, buttons: u8) {
+        self.pointer = (x, y);
         if let Some((x0, y0, held)) = self.held.take() {
             let (dx, dy) = ((x - x0) as f32, (y - y0) as f32);
             if buttons & held & 1 != 0 {
@@ -278,7 +320,13 @@ impl Demo {
                 self.drag.0 += dy * 120.0;
                 self.drag.1 += dx * 160.0;
             } else if buttons & held & 2 != 0 {
-                self.wheel(f64::from(dy) * -2.0);
+                // For each of 480 pixels upward: a fortieth larger, or half a step of
+                // 255 brighter.
+                if self.turn_light {
+                    self.highlight = (self.highlight - dy * 240.0).clamp(0.0, 255.0);
+                } else {
+                    self.wheel(f64::from(dy) * -12.0);
+                }
             }
         } else {
             self.drag = (0.0, 0.0);
@@ -333,14 +381,16 @@ impl Demo {
         let back = self.torus.rotation.transpose();
         let light = (back * (self.light.rotation * Vec3::new(1.0, 1.0, 2.0))).normalize();
         let viewer = (back * Vec3::Z).normalize();
+        // The diffuse part: what the ambient light leaves at most.
+        let (highlight, diffuse) = (self.highlight, (self.highlight * 1.5).min(255.0 - AMBIENT));
         let lit = |c: &Corner| {
             let d = light.dot(c.normal);
             if d < 0.0 {
-                return (LIGHT[0], 0.0);
+                return (AMBIENT, 0.0);
             }
             let r = (c.normal * 2.0 - light).normalize();
             let s = (viewer.dot(r) * d).powi(8);
-            (LIGHT[0] + LIGHT[1] * d, LIGHT[2] * s)
+            (AMBIENT + diffuse * d, highlight * s)
         };
         let corners: Vec<(Vec4, f32, f32)> = self
             .grid
@@ -442,6 +492,15 @@ mod tests {
             let ring = Vec3::new(c.position.x, c.position.y, 0.0).normalize() * 0.625;
             assert!(((c.position - ring).length() - 0.375).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn a_quarter_around_the_middle_rolls_fifty_degrees() {
+        // From the right of the middle to below it: clockwise on the screen.
+        assert!((roll((0.75, 0.5), (0.5, 0.75)) + 50.0).abs() < 1e-3);
+        assert!((roll((0.5, 0.75), (0.75, 0.5)) - 50.0).abs() < 1e-3);
+        assert_eq!(roll((0.6, 0.6), (0.7, 0.7)), 0.0);
+        assert_eq!(roll((0.5, 0.5), (0.7, 0.7)), 0.0);
     }
 
     #[test]

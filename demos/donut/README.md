@@ -21,7 +21,8 @@ The demo's files are 3dfx's and are not in this repository. Put its `data` folde
 | + -, PageUp PageDown | Triangles, size of the hole |
 | g, w, n | Background, wireframe, normals |
 | o, r | Drag turns the light or the torus; reset |
-| Drag, scroll | Turn, scale |
+| Drag, Shift and drag | Turn; turn about the view's axis |
+| Right drag, scroll | Scale the torus; with the light chosen, right drag sets its brightness |
 | Enter, Esc | Full screen, quit (native) |
 
 How the original works: [docs/ENGINE.md](docs/ENGINE.md).

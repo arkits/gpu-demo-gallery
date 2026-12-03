@@ -340,6 +340,11 @@ impl ApplicationHandler for Shell {
                     },
                 ..
             } => self.key(el, &logical_key, state == ElementState::Pressed),
+            // Shift goes with the buttons: a drag with it turns about the view's axis.
+            WindowEvent::ModifiersChanged(m) => match m.state().shift_key() {
+                true => self.buttons |= 8,
+                false => self.buttons &= !8,
+            },
             WindowEvent::MouseInput { state, button, .. } => {
                 let bit = match button {
                     MouseButton::Left => 1,

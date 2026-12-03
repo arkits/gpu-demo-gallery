@@ -75,7 +75,7 @@ impl WebPlayer {
         self.0.demo.key(key, down)
     }
     /// Position as fractions of the canvas from its top left; buttons 1 left, 2 right,
-    /// 4 middle.
+    /// 4 middle, 8 with Shift held.
     pub fn pointer(&mut self, x: f64, y: f64, buttons: u8) {
         self.0.demo.pointer(x, y, buttons);
     }

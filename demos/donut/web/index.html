@@ -239,7 +239,7 @@
       const [a, b] = [...touches.values()];
       return Math.hypot(a[0] - b[0], a[1] - b[1]);
     };
-    const mask = (e) => e.pointerType === "touch" ? (touches.size ? 1 : 0) : e.buttons & 7;
+    const mask = (e) => e.pointerType === "touch" ? (touches.size ? 1 : 0) : e.buttons & 7 | (e.shiftKey ? 8 : 0);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("pointerdown", (e) => {
       canvas.setPointerCapture(e.pointerId);

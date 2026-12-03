@@ -15,7 +15,7 @@ The final column records selected differences from the port’s engine notes and
 | [Wizards Tower](../demos/wizards-tower/docs/ENGINE.md) | Still rendered | Missing bats, warriors, sound and networked play. The white rim in room 2 follows the file but is unconfirmed. |
 | [S3D Victory](../demos/s3d-victory/docs/ENGINE.md) | Still rendered | Output uses full colour precision. The original used 16-bit colour and had a frame-rate display. |
 | [Borg](../demos/borg/docs/ENGINE.md) | Still rendered | Restored the bare cube at startup. Original help text and single-texture fallback remain absent. |
-| [Donut](../demos/donut/docs/ENGINE.md) | Still rendered | Opening images, text and rotation about the view axis are absent. |
+| [Donut](../demos/donut/docs/ENGINE.md) | Still rendered | The opening wall with its writing pen and the help and information text are absent. |
 | [Surf](../demos/surf/docs/ENGINE.md) | Still rendered | Patch subdivision uses one level across the surface. Lighting and UV generation remain approximate. |
 | [60Hz / 30Hz / 15Hz](../demos/sixty-hertz/docs/ENGINE.md) | Still rendered | Chrome ball shading is approximate. Original preset saving needs verification. |
 | [MGA-G200 Tech Demo](../demos/mga-g200/docs/ENGINE.md) | Still rendered | Launcher and in-demo resolution, filtering and buffering overlay are absent. |
