@@ -17,6 +17,15 @@ const INSIDE: (f32, f32, f32) = (0.5, 0.12, 7.2);
 /// Seconds that the way in or out takes [I].
 const WAY: f64 = 1.6;
 
+/// The main light turned about for a while, with thunder (0x403640, 0x404770).
+#[derive(Clone, Copy)]
+struct Strike {
+    start: f64,
+    seconds: f64,
+    /// Pitch and yaw it heads for, in radians.
+    to: (f32, f32),
+}
+
 pub struct Show {
     time: f64,
     last_wall: Option<f64>,
@@ -33,6 +42,13 @@ pub struct Show {
     way: Option<(f64, f32, f32)>,
     music: &'static str,
     snow_started: f64,
+    strike: Option<Strike>,
+    /// When lightning next strikes in the dark castle by itself.
+    strike_due: f64,
+    /// The light's pitch and yaw in this frame of a strike.
+    light_turn: Option<(f32, f32)>,
+    /// The C runtime's `rand`, which the strikes draw on.
+    seed: u32,
     pub paused: bool,
     pub logo: bool,
 }
@@ -45,6 +61,8 @@ pub struct Frame {
     /// How clear the glass is.
     pub clear: f32,
     pub snow_time: f32,
+    /// During lightning: the main light's pitch and yaw.
+    pub light_turn: Option<(f32, f32)>,
     pub logo: bool,
 }
 
@@ -66,6 +84,10 @@ impl Default for Show {
             way: None,
             music: demo::INITIAL_MUSIC,
             snow_started: 0.0,
+            strike: None,
+            strike_due: 0.0,
+            light_turn: None,
+            seed: 1,
             paused: false,
             logo: true,
         }
@@ -90,6 +112,10 @@ impl Show {
             if before - start < 1.0 && self.time - start >= 1.0 {
                 self.castle ^= 1;
                 self.play(["light_castle", "dark_castle"][self.castle]);
+                // The first lightning comes five seconds into the dark castle (0x403870).
+                if self.castle == 1 {
+                    self.strike_due = self.time + 5.0;
+                }
             }
             if self.time - start >= 2.0 {
                 self.changing = None;
@@ -102,6 +128,52 @@ impl Show {
                 self.way = None;
             }
         }
+        self.lightning();
+    }
+
+    /// A number from 0 to 1 as the C runtime's `rand` over its 32767 gives it.
+    fn chance(&mut self) -> f32 {
+        self.seed = self.seed.wrapping_mul(214_013).wrapping_add(2_531_011);
+        ((self.seed >> 16) & 0x7fff) as f32 / 32767.0
+    }
+
+    /// Lightning (0x4031b0): in the dark castle it strikes by itself, 3 to 10 seconds
+    /// after the last began. For 1 to 3 seconds the main light is turned somewhere within
+    /// 1.5 radians either way, shaking by up to half a radian from frame to frame: it
+    /// starts there, comes back to its place by the middle of the strike, then is out
+    /// there again at once and goes on to twice as far (0x404770).
+    fn lightning(&mut self) {
+        if self.castle == 1 && self.strike.is_none() && self.strike_due < self.time {
+            self.begin_strike();
+        }
+        self.light_turn = None;
+        let Some(strike) = self.strike else { return };
+        let part = ((self.time - strike.start) / strike.seconds) as f32;
+        if part > 1.0 {
+            self.strike = None;
+            return;
+        }
+        let out = if part >= 0.5 {
+            part * 2.0
+        } else {
+            1.0 - part * 2.0
+        };
+        let pitch = out * strike.to.0 + self.chance() - 0.5;
+        let yaw = out * strike.to.1 + self.chance() - 0.5;
+        self.light_turn = Some((pitch, yaw));
+    }
+
+    /// 0x403640.
+    fn begin_strike(&mut self) {
+        self.cue("thunder", false);
+        self.strike_due = self.time + 3.0 + f64::from(self.chance()) * 7.0;
+        let seconds = 1.0 + f64::from(self.chance()) * 2.0;
+        let to = (self.chance() * 3.0 - 1.5, self.chance() * 3.0 - 1.5);
+        self.strike = Some(Strike {
+            start: self.time,
+            seconds,
+            to,
+        });
     }
 
     /// Changes the music.
@@ -138,6 +210,7 @@ impl Show {
             inside: self.inside(),
             clear,
             snow_time: (self.time - self.snow_started).max(0.0) as f32,
+            light_turn: self.light_turn,
             logo: self.logo,
         }
     }
@@ -156,7 +229,15 @@ impl Show {
     pub fn key(&mut self, key: &str) -> bool {
         match key {
             "p" | "P" => self.paused = !self.paused,
-            "l" | "L" => self.logo = !self.logo,
+            "n" | "N" => self.logo = !self.logo,
+            // Lightning now, or a strike under way ends a second from now (0x404e6b).
+            "l" | "L" => match &mut self.strike {
+                None => self.begin_strike(),
+                Some(strike) => {
+                    strike.seconds = self.time - strike.start + 1.0;
+                    self.strike_due = self.time + 3.0 + f64::from(self.chance()) * 7.0;
+                }
+            },
             "Home" => {
                 (self.yaw, self.pitch, self.distance) = OUTSIDE;
                 self.way = None;
@@ -226,6 +307,28 @@ mod tests {
         }
         assert_eq!((s.castle, s.frame().clear), (1, 1.0));
         assert_eq!(s.music, "dark_castle");
+    }
+
+    #[test]
+    fn lightning_strikes_in_the_dark_castle() {
+        let mut s = Show::default();
+        (0..600).for_each(|_| s.run(1.0 / 60.0));
+        assert!(s.strike.is_none() && s.frame().light_turn.is_none());
+        s.key("s");
+        s.take_cues();
+        // The castles change after a second; five seconds later it strikes.
+        (0..350).for_each(|_| s.run(1.0 / 60.0));
+        assert!(s.strike.is_none());
+        (0..15).for_each(|_| s.run(1.0 / 60.0));
+        let strike = s.strike.expect("lightning");
+        assert!((1.0..=3.0).contains(&strike.seconds));
+        assert!(s.take_cues().iter().any(|c| c.name == "thunder"));
+        let (pitch, yaw) = s.frame().light_turn.unwrap();
+        assert!(pitch.abs() <= 2.0 && yaw.abs() <= 2.0);
+        // It ends, and the next one is at least three seconds after it began.
+        (0..185).for_each(|_| s.run(1.0 / 60.0));
+        assert!(s.strike.is_none() || s.strike.unwrap().start >= strike.start + 3.0);
+        assert!(s.strike_due >= strike.start + 3.0);
     }
 
     #[test]

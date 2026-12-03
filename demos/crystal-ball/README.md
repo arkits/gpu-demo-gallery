@@ -16,6 +16,6 @@ scripts/dev.sh package   # macOS app and Windows executable
 ```
 
 Space enters or leaves the ball. S swaps castles. R shakes the ball. Drag to orbit and scroll or pinch to zoom. P pauses, Home resets the view,
-L toggles the NVIDIA logo, M mutes, and Enter toggles full screen.
+L strikes lightning, which the dark castle also does by itself. N toggles the NVIDIA logo, M mutes, and Enter toggles full screen.
 
 See [engine notes](docs/ENGINE.md) and [development](docs/DEVELOPMENT.md). The original assets belong to NVIDIA.

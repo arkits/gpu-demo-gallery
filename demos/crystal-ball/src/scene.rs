@@ -488,6 +488,12 @@ impl Scene {
             1 => Vec3::new(0.38, 0.9, -0.2),
             _ => Vec3::new(0.4, 0.85, 0.53),
         };
+        // Lightning turns the main light by a yaw and a pitch, as D3DX makes a rotation
+        // of them (0x42f830). [I: the original turns its light from its own axis, which
+        // the port's inferred light directions stand in for.]
+        let light = frame.light_turn.map_or(light, |(pitch, yaw)| {
+            glam::Quat::from_euler(glam::EulerRot::YXZ, yaw, pitch, 0.0) * light
+        });
         let around = if frame.inside { 1.0 } else { 0.8 };
         let uniform = Uniform {
             view_proj: vp.to_cols_array(),
