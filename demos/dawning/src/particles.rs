@@ -242,6 +242,24 @@ struct Source {
     radius: [f32; 2],
     size: Graph,
     spin: Graph,
+    light: Option<Glow>,
+}
+
+/// The point light of an emitter: its colour (three values, 0 to 255) and how far it
+/// reaches over the emitter's time, and its brightness.
+#[derive(Clone, Debug)]
+struct Glow {
+    color: Graph,
+    reach: Graph,
+    brightness: f32,
+}
+
+/// An emitter's light as it is now, in the world.
+pub struct Lit {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub reach: f32,
+    pub brightness: f32,
 }
 
 /// A file.
@@ -346,12 +364,13 @@ impl Definition {
             r.floats::<6>()?;
             let radius = r.floats()?;
             let (size, spin) = (Graph::read(&mut r)?, Graph::read(&mut r)?);
-            // The light an emitter can carry (its colour and reach over time, its
-            // brightness) is read past: not ported.
-            r.int()?;
-            Graph::read(&mut r)?;
-            Graph::read(&mut r)?;
-            r.float()?;
+            // `0x42d170`: the light it can carry.
+            let lit = r.int()? != 0;
+            let glow = Glow {
+                color: Graph::read(&mut r)?,
+                reach: Graph::read(&mut r)?,
+                brightness: r.float()?,
+            };
             pairs.push((
                 look,
                 Source {
@@ -365,6 +384,7 @@ impl Definition {
                     radius,
                     size,
                     spin,
+                    light: lit.then_some(glow),
                 },
             ));
         }
@@ -404,6 +424,8 @@ struct Emitter {
     duration: f32,
     /// The part of a particle not yet let out.
     carry: f32,
+    /// Its light while it is lit: colour and reach.
+    glow: Option<([f32; 3], f32)>,
 }
 
 /// What to draw of one particle: where (in the world), how large, turned how far, which of
@@ -456,6 +478,7 @@ impl System {
                 time: 0.0,
                 duration,
                 carry: 0.5,
+                glow: None,
             });
         }
     }
@@ -497,6 +520,16 @@ impl System {
             t1 = 1.0;
         }
         let span = t1 - t0;
+        // The light, at the end of `0x427d50`: its colour and reach halfway through the
+        // step, and none once no channel reaches 1.
+        self.emitters[e].glow = source.light.as_ref().filter(|_| t0 < 1.0).and_then(|g| {
+            let t = span * 0.5 + t0;
+            let color = [0, 1, 2].map(|c| g.color.at(t, c));
+            color
+                .iter()
+                .any(|&c| c >= 1.0)
+                .then(|| (color, g.reach.at(t, 0)))
+        });
         if t0.is_nan() || t0 >= 1.0 {
             return;
         }
@@ -591,6 +624,24 @@ impl System {
 
     pub fn count(&self) -> usize {
         self.particles.len()
+    }
+
+    /// The lights of the emitters that are lit. A light is in the system's object
+    /// (`0x427cd0`), at its emitter's place there.
+    pub fn lights(&self, def: &Definition) -> Vec<Lit> {
+        self.emitters
+            .iter()
+            .filter_map(|e| {
+                let (color, reach) = e.glow?;
+                let source = &def.pairs[e.pair].1;
+                Some(Lit {
+                    position: add(mul(source.position, &self.rows), self.place),
+                    color,
+                    reach,
+                    brightness: source.light.as_ref()?.brightness,
+                })
+            })
+            .collect()
     }
 }
 

@@ -16,9 +16,9 @@ targets, the scripts' hides, fades, flashes, syncs and transitions, and the lens
 [docs/ENGINE.md](docs/ENGINE.md) has the findings and the choices made.
 
 The particle systems (`.rps`: the entity's spark trail, smoke, rockfall, the card's
-impact) follow the program's emitter and physics code; no frame of the original was at
-hand to compare them with. Not yet ported: the lights some emitters carry and the
-educational mode.
+impact) follow the program's emitter and physics code, the point lights two of them
+carry included; no frame of the original was at hand to compare them with. Not yet
+ported: the educational mode.
 
 ## Running
 

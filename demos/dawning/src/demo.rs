@@ -770,6 +770,25 @@ impl Run {
                 break;
             }
         }
+        // The lights emitters carry: point lights without a hotspot, in the particle
+        // system's object, their colours 0 to 255 like the script's ambient light.
+        for e in self.particles.iter().filter(|e| !e.gone) {
+            let Event::Particle { system, .. } = &ch.events[e.event] else {
+                continue;
+            };
+            for g in e.system.lights(&scene.particles[*system].1) {
+                out.push(Light {
+                    pos: g.position,
+                    color: g.color.map(|c| c / 255.0),
+                    brightness: g.brightness,
+                    hotspot2: 0.0,
+                    falloff2: g.reach * g.reach,
+                    flare: false,
+                    flare_scale: 0.0,
+                    on: true,
+                });
+            }
+        }
         out
     }
 }

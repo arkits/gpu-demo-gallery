@@ -102,6 +102,13 @@ object's first mesh (`0x40a7a0`); otherwise it stays at its `Position`.
 
 Choices: the program's `rand` is the C runtime's, seeded here per system so that a
 moment looks the same every time; the particle field taken for its size in the drag is
-inferred; the point light an emitter can carry (its colour and reach as graphs) is read
-past and not lit; `Scale` and `AllMeshes` are not read (no script sets them). No frame
-of the original was at hand to compare with.
+inferred; `Scale` and `AllMeshes` are not read (no script sets them). No frame of the
+original was at hand to compare with.
+
+An emitter can carry a point light (`0x42d170`: a flag, a graph of its colour, 0 to 255
+a channel, a graph of its falloff range, a brightness; `0x427cd0` gives it no hotspot and
+puts it at the emitter's place in the system's object). At the end of each step
+(`0x427d50`) the light takes the graphs' values halfway through the step and is in the
+scene while a channel is at least 1 and the emitter has time left. Two systems have one,
+both in the canyon chapter: `morphpoks.rps` and `ati-guardhand.rps`, which light the
+floor and the guard at about 138 s and 174 s of the demo.
