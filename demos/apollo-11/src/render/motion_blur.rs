@@ -244,7 +244,7 @@ impl MotionBlur {
             label: Some(&prog.prog.label),
             color_attachments: &atts,
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::gpu::stamp("motion blur"),
             occlusion_query_set: None,
             multiview_mask: None,
         });

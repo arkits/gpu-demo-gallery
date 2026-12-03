@@ -478,19 +478,46 @@ impl Renderer {
     /// the slot to draw and the DS's tessellation group.
     pub fn record_tess(&mut self, enc: &mut wgpu::CommandEncoder, prog: &Program, d: usize, view: &wgpu::Buffer, consts: &[(&str, Vec<f32>)]) -> Option<(u32, wgpu::BindGroup)> {
         let ts = prog.tess.as_ref()?;
+        // a pass that shares its work with the one before
+        let shared = (d, ts.hs.dxbc.as_ptr() as usize);
+        if let Some(&(drawn, slot)) = self.tess.shared.get(&shared) {
+            return Some((drawn, self.tess.ds_group(&self.gpu, slot)));
+        }
         let mesh = self.draws[d].mesh.clone();
         let tm = self.tess_mesh(&mesh);
         let dr = &self.draws[d];
         let s = &dr.mesh.mesh.sections[dr.section];
-        let gs = self.stage_groups(&[(Some(&ts.vs_buf), &ts.g0_vs), (Some(&ts.hs), &ts.g0_hs)], dr.material, view, &dr.primitive, consts);
+        let stages = [(Some(&ts.vs_buf), &ts.g0_vs), (Some(&ts.hs), &ts.g0_hs)];
+        let gs = self.stage_groups(&stages, dr.material, view, &dr.primitive, consts);
         let (first, tris) = (s.first_index / 3, s.triangles);
         // sections of a component share the VS outputs when they share the VS
         let vs_key = (Rc::as_ptr(&tm) as usize, ts.vs_buf.dxbc.as_ptr() as usize, dr.component * 4096 + dr.section);
         if std::env::var_os("APOLLO_TESS_DEBUG").is_some() {
             eprintln!("tessdraw {} sec {} verts {} tris {} regs {} prog {}", dr.mesh.mesh.name, dr.section, tm.count, tris, ts.link.cp.regs, prog.label);
         }
-        let slot = self.tess.record(&self.gpu, enc, prog, &tm, dr.section, first, tris, &gs[0], &gs[1], vs_key)?;
-        Some((slot, self.tess.ds_group(&self.gpu, slot)))
+        // A material's hull shaders compute the factors the same way in every
+        // pass (the patch constant function of its tessellation, from world
+        // positions and the view), so the points and indices the base pass
+        // made of a draw are the shadow depth pass's too: it runs its own VS
+        // and HS, for its DS, and draws those. `examples/bench.rs` compares
+        // the factors of the two.
+        let lead = if self.tess.leading() { None } else { self.tess.lead.get(&d).copied() };
+        let reuse = lead.filter(|_| std::env::var_os("APOLLO_NO_TESS_REUSE").is_none());
+        let slot = self.tess.record(&self.gpu, enc, prog, &tm, dr.section, first, tris, &gs[0], &gs[1], vs_key, reuse)?;
+        if self.tess.leading() {
+            self.tess.lead.insert(d, slot);
+        }
+        if let Some(l) = lead {
+            self.tess.pairs.push((slot, l));
+        }
+        let drawn = reuse.unwrap_or(slot);
+        // The pass's own constants (a cascade's matrix) reach only the DS of
+        // the shadow depth shaders: the VS and HS, and so the factors, are the
+        // same for every pass that shares.
+        if self.tess.sharing() && !self.stages_read(&stages, dr.material, view, &dr.primitive, consts) {
+            self.tess.shared.insert(shared, (drawn, slot));
+        }
+        Some((drawn, self.tess.ds_group(&self.gpu, slot)))
     }
 
     /// Creates draws for every visible static mesh component.
@@ -827,6 +854,28 @@ impl Renderer {
         groups
     }
 
+    /// Whether any of `stages` has one of `consts` among its loose constants.
+    fn stages_read(
+        &self,
+        stages: &[(Option<&program::Stage>, &wgpu::BindGroupLayout)],
+        mat: usize,
+        view: &wgpu::Buffer,
+        prim: &wgpu::Buffer,
+        consts: &[(&str, Vec<f32>)],
+    ) -> bool {
+        let key = GroupKey {
+            stages: stages
+                .iter()
+                .map(|&(st, layout)| (st.map_or(0, |s| s.dxbc.as_ptr() as usize), layout.clone()))
+                .collect(),
+            mat,
+            view: view.clone(),
+            prim: prim.clone(),
+        };
+        // unknown stages: assume they do
+        self.groups.borrow().made.get(&key).is_none_or(|e| e.loose.iter().any(|(_, fields)| fields.iter().any(|f| consts.iter().any(|c| c.0 == f.2))))
+    }
+
     /// What the shader records of a draw's stages bind, read once.
     fn stage_plan(&self, stages: &[(Option<&program::Stage>, &wgpu::BindGroupLayout)], mat: usize) -> StageGroups {
         let gm = &self.gpu_materials[mat];
@@ -1081,7 +1130,7 @@ impl Renderer {
             });
             items.push((d, pipe, groups, slot));
         }
-        self.tess.flush(enc);
+        self.tess.flush(&self.gpu, enc);
         let views: Vec<wgpu::TextureView> = std::iter::once(&t.scene_color)
             .chain(t.gbuffer.iter())
             .map(|x| x.create_view(&Default::default()))
@@ -1118,7 +1167,7 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 }),
             }),
-            timestamp_writes: None,
+            timestamp_writes: crate::gpu::stamp("base pass"),
             occlusion_query_set: None,
             multiview_mask: None,
         });

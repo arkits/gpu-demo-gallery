@@ -10,6 +10,95 @@ pub struct Gpu {
     pub adapter: Option<wgpu::Adapter>,
 }
 
+/// Checks: the GPU time of each pass of a frame, where the adapter has
+/// timestamp queries and `APOLLO_PROFILE` is set (`examples/bench.rs`).
+pub struct Timing {
+    set: wgpu::QuerySet,
+    resolved: wgpu::Buffer,
+    labels: std::cell::RefCell<Vec<&'static str>>,
+}
+
+thread_local! {
+    static TIMING: std::cell::Cell<Option<&'static Timing>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn timing() -> Option<&'static Timing> {
+    TIMING.with(|t| t.get())
+}
+
+/// A render pass's timestamps, when passes are timed.
+pub fn stamp(label: &'static str) -> Option<wgpu::RenderPassTimestampWrites<'static>> {
+    let t = timing()?;
+    let i = t.next(label)?;
+    Some(wgpu::RenderPassTimestampWrites { query_set: &t.set, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) })
+}
+
+pub fn stamp_compute(label: &'static str) -> Option<wgpu::ComputePassTimestampWrites<'static>> {
+    let t = timing()?;
+    let i = t.next(label)?;
+    Some(wgpu::ComputePassTimestampWrites { query_set: &t.set, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) })
+}
+
+impl Timing {
+    const MOST: u32 = 512;
+
+    fn next(&self, label: &'static str) -> Option<u32> {
+        let mut l = self.labels.borrow_mut();
+        let i = l.len() as u32 * 2;
+        if i + 2 > Self::MOST {
+            return None;
+        }
+        l.push(label);
+        Some(i)
+    }
+
+    /// Ends a frame's commands: its timestamps go to the buffer `read` reads.
+    pub fn resolve(&self, enc: &mut wgpu::CommandEncoder) {
+        let n = self.labels.borrow().len() as u32 * 2;
+        if n > 0 {
+            enc.resolve_query_set(&self.set, 0..n, &self.resolved, 0);
+        }
+    }
+
+    /// Milliseconds of each pass of the frame resolved last, passes of one
+    /// label added up, in the order they first ran (blocks). Starts over.
+    pub fn read(&self, g: &Gpu) -> Vec<(&'static str, f64, usize)> {
+        let labels = std::mem::take(&mut *self.labels.borrow_mut());
+        let size = Self::MOST as u64 * 8;
+        let b = g.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let mut e = g.device.create_command_encoder(&Default::default());
+        e.copy_buffer_to_buffer(&self.resolved, 0, &b, 0, size);
+        g.queue.submit([e.finish()]);
+        b.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+        let d = b.slice(..).get_mapped_range().unwrap();
+        let t: &[u64] = bytemuck::cast_slice(&d);
+        let period = g.queue.get_timestamp_period() as f64;
+        let mut out: Vec<(&'static str, f64, usize)> = Vec::new();
+        let each = std::env::var_os("APOLLO_PROFILE").is_some_and(|v| v == "each");
+        for (i, l) in labels.iter().enumerate() {
+            let ms = t[i * 2 + 1].saturating_sub(t[i * 2]) as f64 * period / 1e6;
+            if each {
+                // every pass: when it began and ended after the frame's first
+                eprintln!("{:8.2} to {:8.2} ms  {l}", t[i * 2].saturating_sub(t[0]) as f64 * period / 1e6, t[i * 2 + 1].saturating_sub(t[0]) as f64 * period / 1e6);
+            }
+            match out.iter_mut().find(|o| o.0 == *l) {
+                Some(o) => {
+                    o.1 += ms;
+                    o.2 += 1;
+                }
+                None => out.push((l, ms, 1)),
+            }
+        }
+        out
+    }
+
+    /// Forgets the passes recorded since the last `read`.
+    pub fn restart(&self) {
+        self.labels.borrow_mut().clear();
+    }
+}
+
 pub const REQUIRED_LIMITS: wgpu::Limits = wgpu::Limits {
     max_bind_groups: 4,
     max_sampled_textures_per_shader_stage: 16,
@@ -48,6 +137,10 @@ impl Gpu {
                 want |= f;
             }
         }
+        let timed = std::env::var_os("APOLLO_PROFILE").is_some() && have.contains(wgpu::Features::TIMESTAMP_QUERY);
+        if timed {
+            want |= wgpu::Features::TIMESTAMP_QUERY;
+        }
         let al = adapter.limits();
         let limits = wgpu::Limits {
             max_texture_dimension_2d: al.max_texture_dimension_2d.min(16384),
@@ -76,6 +169,14 @@ impl Gpu {
             })
             .await
             .map_err(|e| format!("device: {e}"))?;
+        if timed {
+            let t = Timing {
+                set: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("pass times"), ty: wgpu::QueryType::Timestamp, count: Timing::MOST }),
+                resolved: device.create_buffer(&wgpu::BufferDescriptor { label: Some("pass times"), size: Timing::MOST as u64 * 8, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }),
+                labels: Default::default(),
+            };
+            TIMING.with(|c| c.set(Some(Box::leak(Box::new(t)))));
+        }
         Ok(Gpu {
             device,
             queue,

@@ -173,7 +173,7 @@ pub fn cascades(s: &CsmSettings, v: &ViewFrustum, light_dir: Vec3, buffer: u32) 
 }
 
 use super::global::{Dummies, GlobalProgram, Inputs};
-use super::lighting::{DepthCopy, LIGHT_ATTENUATION, LightTargets, SCENE_DEPTH};
+use super::lighting::{LIGHT_ATTENUATION, LightTargets};
 use super::program::{PipeKey, States, StencilState};
 use super::{DEPTH, Renderer, Targets};
 
@@ -183,7 +183,6 @@ pub const SHADOW_DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub struct ShadowTargets {
     pub size: u32,
     pub depth: wgpu::Texture,
-    pub copy: wgpu::Texture,
 }
 
 impl ShadowTargets {
@@ -207,8 +206,7 @@ impl ShadowTargets {
         let u = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
         ShadowTargets {
             size,
-            depth: mk("ShadowDepthZ", SHADOW_DEPTH, u),
-            copy: mk("ShadowDepthTexture", SCENE_DEPTH, u | wgpu::TextureUsages::COPY_SRC),
+            depth: mk("ShadowDepthZ", SHADOW_DEPTH, u | wgpu::TextureUsages::COPY_SRC),
         }
     }
 }
@@ -320,7 +318,7 @@ impl Renderer {
             });
             items.push((d, pipe, groups, slot));
         }
-        self.tess.flush(enc);
+        self.tess.flush(&self.gpu, enc);
         let dv = st.depth.create_view(&Default::default());
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ShadowDepths"),
@@ -333,7 +331,7 @@ impl Renderer {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: crate::gpu::stamp("shadow depth"),
             occlusion_query_set: None,
             multiview_mask: None,
         });
@@ -432,7 +430,7 @@ pub fn project(
     let depth = lt.scene_depth.create_view(&Default::default());
     let ga = t.gbuffer[0].create_view(&Default::default());
     let gb = t.gbuffer[1].create_view(&Default::default());
-    let sd = st.copy.create_view(&Default::default());
+    let sd = st.depth.create_view(&wgpu::TextureViewDescriptor { aspect: wgpu::TextureAspect::DepthOnly, ..Default::default() });
     let inp = Inputs::new()
         .ub("FViewUniformShaderParameters", view)
         .ts("SceneDepthTexture", &depth, point)
@@ -527,7 +525,7 @@ pub fn project(
                     store: wgpu::StoreOp::Store,
                 }),
             }),
-            timestamp_writes: None,
+            timestamp_writes: crate::gpu::stamp("shadow mark"),
             occlusion_query_set: None,
             multiview_mask: None,
         });
@@ -560,7 +558,7 @@ pub fn project(
                 store: wgpu::StoreOp::Store,
             }),
         }),
-        timestamp_writes: None,
+        timestamp_writes: crate::gpu::stamp("shadow projection"),
         occlusion_query_set: None,
         multiview_mask: None,
     });
@@ -570,13 +568,4 @@ pub fn project(
     p.set_bind_group(1, &groups[1], &[]);
     p.set_vertex_buffer(0, qf.slice(..));
     p.draw(0..4, 0..1);
-}
-
-pub fn copy_depth(
-    gpu: &crate::gpu::Gpu,
-    enc: &mut wgpu::CommandEncoder,
-    dc: &DepthCopy,
-    st: &ShadowTargets,
-) {
-    dc.run(gpu, enc, &st.depth, &st.copy);
 }

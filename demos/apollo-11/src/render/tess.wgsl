@@ -1,27 +1,51 @@
 // D3D11's fixed-function tessellator for what this demo uses: tri domain,
 // fractional_odd partitioning, triangle_cw output. A port of Microsoft's reference
 // (CHWTessellator, MIT licence, as carried by Mesa) with its 16.16 fixed point.
-// One invocation per patch: it allocates its points and indices from global
-// counters, then writes them.
+//
+// A pass's patches, of all its draws, are tessellated together in three
+// dispatches: `count` (an invocation per patch) adds each patch's points and
+// indices to its draw's totals, `arrange` (one invocation) gives every draw its
+// place in the buffers and writes its indirect draw, and `main` (an invocation
+// per patch) writes the points and indices. A dispatch per draw, as it was,
+// took as long as its longest patch, one draw after another.
 
 struct Vec4s { d: array<vec4<f32>> }
 struct Domain { pid: u32, u: f32, v: f32, pad: u32 }
 struct Domains { d: array<Domain> }
 struct Indices { d: array<u32> }
 struct Counters { points: atomic<u32>, indices: atomic<u32>, overflow: atomic<u32>, pad: u32 }
-// (patch-constant register, component) of the four factors, the patch range
-// and capacities.
-struct Params {
+// A draw to tessellate: (patch-constant register, component) of the four
+// factors, its patches (`first`: the mesh triangle of the first one), where
+// its patch constants start (in registers) and how many a patch has, the
+// HS's greatest factor, the pass's patches before its own, and its slot.
+struct Job {
   ueq0: vec2<u32>, veq0: vec2<u32>, weq0: vec2<u32>, inside: vec2<u32>,
-  patches: u32, first: u32, max_points: u32, max_indices: u32,
-  pc_regs: u32, max_factor: f32, pad0: u32, pad1: u32,
+  patches: u32, first: u32, pc_base: u32, pc_regs: u32,
+  max_factor: f32, before: u32, slot: u32, pad: u32,
 }
+struct Jobs { d: array<Job> }
+// Per job: the totals `count` adds up, then where `arrange` put the draw.
+struct Draw { points: atomic<u32>, indices: atomic<u32>, point_base: u32, index_base: u32 }
+struct Draws { d: array<Draw> }
+// Per patch of the pass: its points and indices within its draw.
+struct Places { d: array<vec2<u32>> }
+struct Pass {
+  job_first: u32, job_count: u32, patches: u32, max_points: u32,
+  max_indices: u32, pad0: u32, pad1: u32, pad2: u32,
+}
+struct Indirect { d: array<u32> }
 
 @group(0) @binding(0) var<storage, read> patch_consts: Vec4s;
 @group(0) @binding(1) var<storage, read_write> points: Domains;
 @group(0) @binding(2) var<storage, read_write> indices: Indices;
 @group(0) @binding(3) var<storage, read_write> counters: Counters;
-@group(0) @binding(4) var<uniform> P: Params;
+@group(0) @binding(4) var<uniform> P: Pass;
+@group(0) @binding(5) var<storage, read> jobs: Jobs;
+@group(0) @binding(6) var<storage, read_write> places: Places;
+@group(0) @binding(7) var<storage, read_write> draws: Draws;
+@group(0) @binding(8) var<storage, read_write> indirect: Indirect;
+
+const NO_ROOM: u32 = 0xffffffffu;
 
 const FXP_ONE: i32 = 65536;
 const FXP_ONE_THIRD: i32 = 0x5555;
@@ -254,23 +278,48 @@ fn stitch_transition(inside_base: i32, in_half_in: i32, outside_base: i32, out_h
   }
 }
 
-fn factor(at: vec2<u32>, pid_local: u32) -> f32 {
-  let v = patch_consts.d[pid_local * P.pc_regs + at.x];
+fn factor(job: Job, at: vec2<u32>, local: u32) -> f32 {
+  let v = patch_consts.d[job.pc_base + local * job.pc_regs + at.x];
   return v[at.y];
 }
 
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if gid.x >= P.patches { return; }
-  patch_id = P.first + gid.x;
-  local_id = gid.x;
+// The job of the pass's patch `g`: the last one with no more than `g` patches
+// before it.
+fn job_of(g: u32) -> u32 {
+  var lo = P.job_first;
+  var hi = P.job_first + P.job_count;
+  for (var k = 0; k < 16 && hi - lo > 1u; k++) {
+    let mid = (lo + hi) / 2u;
+    if jobs.d[mid].before <= g { lo = mid; } else { hi = mid; }
+  }
+  return lo;
+}
+
+// What `prepare` finds of a patch.
+var<private> job_at: u32;
+var<private> unit: bool;
+var<private> out_ctx: array<Ctx, 3>;
+var<private> in_ctx: Ctx;
+var<private> n_out: array<i32, 3>;
+var<private> n_in: i32;
+var<private> inside_point_base: i32;
+
+// Reads patch `g` of the pass: its factors as the tessellator rounds them and
+// the numbers of its points and indices (none for a culled patch).
+fn prepare(g: u32) -> vec2<u32> {
+  job_at = job_of(g);
+  let job = jobs.d[job_at];
+  let local = g - job.before;
+  patch_id = job.first + local;
+  local_id = local;
+  unit = false;
   // The HS's maxtessfactor clamps the factors before the tessellator.
-  var tf = array<f32, 3>(factor(P.ueq0, gid.x), factor(P.veq0, gid.x), factor(P.weq0, gid.x));
-  var inside = factor(P.inside, gid.x);
+  var tf = array<f32, 3>(factor(job, job.ueq0, local), factor(job, job.veq0, local), factor(job, job.weq0, local));
+  var inside = factor(job, job.inside, local);
   // Culled patch: any edge factor not > 0 (NaN included).
-  if !(tf[0] > 0.0) || !(tf[1] > 0.0) || !(tf[2] > 0.0) { return; }
-  for (var e = 0; e < 3; e++) { tf[e] = tmin(P.max_factor, tf[e]); }
-  inside = tmin(P.max_factor, inside);
+  if !(tf[0] > 0.0) || !(tf[1] > 0.0) || !(tf[2] > 0.0) { return vec2<u32>(0u); }
+  for (var e = 0; e < 3; e++) { tf[e] = tmin(job.max_factor, tf[e]); }
+  inside = tmin(job.max_factor, inside);
   var lower = 1.0;
   let upper = 63.0;
   for (var e = 0; e < 3; e++) { tf[e] = tmin(upper, tmax(lower, tf[e])); }
@@ -284,19 +333,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let in_fx = to_fixed(inside);
 
   if in_fx == FXP_ONE && out_fx[0] == FXP_ONE && out_fx[1] == FXP_ONE && out_fx[2] == FXP_ONE {
-    let pb = atomicAdd(&counters.points, 3u);
-    let ib = atomicAdd(&counters.indices, 3u);
-    if pb + 3u > P.max_points || ib + 3u > P.max_indices { atomicAdd(&counters.overflow, 1u); return; }
-    point_base = pb; index_base = ib; n_idx = 0u;
-    define_point(0, FXP_ONE, 0);
-    define_point(0, 0, 1);
-    define_point(FXP_ONE, 0, 2);
-    tri(0, 1, 2);
-    return;
+    unit = true;
+    return vec2<u32>(3u, 3u);
   }
 
-  var out_ctx: array<Ctx, 3>;
-  var n_out: array<i32, 3>;
   var n_points = 0;
   for (var e = 0; e < 3; e++) {
     out_ctx[e] = context(out_fx[e]);
@@ -304,9 +344,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     n_points += n_out[e];
   }
   n_points -= 3;
-  let in_ctx = context(in_fx);
-  let n_in = max(4, num_points(in_fx));
-  let inside_point_base = n_points;
+  in_ctx = context(in_fx);
+  n_in = max(4, num_points(in_fx));
+  inside_point_base = n_points;
   let rings_i = (n_in >> 1u) - 1;
   n_points += 3 * (rings_i * (rings_i + 1) - rings_i);
 
@@ -324,16 +364,65 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     n_indices += 3;
   }
+  return vec2<u32>(u32(n_points), u32(n_indices));
+}
 
-  let pb = atomicAdd(&counters.points, u32(n_points));
-  let ib = atomicAdd(&counters.indices, u32(n_indices));
-  if pb + u32(n_points) > P.max_points || ib + u32(n_indices) > P.max_indices {
-    atomicAdd(&counters.overflow, 1u);
+@compute @workgroup_size(64)
+fn count(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if gid.x >= P.patches { return; }
+  let n = prepare(gid.x);
+  if n.x == 0u { return; }
+  places.d[gid.x] = vec2<u32>(atomicAdd(&draws.d[job_at].points, n.x), atomicAdd(&draws.d[job_at].indices, n.y));
+}
+
+// A draw that does not fit draws nothing.
+@compute @workgroup_size(1)
+fn arrange() {
+  var p = atomicLoad(&counters.points);
+  var i = atomicLoad(&counters.indices);
+  for (var j = P.job_first; j < P.job_first + P.job_count; j++) {
+    let np = atomicLoad(&draws.d[j].points);
+    let ni = atomicLoad(&draws.d[j].indices);
+    // DrawIndexedIndirect: index_count, instance_count, first_index, base_vertex, first_instance
+    let o = jobs.d[j].slot * 5u;
+    let fits = p + np <= P.max_points && i + ni <= P.max_indices;
+    draws.d[j].point_base = select(NO_ROOM, p, fits);
+    draws.d[j].index_base = i;
+    indirect.d[o] = select(0u, ni, fits);
+    indirect.d[o + 1u] = 1u;
+    indirect.d[o + 2u] = select(0u, i, fits);
+    indirect.d[o + 3u] = 0u;
+    indirect.d[o + 4u] = 0u;
+    if fits {
+      p += np;
+      i += ni;
+    } else {
+      atomicAdd(&counters.overflow, 1u);
+    }
+  }
+  atomicStore(&counters.points, p);
+  atomicStore(&counters.indices, i);
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if gid.x >= P.patches { return; }
+  let n = prepare(gid.x);
+  if n.x == 0u { return; }
+  let room = draws.d[job_at].point_base;
+  if room == NO_ROOM { return; }
+  let spot = places.d[gid.x];
+  point_base = room + spot.x;
+  index_base = draws.d[job_at].index_base + spot.y;
+  n_idx = 0u;
+
+  if unit {
+    define_point(0, FXP_ONE, 0);
+    define_point(0, 0, 1);
+    define_point(FXP_ONE, 0, 2);
+    tri(0, 1, 2);
     return;
   }
-  point_base = pb;
-  index_base = ib;
-  n_idx = 0u;
 
   // TriGeneratePoints: outer ring clockwise from V, then the inner rings.
   var off = 0;
@@ -417,31 +506,4 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   // Odd: the centre triangle.
   tri(outside_edge_base, outside_edge_base + 1, outside_edge_base + 2);
-}
-
-// Writes the indirect draw for the indices allocated since `mark`.
-struct Mark { points: u32, indices: u32 }
-struct Marks { d: array<Mark> }
-struct Indirect { d: array<u32> }
-@group(1) @binding(0) var<storage, read_write> marks: Marks;
-@group(1) @binding(1) var<storage, read_write> indirect: Indirect;
-struct Slot { i: u32, pad0: u32, pad1: u32, pad2: u32 }
-@group(1) @binding(2) var<uniform> slot: Slot;
-
-@compute @workgroup_size(1)
-fn begin() {
-  marks.d[slot.i] = Mark(atomicLoad(&counters.points), atomicLoad(&counters.indices));
-}
-
-@compute @workgroup_size(1)
-fn end() {
-  let m = marks.d[slot.i];
-  let now = min(atomicLoad(&counters.indices), P.max_indices);
-  let o = slot.i * 5u;
-  // DrawIndexedIndirect: index_count, instance_count, first_index, base_vertex, first_instance
-  indirect.d[o] = max(now, m.indices) - m.indices;
-  indirect.d[o + 1u] = 1u;
-  indirect.d[o + 2u] = m.indices;
-  indirect.d[o + 3u] = 0u;
-  indirect.d[o + 4u] = 0u;
 }

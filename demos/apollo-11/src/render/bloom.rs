@@ -309,7 +309,7 @@ impl Bloom {
                 ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::gpu::stamp("bloom"),
             occlusion_query_set: None,
             multiview_mask: None,
         });
@@ -531,7 +531,7 @@ impl Bloom {
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: crate::gpu::stamp("lens blur"),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });

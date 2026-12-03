@@ -57,7 +57,7 @@ fn main() {
     e.set_depth(png::BitDepth::Eight);
     e.write_header().unwrap().write_image_data(&px).unwrap();
     if std::env::var_os("APOLLO_TESS_DEBUG").is_some() {
-        eprintln!("tess counters (points, indices, overflowed patches): {:?}", demo.frame.r.tess.read_counters(&demo.frame.r.gpu));
+        eprintln!("tess counters (points, indices, draws that did not fit): {:?}", demo.frame.r.tess.read_counters(&demo.frame.r.gpu));
     }
     if demo.frame.r.tess.overflowed {
         eprintln!("tessellation buffers overflowed");

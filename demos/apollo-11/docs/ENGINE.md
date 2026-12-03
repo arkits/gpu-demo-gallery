@@ -125,6 +125,37 @@ dominant-edge and dominant-vertex data) and fork phases for the tri-domain facto
 shader displaces along the normal by the material's displacement texture. Shadow
 depths use the TShadowDepthVS/HS/DS counterparts.
 
+The port runs those stages without a tessellation stage (`src/render/tess.rs`): the
+vertex and hull shaders as compute, D3D11's tessellator as a compute shader, the
+domain shader as the vertex shader of an indexed indirect draw. A frame tessellates
+about 50,000 patches into four million triangles, and three things keep that from
+being done more than once:
+
+- A pass's patches, of all its draws, go through the tessellator together: one
+  dispatch counts every patch's points and indices, one invocation gives each draw
+  its place in the buffers, one dispatch writes them. A dispatch per draw took as
+  long as its longest patch, some 370 times a frame.
+- The cascades of the sun's shadow run the same shadow depth vertex and hull
+  shaders on the same patches. A cascade's matrix reaches only the domain shader
+  (the port checks that no loose constant of the pass is read by the other two), so
+  the second cascade draws what the first one recorded.
+- The shadow depth hull shader computes the same factors as the base pass's (the
+  material's patch constant function, from world positions and the view), so the
+  shadow pass runs its own vertex and hull shaders, for its domain shader, and
+  draws the points and indices the base pass made. `cargo run --release --example
+  bench` compares the factors of the two, bit for bit, for every patch both drew:
+  none differed at seven points of the sequence.
+
+The projection of a cascade reads the shadow depth buffer itself, as D3D binds one
+(point samplers and gathers only), where the port first copied each 9000² map to a
+colour texture.
+
+`APOLLO_PROFILE=each` with the benchmark prints when each pass of a frame began and
+ended on the GPU, `APOLLO_TESS_SPLIT=1` with it the tessellation stages apart, and
+`APOLLO_NO_TESS_SHARE` and `APOLLO_NO_TESS_REUSE` switch the second and third of the
+above off. On an M3 Pro at 1280×720 a frame at 40 s went from 48 ms to 26 ms, of
+which 9 ms is recording, and the browser from 34 to 60 frames a second.
+
 ## Sequence
 
 `MatineeActor_1` plays on level load: 52 seconds, a director track cutting between

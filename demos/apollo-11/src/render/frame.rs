@@ -120,7 +120,8 @@ impl Frame {
             rect: super::global::rect_buffer(g),
             light: GlobalProgram::new(g, &globals, "TDeferredLightVS<false>", Some("TDeferredLightPSfalsefalsefalsefalse"))?,
             mark: GlobalProgram::new(g, &globals, "FShadowProjectionNoTransformVS", None)?,
-            shadow_proj: GlobalProgram::new(g, &globals, "FShadowProjectionNoTransformVS", Some("FShadowProjectionPS5false"))?,
+            // point samplers and gathers only: it reads the shadow depth buffer itself
+            shadow_proj: GlobalProgram::new_sampling(g, &globals, "FShadowProjectionNoTransformVS", Some("FShadowProjectionPS5false"), false)?,
             depth_copy: DepthCopy::new(g),
             post: Post::new(g, &globals)?,
             bloom: {
@@ -188,6 +189,9 @@ impl Frame {
         let (vub, vm) = view::view_uniforms(cam, &p, None);
         self.r.gpu.queue.write_buffer(&self.view_buf, 0, &vub);
         let mut enc = self.r.gpu.device.create_command_encoder(&Default::default());
+        if let Some(t) = crate::gpu::timing() {
+            t.restart();
+        }
         self.r.tess.reset(&self.r.gpu);
         let view_buf = self.view_buf.clone();
         let world_to_clip = vm.translated_world_to_clip * glam::Mat4::from_translation(vm.pre_view_translation);
@@ -210,14 +214,16 @@ impl Frame {
             let inv = vm.translated_world_to_clip.inverse();
             let sharpen = sun.shadow_sharpen;
             let stop: Option<usize> = std::env::var("APOLLO_STOP_CASCADE").ok().and_then(|v| v.parse().ok());
+            // the cascades draw the same patches with the same factors
+            self.r.tess.share(std::env::var_os("APOLLO_NO_TESS_SHARE").is_none());
             for (ci, c) in cascades.iter().enumerate() {
                 if stop.is_some_and(|k| ci > k) {
                     break;
                 }
                 self.r.shadow_depth(&mut enc, &self.st, c, &view_buf, vm.pre_view_translation);
-                shadows::copy_depth(&self.r.gpu, &mut enc, &self.depth_copy, &self.st);
                 shadows::project(&self.r.gpu, &mut enc, &self.mark, &self.shadow_proj, &self.dummies, &self.targets, &self.lt, &self.st, c, &view_buf, vm.proj, inv, vm.pre_view_translation, sharpen, &self.point, &mut missing);
             }
+            self.r.tess.share(false);
             let light = LightParams {
                 position: Vec3::ZERO,
                 inv_radius: 0.0,
@@ -280,6 +286,9 @@ impl Frame {
             self.post.fringe(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &ldr, (w, h), out, out_format, origin, &mut missing);
         } else {
             self.post.tonemap(&self.r.gpu, &mut enc, &self.dummies, &self.settings, &scv, bloom.as_ref(), &eye, (w, h), out, out_format, origin, self.frame, &mut missing);
+        }
+        if let Some(t) = crate::gpu::timing() {
+            t.resolve(&mut enc);
         }
         self.r.tess.upload(&self.r.gpu);
         self.r.gpu.queue.submit([enc.finish()]);

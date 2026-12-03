@@ -182,7 +182,7 @@ impl DepthCopy {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::gpu::stamp("resolve depth"),
             occlusion_query_set: None,
             multiview_mask: None,
         });
@@ -273,7 +273,7 @@ pub fn directional_light(
             },
         })],
         depth_stencil_attachment: None,
-        timestamp_writes: None,
+        timestamp_writes: crate::gpu::stamp("sun light"),
         occlusion_query_set: None,
         multiview_mask: None,
     });
@@ -299,7 +299,7 @@ pub fn clear_attenuation(enc: &mut wgpu::CommandEncoder, lt: &LightTargets) {
             },
         })],
         depth_stencil_attachment: None,
-        timestamp_writes: None,
+        timestamp_writes: crate::gpu::stamp("clear attenuation"),
         occlusion_query_set: None,
         multiview_mask: None,
     });

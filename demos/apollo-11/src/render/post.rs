@@ -550,7 +550,7 @@ impl Post {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: crate::gpu::stamp("LUT"),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -734,7 +734,7 @@ impl Post {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::gpu::stamp("tonemap"),
             occlusion_query_set: None,
             multiview_mask: None,
         });
@@ -818,7 +818,7 @@ impl Post {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: crate::gpu::stamp("fringe"),
             occlusion_query_set: None,
             multiview_mask: None,
         });

@@ -81,16 +81,28 @@ impl GlobalProgram {
         vs: &str,
         ps: Option<&str>,
     ) -> Result<GlobalProgram, String> {
+        Self::new_sampling(gpu, g, vs, ps, true)
+    }
+
+    /// See `Program::new_sampling`.
+    pub fn new_sampling(
+        gpu: &Gpu,
+        g: &GlobalShaders,
+        vs: &str,
+        ps: Option<&str>,
+        filtered: bool,
+    ) -> Result<GlobalProgram, String> {
         let v = g.get(vs).ok_or(format!("no global shader {vs}"))?;
         let p = match ps {
             Some(ps) => Some(g.get(ps).ok_or(format!("no global shader {ps}"))?),
             None => None,
         };
-        let prog = Program::new(
+        let prog = Program::new_sampling(
             gpu,
             &format!("{vs}+{}", ps.unwrap_or("")),
             &v.dxbc,
             p.map(|p| p.dxbc.as_slice()),
+            filtered,
         )?;
         let vp = shrec::params(vs, &v.record, 0).unwrap_or_default();
         let pp = p
@@ -298,7 +310,7 @@ impl GlobalCompute {
     }
 
     pub fn dispatch(&self, enc: &mut wgpu::CommandEncoder, group: &wgpu::BindGroup, x: u32, y: u32, z: u32) {
-        let mut c = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: None });
+        let mut c = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: crate::gpu::stamp_compute("compute") });
         c.set_pipeline(&self.prog.pipeline);
         c.set_bind_group(0, group, &[]);
         c.dispatch_workgroups(x, y, z);

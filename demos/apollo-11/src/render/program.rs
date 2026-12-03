@@ -340,6 +340,13 @@ fn sig_layout(sig: &[dxbc::SigElem]) -> wgsl::CpLayout {
 
 impl Program {
     pub fn new(gpu: &Gpu, label: &str, vs: &[u8], ps: Option<&[u8]>) -> Result<Program, String> {
+        Self::new_sampling(gpu, label, vs, ps, true)
+    }
+
+    /// `filtered` false: every float texture of the fragment stage is read
+    /// without filtering (point samplers, loads and gathers only), so a depth
+    /// buffer can be bound as it is, as D3D binds one.
+    pub fn new_sampling(gpu: &Gpu, label: &str, vs: &[u8], ps: Option<&[u8]>, filtered: bool) -> Result<Program, String> {
         let vsh = dxbc::parse(vs).map_err(|e| format!("{label} vs: {e}"))?;
         let psh = match ps {
             Some(p) => Some(dxbc::parse(p).map_err(|e| format!("{label} ps: {e}"))?),
@@ -364,7 +371,19 @@ impl Program {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("ps"),
-                entries: &entries(ps.as_ref(), wgpu::ShaderStages::FRAGMENT),
+                entries: &entries(ps.as_ref(), wgpu::ShaderStages::FRAGMENT)
+                    .into_iter()
+                    .map(|mut e| {
+                        if !filtered {
+                            match &mut e.ty {
+                                wgpu::BindingType::Texture { sample_type: s @ wgpu::TextureSampleType::Float { .. }, .. } => *s = wgpu::TextureSampleType::Float { filterable: false },
+                                wgpu::BindingType::Sampler(s @ wgpu::SamplerBindingType::Filtering) => *s = wgpu::SamplerBindingType::NonFiltering,
+                                _ => {}
+                            }
+                        }
+                        e
+                    })
+                    .collect::<Vec<_>>(),
             });
         let layout = gpu
             .device
