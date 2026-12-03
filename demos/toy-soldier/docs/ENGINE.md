@@ -19,4 +19,8 @@ keeps its current position and orientation.
 The projected shadows use stencil to restrict them to the tabletop and shade each
 sample once. Shading uses the supplied light map and reflection cube. The orbit,
 panic paths, and combiner response remain approximations. The original camera script,
-automatic shot sequence, menu and drawing modes remain unported.
+automatic shot sequence, menu and drawing modes remain unported. The automatic shots are
+decoded (after 15 idle seconds a flight around a soldier near the front; the action key
+flies around the robot, which starts the panic; while panicking, a flight every 5 idle
+seconds), but they target the robot and the soldiers as the program moves them, and the
+port's panic and robot are inferred, so they wait for the panic to be read too.
