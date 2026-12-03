@@ -142,3 +142,10 @@ droplet simulation again, 400 steps, and rebuilt every particle system, so the w
 seconds natively and longer in a browser. It now takes 10 natively and compiles the same
 pipelines; `examples/misses.rs` times it chapter by chapter and lists the pipelines the show
 still makes after it (`MISSES_RESET=1` for the old way).
+
+A particle stream's elements are matched to what they hold once a drawing, and each particle's
+vertex is made once and copied to its four corners. Matching the names for every corner of every
+particle took 1.7 seconds of one Toy Shop frame in Chrome where the rain hits the street.
+Other stalls of up to a second and a half remain in Chrome at a few moments of Toy Shop; there
+the page waits on the GPU process, nothing new is compiled or drawn, and natively those moments
+are smooth. What Chrome does then was not found.

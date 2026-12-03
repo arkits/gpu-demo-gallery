@@ -3473,6 +3473,20 @@ fn projection(fov: f32, near: f32, far: f32) -> Mat4 {
     .projection(fov, 1.0, 1.0)
 }
 
+/// What a particle stream's element holds, by its name.
+#[derive(Clone, Copy, PartialEq)]
+enum ParticleField {
+    Color,
+    Position,
+    OldPosition,
+    Velocity,
+    Rotation,
+    TimeAndSize,
+    TexFrameAndId,
+    TexCoord,
+    Zero,
+}
+
 fn particle_vertices(
     particles: &[&psystem::Particle],
     stream: &StreamLayout,
@@ -3480,41 +3494,72 @@ fn particle_vertices(
 ) -> Vec<u8> {
     let corners = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
     let stride = stream.stride as usize;
-    let mut bytes = Vec::with_capacity(particles.len() * stride * corners.len());
-    for p in particles {
-        for [u, v] in corners {
-            let start = bytes.len();
-            bytes.resize(start + stride, 0);
-            for (name, (_, _, ty, offset)) in names.iter().zip(&stream.elements) {
-                let value = match name.as_str() {
-                    "PsColor" => p.color,
-                    "PsPosition" => p.position.extend(1.0).to_array(),
-                    "PsOldPosition" => (p.position - p.velocity * BEFORE).extend(1.0).to_array(),
-                    "PsVelocity" => p.velocity.extend(0.0).to_array(),
-                    "PsRotation" => p.rotation,
-                    "PsTimeAndSize" => [p.age / p.life.max(0.001), p.age, p.life, p.size],
-                    "PsTexFrameAndID" => [p.tex_frame, p.id as f32, 0.0, 0.0],
-                    "PsTexCoord" => [u, v, 0.0, 0.0],
-                    _ => [0.0; 4],
-                };
-                let out = &mut bytes[start + *offset as usize..];
-                match ty {
-                    ElementType::Color | ElementType::Ubyte4 => {
-                        let rgba = value.map(|f| (f.clamp(0.0, 1.0) * 255.0).round() as u8);
-                        out[..4].copy_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]);
-                    }
-                    ElementType::Short4n => out[..8].copy_from_slice(bytemuck::bytes_of(
-                        &value.map(|f| (f.clamp(-1.0, 1.0) * 32767.0) as i16),
-                    )),
-                    _ => {
-                        let width = match ty {
-                            ElementType::Float1 => 1,
-                            ElementType::Float2 => 2,
-                            ElementType::Float3 => 3,
-                            _ => 4,
-                        };
-                        out[..width * 4].copy_from_slice(bytemuck::cast_slice(&value[..width]));
-                    }
+    // The names are matched once, not for every corner of every particle.
+    let fields: Vec<_> = names
+        .iter()
+        .zip(&stream.elements)
+        .map(|(name, (_, _, ty, offset))| {
+            let field = match name.as_str() {
+                "PsColor" => ParticleField::Color,
+                "PsPosition" => ParticleField::Position,
+                "PsOldPosition" => ParticleField::OldPosition,
+                "PsVelocity" => ParticleField::Velocity,
+                "PsRotation" => ParticleField::Rotation,
+                "PsTimeAndSize" => ParticleField::TimeAndSize,
+                "PsTexFrameAndID" => ParticleField::TexFrameAndId,
+                "PsTexCoord" => ParticleField::TexCoord,
+                _ => ParticleField::Zero,
+            };
+            (field, *ty, *offset as usize)
+        })
+        .collect();
+    let put = |out: &mut [u8], ty: ElementType, value: [f32; 4]| match ty {
+        ElementType::Color | ElementType::Ubyte4 => {
+            let rgba = value.map(|f| (f.clamp(0.0, 1.0) * 255.0).round() as u8);
+            out[..4].copy_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]);
+        }
+        ElementType::Short4n => out[..8].copy_from_slice(bytemuck::bytes_of(
+            &value.map(|f| (f.clamp(-1.0, 1.0) * 32767.0) as i16),
+        )),
+        _ => {
+            let width = match ty {
+                ElementType::Float1 => 1,
+                ElementType::Float2 => 2,
+                ElementType::Float3 => 3,
+                _ => 4,
+            };
+            out[..width * 4].copy_from_slice(bytemuck::cast_slice(&value[..width]));
+        }
+    };
+    let mut bytes = vec![0; particles.len() * stride * corners.len()];
+    let mut vertex = vec![0; stride];
+    for (p, quad) in particles
+        .iter()
+        .zip(bytes.chunks_exact_mut(stride * corners.len()))
+    {
+        // Everything but the corner, once a particle.
+        vertex.fill(0);
+        for &(field, ty, offset) in &fields {
+            let value = match field {
+                ParticleField::Color => p.color,
+                ParticleField::Position => p.position.extend(1.0).to_array(),
+                ParticleField::OldPosition => {
+                    (p.position - p.velocity * BEFORE).extend(1.0).to_array()
+                }
+                ParticleField::Velocity => p.velocity.extend(0.0).to_array(),
+                ParticleField::Rotation => p.rotation,
+                ParticleField::TimeAndSize => [p.age / p.life.max(0.001), p.age, p.life, p.size],
+                ParticleField::TexFrameAndId => [p.tex_frame, p.id as f32, 0.0, 0.0],
+                ParticleField::TexCoord => continue,
+                ParticleField::Zero => [0.0; 4],
+            };
+            put(&mut vertex[offset..], ty, value);
+        }
+        for ([u, v], out) in corners.into_iter().zip(quad.chunks_exact_mut(stride)) {
+            out.copy_from_slice(&vertex);
+            for &(field, ty, offset) in &fields {
+                if field == ParticleField::TexCoord {
+                    put(&mut out[offset..], ty, [u, v, 0.0, 0.0]);
                 }
             }
         }
