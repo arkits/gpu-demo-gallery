@@ -49,6 +49,8 @@ pub struct Show {
     light_turn: Option<(f32, f32)>,
     /// The C runtime's `rand`, which the strikes draw on.
     seed: u32,
+    /// When something was last pressed, turned or moved.
+    touched: f64,
     pub paused: bool,
     pub logo: bool,
 }
@@ -88,6 +90,7 @@ impl Default for Show {
             strike_due: 0.0,
             light_turn: None,
             seed: 1,
+            touched: 0.0,
             paused: false,
             logo: true,
         }
@@ -129,6 +132,15 @@ impl Show {
             }
         }
         self.lightning();
+        // Left alone for 30 seconds, and after every 30 more, the viewer goes into the
+        // ball if it is outside and shakes the snow up (0x4032c2, 0x403e60).
+        if self.time - self.touched > 30.0 {
+            self.touched = self.time;
+            if !self.way.map_or(self.inside(), |(_, _, to)| to < BALL) {
+                self.enter(true);
+            }
+            self.snow_started = self.time;
+        }
     }
 
     /// A number from 0 to 1 as the C runtime's `rand` over its 32767 gives it.
@@ -227,6 +239,7 @@ impl Show {
     }
 
     pub fn key(&mut self, key: &str) -> bool {
+        self.touched = self.time;
         match key {
             "p" | "P" => self.paused = !self.paused,
             "n" | "N" => self.logo = !self.logo,
@@ -270,11 +283,13 @@ impl Show {
     }
 
     pub fn press(&mut self, x: f64, y: f64) {
+        self.touched = self.time;
         self.drag = Some((x, y));
     }
 
     pub fn motion(&mut self, x: f64, y: f64) {
         if let Some((px, py)) = self.drag {
+            self.touched = self.time;
             self.yaw -= (x - px) as f32 * std::f32::consts::TAU;
             self.pitch = (self.pitch + (y - py) as f32 * std::f32::consts::PI).clamp(-0.5, 1.48);
             self.drag = Some((x, y));
@@ -286,6 +301,7 @@ impl Show {
     }
 
     pub fn zoom(&mut self, amount: f32) {
+        self.touched = self.time;
         self.way = None;
         self.distance = (self.distance * (-amount).exp()).clamp(4.5, 90.0);
     }
@@ -329,6 +345,20 @@ mod tests {
         (0..185).for_each(|_| s.run(1.0 / 60.0));
         assert!(s.strike.is_none() || s.strike.unwrap().start >= strike.start + 3.0);
         assert!(s.strike_due >= strike.start + 3.0);
+    }
+
+    #[test]
+    fn left_alone_it_goes_in_and_snows() {
+        let mut s = Show::default();
+        (0..1790).for_each(|_| s.run(1.0 / 60.0));
+        assert!(!s.frame().inside && s.frame().snow_time > 29.0);
+        (0..120).for_each(|_| s.run(1.0 / 60.0));
+        assert!(s.frame().inside && s.frame().snow_time < 2.5);
+        // A key puts it off.
+        s.key("p");
+        s.key("p");
+        (0..1700).for_each(|_| s.run(1.0 / 60.0));
+        assert!(s.frame().snow_time > 28.0);
     }
 
     #[test]

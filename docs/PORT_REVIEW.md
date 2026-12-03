@@ -29,7 +29,7 @@ The final column records selected differences from the port’s engine notes and
 | [Grass](../demos/grass/docs/ENGINE.md) | Still rendered | Sun visibility uses terrain occlusion instead of a depth-buffer read. |
 | [Small Pond](../demos/pond/docs/ENGINE.md) | Still rendered | Fading photographs are composited differently. Field of view is inferred. |
 | [Toy Soldier](../demos/toy-soldier/docs/ENGINE.md) | Still rendered | Automatic shots, menu and drawing modes are absent. Panic trajectories are approximate. |
-| [Crystal Ball](../demos/crystal-ball/docs/ENGINE.md) | Still rendered | Wallpaper transitions, the idle tour, menu sprites and alternate rendering modes are absent. Lightning turns the port's inferred light. |
+| [Crystal Ball](../demos/crystal-ball/docs/ENGINE.md) | Still rendered | Wallpaper transitions, menu sprites and alternate rendering modes are absent. Lightning turns the port's inferred light. |
 | [Radeon's Ark](../demos/radeons-ark/docs/ENGINE.md) | Still rendered | Effect-sample menu and feature switches are absent. |
 | [ATI Dolphin](../demos/radeon-8500/ENGINE.md) | GPU submissions | Material lighting is estimated. Shadow passes and original menus remain incomplete. |
 | [ATI Nature](../demos/radeon-8500/ENGINE.md) | GPU submissions | Reflection and refraction passes draw the visible scene without the original visibility lists. |
