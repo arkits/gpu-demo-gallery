@@ -127,3 +127,11 @@ call of `Player::ready`. WebGPU and Metal compile a pipeline when it is first dr
 without this each camera cut that brings in new shaders stalls the picture, for seconds at
 the worst, while the music goes on. The first visit waits longer for it; browsers keep the
 compiled shaders for later ones. `examples/bench.rs` times the drawing of a span.
+
+A drawing whose moment is before the last one's, or more than a second after it, is a seek:
+the chapter's scripts start over. One that comes up to a second late is a late frame, and the
+scripts are run for the frames in between, 30 a second, without drawing. Late frames were
+taken for seeks at first, from a quarter of a second on; far into a long chapter starting over
+takes longer than that, so one late frame made every frame after it late, to the chapter's
+end (Toy Shop ran at 3 frames a second from wherever a stall caught it).
+`examples/follow.rs` plays with a player's clock after a stall and prints what frames take.

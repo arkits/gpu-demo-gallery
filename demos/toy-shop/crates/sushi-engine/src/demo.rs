@@ -413,6 +413,10 @@ type LayoutId = usize;
 type PipelineKey = (usize, usize, usize, LayoutId, bool, Formats, bool);
 
 /// Where the show is, for scripts that remember things.
+/// The longest step between two drawings that is taken for a late frame: players hold
+/// their clocks to a second a frame, and seek by five.
+const LATE: f32 = 1.05;
+
 #[derive(Default)]
 struct Show {
     chapter: Option<usize>,
@@ -1691,7 +1695,7 @@ impl Demo {
         self.fit(gpu, targets.size());
         let chapter = chapter.min(self.chapters.len() - 1);
         let step = time - self.show.at;
-        if self.show.chapter != Some(chapter) || !(0.0..=0.25).contains(&step) {
+        if self.show.chapter != Some(chapter) || !(0.0..=LATE).contains(&step) {
             self.reset(gpu, chapter);
             if self.chapters[chapter].jumps {
                 let mut t = 1.0 / 30.0;
@@ -1699,6 +1703,16 @@ impl Demo {
                     self.skip(gpu, chapter, t);
                     t += 1.0 / 30.0;
                 }
+            }
+        } else if step > 0.25 {
+            // A frame that comes late is not a seek. Starting the scripts over for it
+            // took longer than a quarter of a second itself, far into a chapter, so the
+            // next frame came late too, and so on to the chapter's end. The scripts take
+            // the time between as frames of their own instead.
+            let mut t = self.show.at + 1.0 / 30.0;
+            while t < time {
+                self.skip(gpu, chapter, t);
+                t += 1.0 / 30.0;
             }
         }
         self.show.script += time - self.show.at;
