@@ -12,7 +12,7 @@ The final column records selected differences from the port’s engine notes and
 | [Grand Bleu](../demos/grand-bleu/docs/ENGINE.md) | Still rendered | Animal paths, schools, automatic cameras and gravity remain incomplete. |
 | [Racing](../demos/racing/docs/ENGINE.md) | Still rendered | Missing paired half-screen views, engine audio, speedometer and free camera. |
 | [Valley of Ra](../demos/valley-of-ra/docs/ENGINE.md) | Still rendered | Recording, playback, help, free camera and several rendering switches are absent. |
-| [Wizards Tower](../demos/wizards-tower/docs/ENGINE.md) | Still rendered | Missing bats, warriors, sound and networked play. The white rim in room 2 follows the file but is unconfirmed. |
+| [Wizards Tower](../demos/wizards-tower/docs/ENGINE.md) | Still rendered | Bats and warriors (B, M or `-monster`), sound (`-sound`) and networked play are absent; the original starts without them too. The white rim in room 2 follows the file but is unconfirmed. |
 | [S3D Victory](../demos/s3d-victory/docs/ENGINE.md) | Still rendered | Output uses full colour precision. The original used 16-bit colour and had a frame-rate display. |
 | [Borg](../demos/borg/docs/ENGINE.md) | Still rendered | Restored the bare cube at startup. Original help text and single-texture fallback remain absent. |
 | [Donut](../demos/donut/docs/ENGINE.md) | Still rendered | Help and information text are absent. The opening is in but unconfirmed against the original. |

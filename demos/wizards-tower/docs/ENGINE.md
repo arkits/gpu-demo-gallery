@@ -44,7 +44,10 @@ reached through the south door of room 3.
 
 ### Differences from the original
 
-- Bats, warriors, shooting, sound and networked play are not ported.
+- Bats, warriors, shooting, sound and networked play are not ported. The program starts
+  without any of them too (`README.WIZ`): monsters come with `-monster` or the B and M
+  keys, the two sounds with `-sound`, other players with `-server`. It also loads only
+  the first room unless `-room 5` is given; the port has all five.
 - Frames are counted at 60 a second; the original's own rate is not known. [I]
 - The tilt stops at 89 degrees, and dragging turns the view.
 
