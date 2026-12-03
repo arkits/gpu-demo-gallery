@@ -3,6 +3,7 @@ use glam::{Mat3, Mat4, Vec3, Vec4};
 use wgpu::BlendFactor as B;
 
 use crate::Error;
+use crate::console::{self, Console, ink};
 use crate::data::Files;
 use crate::gl::{
     CLAMP, Depth, Gl, Gpu, REPEAT, State, Surface, TextureId, Vertex, from_opengl, perspective,
@@ -22,11 +23,11 @@ pub const FILES: &[&str] = &[
     opening::PICTURES[1],
     opening::PICTURES[2],
     opening::PICTURES[3],
-    opening::FONT.0,
+    console::FONT.0,
     opening::PEN.0,
 ];
 /// Files that are parts of a program: name, address, length.
-pub const PARTS: &[(&str, usize, usize)] = &[opening::FONT, opening::PEN];
+pub const PARTS: &[(&str, usize, usize)] = &[console::FONT, opening::PEN];
 pub const SOUNDS: &[&str] = &[];
 pub const SHADER: &str = include_str!("../shaders/demo.wgsl");
 pub const PROGRAMS: &[&str] = &["plain", "textured", "base", "emboss", "mirror"];
@@ -89,6 +90,17 @@ struct Corner {
 pub struct Demo {
     /// Shown first, until Space.
     opening: Option<Opening>,
+    font: TextureId,
+    /// The whole screen, 80 by 40 (`0x403e70`): the information lines, and the help
+    /// over them.
+    console: Console,
+    /// I: none, frames a second, or that and the texture units (`0x41cfd8`).
+    info: u8,
+    /// H or F1 (`0x41c498`).
+    help: bool,
+    /// Frames and seconds counted toward the next figure, and the figure.
+    counted: (u32, f64),
+    fps: f64,
     base: TextureId,
     background: TextureId,
     environment: TextureId,
@@ -196,8 +208,21 @@ impl Demo {
             });
             bumps.push(gl.texture(gpu, &gray, REPEAT));
         }
+        let alpha = files.get(console::FONT.0)?;
+        let font = Image {
+            width: 128,
+            height: 64,
+            rgba: alpha.iter().flat_map(|&a| [a; 4]).collect(),
+        };
+        let font = gl.texture(gpu, &font, opening::ONCE);
         let mut demo = Self {
-            opening: Opening::new(gpu, gl, files)?,
+            opening: Opening::new(gpu, gl, files, font)?,
+            font,
+            console: Console::new([0.0, 0.0, 1.0, 1.0], 80, 40),
+            info: 1,
+            help: false,
+            counted: (0, 0.0),
+            fps: 0.0,
             base: gl.texture(gpu, &files.image("tex.dat")?, REPEAT),
             environment: gl.texture(gpu, &warp(&background), CLAMP),
             background: gl.texture(gpu, &background, CLAMP),
@@ -249,6 +274,12 @@ impl Demo {
     /// The original turns once a frame, which is taken as 60 a second.
     pub fn step(&mut self, dt: f64) {
         self.due += dt * 60.0;
+        // The figure is made again after each second of frames.
+        self.counted.1 += dt;
+        if self.counted.1 >= 1.0 {
+            self.fps = f64::from(self.counted.0) / self.counted.1;
+            self.counted = (0, 0.0);
+        }
         if let Some(opening) = &mut self.opening {
             opening.pass(dt);
             while self.due >= 1.0 {
@@ -326,6 +357,8 @@ impl Demo {
             "e" => self.excess = (self.excess + 8.0).min(128.0),
             "E" => self.excess = (self.excess - 8.0).max(0.0),
             "g" | "G" => self.show_background = !self.show_background,
+            "h" | "H" | "F1" => self.help = !self.help,
+            "i" | "I" => self.info = (self.info + 1) % 3,
             "n" | "N" => self.normals = !self.normals,
             "o" | "O" => self.turn_light = !self.turn_light,
             "p" | "P" => self.mode = (self.mode + 1) & 3,
@@ -517,6 +550,69 @@ impl Demo {
             }
             let state = State::new(PLAIN).lines().depth(Depth::LessEqual(false));
             gl.draw(state, &Surface::default(), &lines);
+        }
+        self.text(gl, (w, h));
+    }
+
+    /// The information lines in dark red, then the help in dark green (end of `0x404d50`).
+    fn text(&mut self, gl: &mut Gl, (w, h): (u32, u32)) {
+        self.counted.0 += 1;
+        let on = |b: bool| if b { " on" } else { "off" };
+        let polys = self.detail * self.detail * 2;
+        // The passes of two texture units (0x4048b0).
+        let passes =
+            usize::from(self.mode == 0) + (self.mode & 1) as usize + (self.mode >> 1) as usize;
+        self.console.clear();
+        if self.info > 0 {
+            self.console.print(&format!(
+                "fps: {:.2}, ppf: {:6}, torus polys: {polys:6} [{w} x {h} vsynch: {}]\n",
+                self.fps,
+                passes * polys,
+                on(true),
+            ));
+        }
+        if self.info == 2 {
+            self.console.print(&format!(
+                "tmus: 2, passes: {passes} (base texture: {}, environment map: {}, bumpmap: {})",
+                on(self.mode != EMBOSSED),
+                on(self.mode & MIRRORED != 0),
+                on(self.mode & EMBOSSED != 0),
+            ));
+        }
+        self.console.draw(gl, self.font, ink(0xff00_007f));
+        if self.help {
+            self.console.clear();
+            // M switched between 640 by 480 and the size asked for; here the window's.
+            self.console.print(&format!(
+                "\n\n\nleft mouse: rotation about x and y axes\n\
+                 left mouse w/shift: rotation about z-axis)\n\
+                 right mouse: scaling\n\
+                 equal/minus: increase/decrease detail level ---------------------- {}\n\
+                 page up/page down: increase/decrease inner radius ---------------- {:.2}\n\
+                 B: toggle special blending ({})\n\
+                 C: increase chromatic (w/control: decrease chromatic) ------------ {:.2}\n\
+                 D: increase bump depth (w/control: decrease bump depth) ---------- {:.2}\n\
+                 E: increase excess alpha (w/control: decrease excess alpha) ------ {:.2}\n\
+                 G: toggle background display\n\
+                 I: toggle extra info display\n\
+                 H/F1: toggle help menu\n\
+                 M: toggle resolution (640 x 480 / {w} x {h})\n\
+                 N: toggle display of normals\n\
+                 O: toggle object being rotated (torus / light)\n\
+                 P: toggle render mode\n\
+                 R: reset the object orientation\n\
+                 T: toggle texture used for bumpmapping\n\
+                 U: toggle num tmus used (enabled)\n\
+                 V: toggle vsynch\n\
+                 W: toggle wireframe\n",
+                self.detail,
+                self.inner,
+                on(self.double),
+                self.mirror,
+                self.depth,
+                self.excess,
+            ));
+            self.console.draw(gl, self.font, ink(0xff00_7f00));
         }
     }
 }

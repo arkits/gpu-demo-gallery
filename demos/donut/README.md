@@ -21,6 +21,7 @@ The demo's files are 3dfx's and are not in this repository. Put its folder here 
 | b | How bumps and reflection mix |
 | + -, PageUp PageDown | Triangles, size of the hole |
 | g, w, n | Background, wireframe, normals |
+| h or F1, i | Help; frame rate and texture units (off, one line, two) |
 | o, r | Drag turns the light or the torus; reset |
 | Space, or a press | Go on from the opening |
 | Drag, Shift and drag | Turn; turn about the view's axis |

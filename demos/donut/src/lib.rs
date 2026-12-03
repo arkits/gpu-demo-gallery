@@ -1,4 +1,5 @@
 //! Port of the Donut demo. See `docs/ENGINE.md`.
+mod console;
 pub mod data;
 pub mod demo;
 pub mod gl;

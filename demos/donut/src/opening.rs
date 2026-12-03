@@ -5,6 +5,7 @@ use glam::Vec4;
 use wgpu::BlendFactor as B;
 
 use crate::Error;
+use crate::console::{Console, ink};
 use crate::data::Files;
 use crate::demo::{EMBOSS, PLAIN, TEXTURED};
 use crate::gl::{Gl, Gpu, Sampling, State, Surface, TextureId, Vertex};
@@ -13,8 +14,6 @@ use crate::image::Image;
 /// The wall's four pictures, a quarter each: left and right of the lower half, then of
 /// the upper half.
 pub const PICTURES: [&str; 4] = ["intro0.dat", "intro1.dat", "intro2.dat", "intro3.dat"];
-/// The Glide test library's console font, 128 by 64 of alpha (`0x4158f0`).
-pub const FONT: (&str, usize, usize) = ("font.part", 0x4158f0, 128 * 64);
 /// The function that sets the pen's points (`0x403390`), as its bytes.
 pub const PEN: (&str, usize, usize) = ("pen.part", 0x403390, 0x810);
 
@@ -25,12 +24,10 @@ const SET_DOWN_ON: (f32, f32) = (800.0, 600.0);
 /// Where the points are kept, and how many.
 const POINTS_AT: u32 = 0x41a550;
 const POINTS: usize = 100;
-/// The font's letters, 14 to a row of cells 9 by 12 (`0x408450`).
-const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:*-+/_()<>|[]{}! ";
-const MESSAGE: &str = "PRESS THE SPACE KEY TO CONTINUE...";
+const MESSAGE: &str = "press the space key to continue...";
 /// Lines at each edge that fade to black.
 const EDGE: f32 = 40.0;
-const ONCE: Sampling = Sampling {
+pub(crate) const ONCE: Sampling = Sampling {
     clamp: [true; 2],
     mips: false,
     linear: true,
@@ -45,6 +42,8 @@ pub struct Opening {
     changed: [bool; 4],
     glow: TextureId,
     font: TextureId,
+    /// One row of 40 letters from a tenth to half of the width, near the bottom.
+    console: Console,
     /// The pen's way: cubic curves, four points each, on the screen.
     points: Vec<[f32; 2]>,
     /// How far along it the pen is, 40 a curve (`0x41a53c`).
@@ -116,7 +115,12 @@ fn glow() -> Image {
 impl Opening {
     /// None if the program's parts are not as expected: the demo then starts at once,
     /// as the original does when its opening fails.
-    pub fn new(gpu: &Gpu, gl: &mut Gl, files: &Files) -> Result<Option<Self>, Error> {
+    pub fn new(
+        gpu: &Gpu,
+        gl: &mut Gl,
+        files: &Files,
+        font: TextureId,
+    ) -> Result<Option<Self>, Error> {
         let Some(points) = points(files.get(PEN.0)?) else {
             return Ok(None);
         };
@@ -135,17 +139,14 @@ impl Opening {
                 }
             }
         }
-        let alpha = files.get(FONT.0)?;
-        let font = Image {
-            width: 128,
-            height: 64,
-            rgba: alpha.iter().flat_map(|&a| [a; 4]).collect(),
-        };
+        let mut console = Console::new([0.1, 0.94, 0.5, 0.98], 40, 1);
+        console.print(MESSAGE);
         Ok(Some(Self {
             quarters: std::array::from_fn(|i| gl.texture(gpu, &quarter(&heights, i), ONCE)),
             changed: [false; 4],
             glow: gl.texture(gpu, &glow(), ONCE),
-            font: gl.texture(gpu, &font, ONCE),
+            font,
+            console,
             untouched: heights.clone(),
             heights,
             points,
@@ -280,30 +281,8 @@ impl Opening {
         ];
         let brighten = State::new(TEXTURED).blend(B::Dst, B::One);
         gl.quad(brighten, &Surface::textures(&[self.glow]), corners);
-        // The console (`0x408450`, `0x4087c0`): one row of 40 letters from a tenth to
-        // half of the width, near the bottom, in dark blue.
-        let ink = [0.0, 0.0, 127.0 / 255.0, 1.0];
-        let write = State::new(TEXTURED).blend(B::SrcAlpha, B::OneMinusSrcAlpha);
-        let letters = Surface::textures(&[self.font]);
-        let (wide, top, bottom) = (0.4 / 40.0, 0.94, 0.98);
-        for (k, letter) in MESSAGE.chars().enumerate() {
-            let Some(cell) = LETTERS.find(letter).filter(|_| letter != ' ') else {
-                continue;
-            };
-            let (u, v) = (
-                (cell % 14) as f32 * 18.0 / 256.0,
-                (cell / 14) as f32 * 24.0 / 128.0,
-            );
-            let (u1, v1) = (u + 18.0 / 256.0, v + 24.0 / 128.0);
-            let x = 0.1 + k as f32 * wide;
-            let corners = [
-                at(x, top, ink).uv(0, u, v),
-                at(x + wide, top, ink).uv(0, u1, v),
-                at(x + wide, bottom, ink).uv(0, u1, v1),
-                at(x, bottom, ink).uv(0, u, v1),
-            ];
-            gl.quad(write, &letters, corners);
-        }
+        // The console (`0x408450`, `0x4087c0`), in dark blue.
+        self.console.draw(gl, self.font, ink(0xff7f_0000));
     }
 }
 

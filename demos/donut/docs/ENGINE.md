@@ -52,7 +52,17 @@ inferences.
 - The opening's light and colour start from the beginning of their rounds; the original
   takes them from the time since Windows started. A press of the pointer goes on from the
   opening as Space does. Its pen's speed is the one of a 640 by 480 screen.
-- Left out: the help and information text, the opening's point editor, and the fallback for
-  one texture unit.
+- Help and information text (end of 0x404d50): the console covers the screen, 80 letters by
+  40 rows. The information lines are on from the start, in dark red: frames a second, polygons
+  drawn a frame (passes times the torus's), the torus's polygons, the screen's size and vsync;
+  I adds a second line with the texture units, the passes (one more for the plain mode, one
+  each for bumps and reflection, 0x4048b0) and which pictures are on, and a third press takes
+  both away. H or F1 shows the help below them in dark green, with the current values. A
+  character the font lacks shows its first letter, as the program's table leaves it.
+  The port counts frames over each second of the wall clock; the program counted the time
+  inside its frame function. Its M toggled between 640 by 480 and the size asked for on the
+  command line; the help here names the window's size, and the U and V lines name what the
+  port does (two units, the display's own vsync).
+- Left out: the opening's point editor, and the fallback for one texture unit.
 
 Not checked: side by side with the original, Safari, Firefox, phones, Windows, Intel Macs.
