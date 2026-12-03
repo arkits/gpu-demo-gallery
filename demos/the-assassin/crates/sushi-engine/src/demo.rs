@@ -391,6 +391,8 @@ pub struct Demo {
     chapters: Vec<Chapter>,
     state: State,
     show: Show,
+    /// See `set_warming`.
+    warming: bool,
     buffer_ids: HashMap<String, usize>,
     targets: Vec<Buffer>,
     depth_ids: HashMap<String, usize>,
@@ -581,6 +583,7 @@ impl Demo {
             chapters: Vec::new(),
             state: State::new(),
             show: Show::default(),
+            warming: false,
             buffer_ids: HashMap::new(),
             targets: Vec::new(),
             depth_ids: HashMap::new(),
@@ -751,6 +754,18 @@ impl Demo {
     pub fn script_buffer(&self, name: &str) -> Option<&wgpu::Texture> {
         Some(&self.targets[*self.buffer_ids.get(name)?].color.resolved)
     }
+    /// While on, a drawing later in the same chapter carries the scripts on instead of
+    /// starting them over: for drawing moments ahead of the show only to compile what
+    /// they use, where how the scripts got there does not matter.
+    pub fn set_warming(&mut self, on: bool) {
+        self.warming = on;
+    }
+
+    /// Render pipelines made so far (each is compiled when first made).
+    pub fn pipeline_count(&self) -> usize {
+        self.pipelines.list.len()
+    }
+
     pub fn draw_calls(&self) -> usize {
         self.draw_calls
     }
@@ -1531,7 +1546,9 @@ impl Demo {
         self.fit(gpu, targets.size());
         let chapter = chapter.min(self.chapters.len() - 1);
         let step = time - self.show.at;
-        if self.show.chapter != Some(chapter) || !(0.0..=LATE).contains(&step) {
+        // Drawing ahead to compile shaders, a later moment of the chapter carries on.
+        let late = step > LATE && !self.warming;
+        if self.show.chapter != Some(chapter) || step < 0.0 || late {
             self.reset(gpu, chapter);
             if self.chapters[chapter].jumps {
                 let mut t = 1.0 / 30.0;
@@ -1540,17 +1557,11 @@ impl Demo {
                     t += 1.0 / 30.0;
                 }
             }
-        } else if step > 0.25 {
-            // A frame that comes late is not a seek. Starting the scripts over for it
-            // took longer than a quarter of a second itself, far into a chapter, so the
-            // next frame came late too, and so on to the chapter's end. The scripts take
-            // the time between as frames of their own instead.
-            let mut t = self.show.at + 1.0 / 30.0;
-            while t < time {
-                self.skip(gpu, chapter, t);
-                t += 1.0 / 30.0;
-            }
         }
+        // A frame that comes late is not a seek: the scripts run once for it, as the
+        // program ran them once a frame at whatever rate it drew. Starting them over took
+        // longer than a quarter of a second far into a chapter, so the next frame came
+        // later still, to the end of the chapter.
         self.show.script += time - self.show.at;
         self.show.at = time;
         let own = self.camera(chapter, time);

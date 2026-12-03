@@ -38,6 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|v| v.parse().ok());
         t += pace.unwrap_or(took.max(1.0 / 60.0));
         took = frame(t);
+        if took > 0.05 {
+            println!("  {:.2}: {:.0} ms", t, took * 1000.0);
+        }
         sum += took;
         n += 1;
         if (t - from) as i32 > second {

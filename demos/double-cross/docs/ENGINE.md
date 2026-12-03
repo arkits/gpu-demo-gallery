@@ -41,8 +41,15 @@ compiled shaders for later ones. `examples/bench.rs` times the drawing of a span
 
 A drawing whose moment is before the last one's, or more than a second after it, is a seek:
 the chapter's scripts start over. One that comes up to a second late is a late frame, and the
-scripts are run for the frames in between, 30 a second, without drawing. Late frames were
-taken for seeks at first, from a quarter of a second on; far into a long chapter starting over
-takes longer than that, so one late frame made every frame after it late, to the chapter's
-end (Toy Shop ran at 3 frames a second from wherever a stall caught it).
+scripts run once for it, as the program ran them once a frame at whatever rate it drew. Late
+frames were taken for seeks at first, from a quarter of a second on; far into a long chapter
+starting over takes longer than that, so one late frame made every frame after it late, to the
+chapter's end (Toy Shop ran at 3 frames a second from wherever a stall caught it).
 `examples/follow.rs` plays with a player's clock after a stall and prints what frames take.
+
+The moments drawn before the start are a seek each, but there they carry the scripts on within
+a chapter (`Demo::set_warming`): starting the scripts over for every moment primed Toy Shop's
+droplet simulation again, 400 steps, and rebuilt every particle system, so the warm-up took 23
+seconds natively and longer in a browser. It now takes 10 natively and compiles the same
+pipelines; `examples/misses.rs` times it chapter by chapter and lists the pipelines the show
+still makes after it (`MISSES_RESET=1` for the old way).

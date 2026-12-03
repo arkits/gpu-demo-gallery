@@ -123,8 +123,10 @@ impl Player {
     pub fn ready(&mut self) -> bool {
         if let Some((chapter, time)) = self.warm.pop() {
             let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+            self.demo.set_warming(true);
             self.demo
                 .draw(&self.gpu, &mut enc, &self.targets, chapter, time, None);
+            self.demo.set_warming(false);
             if self.warm.is_empty() {
                 // Leave the show where it was after loading, at its opening.
                 self.demo.warm_up(&self.gpu, &mut enc, &self.targets, 0.0);
