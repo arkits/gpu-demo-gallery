@@ -12,7 +12,7 @@ const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM + "/")("playwrigh
 
 const [, , seconds, ...targets] = process.argv;
 const probe = () => {
-  const count = { buffers: 0, bufferBytes: 0, textures: 0 };
+  const count = { buffers: 0, bufferBytes: 0, textures: 0, destroyed: 0, destroyedBytes: 0 };
   window.__gpuMade = count;
   const wrap = (proto, name, f) => {
     const orig = proto[name];
@@ -21,6 +21,8 @@ const probe = () => {
   if (window.GPUDevice) {
     wrap(GPUDevice.prototype, "createBuffer", (d) => { count.buffers++; count.bufferBytes += d.size; });
     wrap(GPUDevice.prototype, "createTexture", () => count.textures++);
+    const destroy = GPUBuffer.prototype.destroy;
+    GPUBuffer.prototype.destroy = function () { count.destroyed++; count.destroyedBytes += this.size; return destroy.call(this); };
   }
   const keep = (r) => { const i = r.instance ?? r; window.__wasmMemory ??= i.exports?.memory; return r; };
   for (const k of ["instantiate", "instantiateStreaming"]) {
@@ -33,6 +35,8 @@ const sample = (page) => page.evaluate(() => ({
   heapMB: +(performance.memory.usedJSHeapSize / 1e6).toFixed(0),
   ...window.__gpuMade,
   bufferMB: +(window.__gpuMade.bufferBytes / 1e6).toFixed(1),
+  // Buffer memory made and not destroyed: what garbage collection must free.
+  liveMB: +((window.__gpuMade.bufferBytes - window.__gpuMade.destroyedBytes) / 1e6).toFixed(1),
 }));
 
 const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--enable-unsafe-webgpu", "--mute-audio"] });
@@ -53,7 +57,7 @@ for (const t of targets) {
   const last = rows.at(-1);
   const per = (k) => ((last[k] - first[k]) / (Number(seconds) || 1)).toFixed(2);
   console.log(`${name}: after load ${JSON.stringify(first)}`);
-  console.log(`${name}: per second after load: buffers ${per("buffers")}, buffer MB ${per("bufferMB")}, textures ${per("textures")}, wasm MB ${per("wasmMB")}, heap MB ${per("heapMB")}`);
+  console.log(`${name}: per second after load: buffers ${per("buffers")}, buffer MB ${per("bufferMB")}, textures ${per("textures")}, undestroyed MB ${per("liveMB")}, wasm MB ${per("wasmMB")}, heap MB ${per("heapMB")}`);
   await page.close();
 }
 await browser.close();
