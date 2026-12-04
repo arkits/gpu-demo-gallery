@@ -612,6 +612,7 @@ impl App {
         let post = self.session.post();
         self.tracer.present(&mut enc, self.entry, &post, out, w, h);
         self.tracer.queue.submit([enc.finish()]);
+        self.tracer.submitted();
     }
 
     pub fn start_cycle(&mut self, on: bool) {

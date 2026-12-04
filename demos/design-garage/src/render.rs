@@ -95,6 +95,8 @@ pub struct Tracer {
     ping: usize,
     pub out_format: wgpu::TextureFormat,
     dummy: wgpu::Texture,
+    /// Uniform buffers made for one frame's passes, destroyed by `submitted`.
+    spent: std::cell::RefCell<Vec<wgpu::Buffer>>,
 }
 
 fn storage(device: &wgpu::Device, label: &str, data: &[u8]) -> wgpu::Buffer {
@@ -312,7 +314,17 @@ impl Tracer {
             ping: 0,
             out_format,
             dummy,
+            spent: Default::default(),
         })
+    }
+
+    /// Call after each submit. On the web wgpu does not free a dropped buffer; the
+    /// browser keeps it until garbage collection, and the uniform buffers made for
+    /// every pass of every frame ran phones out of memory (createBuffer failed).
+    pub fn submitted(&self) {
+        for b in self.spent.borrow_mut().drain(..) {
+            b.destroy();
+        }
     }
 
     /// Upload environment + vehicle as one structure (root -> [environment, vehicle]), writing
@@ -534,6 +546,7 @@ impl Tracer {
                 contents: bytemuck::bytes_of(p),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
+        self.spent.borrow_mut().push(ubuf.clone());
         let sampler = self
             .device
             .create_sampler(&wgpu::SamplerDescriptor::default());
@@ -756,6 +769,7 @@ impl Tracer {
                 contents: bytemuck::bytes_of(p),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
+        self.spent.borrow_mut().push(ubuf.clone());
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &layout,

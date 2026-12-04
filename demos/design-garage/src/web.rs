@@ -68,15 +68,22 @@ impl WebPlayer {
         let surface = instance
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
             .map_err(|e| JsError::new(&e.to_string()))?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(|e| JsError::new(&format!("WebGPU adapter: {e}")))?;
+        // Some browsers answer a high-performance request with no adapter at all while
+        // an unqualified one succeeds; ask once more without the preference.
+        let mut options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        };
+        let adapter = match instance.request_adapter(&options).await {
+            Ok(a) => Ok(a),
+            Err(_) => {
+                options.power_preference = wgpu::PowerPreference::None;
+                instance.request_adapter(&options).await
+            }
+        }
+        .map_err(|e| JsError::new(&format!("WebGPU adapter: {e}")))?;
         let limits = adapter.limits();
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {

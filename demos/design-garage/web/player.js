@@ -30,6 +30,14 @@ async function fetchParts(name, parts, onBytes) {
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
+// The original ran on Windows, where paths ignore case: Scene 9 names
+// vehicles/rocketsled/ for the folder RocketSled.
+let byLowerPath;
+function model(p) {
+  byLowerPath ??= new Map(Object.entries(assets.models).map(([k, v]) => [k.toLowerCase(), v]));
+  return assets.models[p] ?? byLowerPath.get(p.toLowerCase());
+}
+
 function busy(text) {
   $('busy').textContent = text || '';
   $('busy').classList.toggle('hidden', !text);
@@ -37,10 +45,10 @@ function busy(text) {
 
 // Fetch the baked models a selection needs, then run `apply`.
 async function withModels(missing, apply) {
-  const total = missing.reduce((s, p) => s + (assets.models[p]?.bytes || 0), 0);
+  const total = missing.reduce((s, p) => s + (model(p)?.bytes || 0), 0);
   let got = 0;
   for (const p of missing) {
-    const m = assets.models[p];
+    const m = model(p);
     if (!m) throw new Error(`no baked model for ${p}`);
     const pct = () => total ? ` ${Math.round(100 * got / total)}%` : '';
     busy(`Loading…${pct()}`);
@@ -419,10 +427,10 @@ async function main() {
     catalog = JSON.parse(player.catalog());
     const first = Math.max(0, catalog.scenes.findIndex((s) => s.name === 'Default'));
     const missing = player.missing('scene', first);
-    const total = missing.reduce((s, p) => s + assets.models[p].bytes, 0);
+    const total = missing.reduce((s, p) => s + model(p).bytes, 0);
     let got = 0;
     for (const p of missing) {
-      const m = assets.models[p];
+      const m = model(p);
       const bytes = await fetchParts(m.file, m.parts, (n) => { got += n; $('progress').textContent = `Loading the first scene… ${Math.round(100 * got / total)}%`; });
       player.provide_model(p, bytes);
     }
