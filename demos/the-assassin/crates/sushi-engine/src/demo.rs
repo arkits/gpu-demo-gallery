@@ -424,6 +424,8 @@ pub struct Demo {
     /// Vertex buffers of particles, made anew every frame.
     transient: Vec<usize>,
     free_buffers: Vec<usize>,
+    /// Replaced buffers, destroyed by `submitted` once the commands using them are sent.
+    retired: Vec<wgpu::Buffer>,
     shaders: Vec<ShaderFile>,
     shader_ids: HashMap<String, usize>,
     shader_names: Vec<String>,
@@ -610,6 +612,7 @@ impl Demo {
             index_formats: HashMap::new(),
             transient: Vec::new(),
             free_buffers: Vec::new(),
+            retired: Vec::new(),
             shaders: Vec::new(),
             shader_ids: HashMap::new(),
             shader_names: Vec::new(),
@@ -784,6 +787,16 @@ impl Demo {
             })
     }
 
+    /// Call after each queue submit. On the web wgpu does not free a dropped buffer:
+    /// the browser keeps its memory until garbage collection, and the vertex buffers
+    /// made every frame for particles then ran phones out of memory (Mali, Chrome on
+    /// Android: createBuffer failed). Destroying waits for submitted work that uses them.
+    pub fn submitted(&mut self) {
+        for b in self.retired.drain(..) {
+            b.destroy();
+        }
+    }
+
     fn buffer(&mut self, gpu: &Gpu, data: &[u8], usage: wgpu::BufferUsages) -> usize {
         use wgpu::util::DeviceExt;
         let mut data = data.to_vec();
@@ -796,7 +809,8 @@ impl Demo {
                 usage,
             });
         if let Some(id) = self.free_buffers.pop() {
-            self.buffers[id] = buffer;
+            let old = std::mem::replace(&mut self.buffers[id], buffer);
+            self.retired.push(old);
             self.index_formats.remove(&id);
             id
         } else {

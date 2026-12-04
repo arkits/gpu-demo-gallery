@@ -73,6 +73,7 @@ impl Player {
         demo.warm_up(&gpu, &mut enc, &targets, 0.0);
         demo.forget_files();
         gpu.queue.submit([enc.finish()]);
+        demo.submitted();
         // A moment every few seconds of every chapter, so that the shaders a later cut
         // brings in are compiled before the start and not in the middle of the show,
         // where each one stalls the picture while the music goes on.
@@ -131,6 +132,7 @@ impl Player {
                 self.demo.warm_up(&self.gpu, &mut enc, &self.targets, 0.0);
             }
             self.gpu.queue.submit([enc.finish()]);
+            self.demo.submitted();
             if self.warm.is_empty() {
                 let done = self.ready.clone();
                 self.gpu
@@ -175,6 +177,7 @@ impl Player {
         let view = frame.texture.create_view(&Default::default());
         self.presenter.present(gpu, &mut enc, &self.targets, &view);
         gpu.queue.submit([enc.finish()]);
+        self.demo.submitted();
         gpu.queue.present(frame);
         true
     }
@@ -185,6 +188,7 @@ impl Player {
         self.show.advance(now);
         let enc = self.render();
         self.gpu.queue.submit([enc.finish()]);
+        self.demo.submitted();
         let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
     }
 
