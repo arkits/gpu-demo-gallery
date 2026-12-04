@@ -2,6 +2,8 @@
 
 use crate::ue::tex::{Format, Texture};
 
+mod bcn;
+
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -245,9 +247,17 @@ pub fn format_of(f: Format, srgb: bool) -> wgpu::TextureFormat {
 /// ignore sRGB the way UE does for grayscale (`PF_G8` stays linear).
 pub fn upload(gpu: &Gpu, t: &Texture, skip_mips: usize) -> wgpu::Texture {
     let srgb = t.srgb() && !matches!(t.format, Format::Bc5 | Format::G8 | Format::FloatRgba);
-    let format = format_of(t.format, srgb);
+    // Without BC support (phones) the blocks are decoded here to RGBA8, which takes
+    // four to eight times the memory, so large textures drop their top level.
+    let decode = !gpu.bc && matches!(t.format, Format::Dxt1 | Format::Dxt5 | Format::Bc5);
+    let format = match (decode, srgb) {
+        (true, false) => wgpu::TextureFormat::Rgba8Unorm,
+        (true, true) => wgpu::TextureFormat::Rgba8UnormSrgb,
+        (false, _) => format_of(t.format, srgb),
+    };
     let layers = if t.cube { 6 } else { 1 };
-    let skip = skip_mips.min(t.mips.len() - 1);
+    let big = decode && t.mips.len() > 1 && t.mips[0].width.max(t.mips[0].height) > 1024;
+    let skip = (skip_mips + usize::from(big)).min(t.mips.len() - 1);
     let mips = &t.mips[skip..];
     let (w, h) = (mips[0].width, mips[0].height);
     let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -266,6 +276,36 @@ pub fn upload(gpu: &Gpu, t: &Texture, skip_mips: usize) -> wgpu::Texture {
     });
     let (bw, bb) = t.format.block();
     for (level, m) in mips.iter().enumerate() {
+        if decode {
+            let face = (m.width.div_ceil(bw) * bb * m.height.div_ceil(bw)) as usize;
+            // Levels below a block are stored at 4x4; the texture's level is smaller.
+            let (lw, lh) = ((w >> level).max(1), (h >> level).max(1));
+            for l in 0..layers as usize {
+                let full = bcn::decode(t.format, m.width, m.height, &m.data[face * l..face * (l + 1)]);
+                let rgba: Vec<u8> = full
+                    .chunks_exact(m.width as usize * 4)
+                    .take(lh as usize)
+                    .flat_map(|row| &row[..lw as usize * 4])
+                    .copied()
+                    .collect();
+                gpu.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &tex,
+                        mip_level: level as u32,
+                        origin: wgpu::Origin3d { x: 0, y: 0, z: l as u32 },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &rgba,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(lw * 4),
+                        rows_per_image: Some(lh),
+                    },
+                    wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+                );
+            }
+            continue;
+        }
         // BC mips smaller than a block still occupy a whole block.
         let (pw, ph) = if bw > 1 {
             (

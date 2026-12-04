@@ -13,7 +13,9 @@ fn main() {
     let h: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(720);
     let pak = PakFile::open(Path::new("data/Lunar/Content/Paks/Lunar-WindowsNoEditor.pak")).unwrap();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let gpu = pollster::block_on(Gpu::new(&instance, None)).unwrap();
+    let mut gpu = pollster::block_on(Gpu::new(&instance, None)).unwrap();
+    // NO_BC=1: the path of GPUs without BC textures (decoded on the CPU).
+    gpu.bc &= std::env::var_os("NO_BC").is_none();
     let res = std::env::var("SHADOW_RES").ok().and_then(|s| s.parse().ok()).unwrap_or(4096);
     let mut demo = Demo::new(Assets::new(Box::new(pak)), gpu, (w, h), res).unwrap();
     demo.time = t;
