@@ -55,7 +55,7 @@ async function start() {
     return [Math.max(1, Math.round(width * resolution)), Math.max(1, Math.round(height * resolution))];
   }
   [canvas.width, canvas.height] = canvasSize();
-  const player = await WebPlayer.create(canvas, slug, content);
+  const player = guarded(await WebPlayer.create(canvas, slug, content));
   const pause = byId("pause");
   const restart = byId("restart");
   const sound = byId("sound");

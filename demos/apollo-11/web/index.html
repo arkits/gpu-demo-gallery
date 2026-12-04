@@ -4,6 +4,35 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- telemetry: copied in by scripts/telemetry.py from scripts/telemetry.html; edit there -->
 <script>
+  // Calls into the wasm player must not overlap. A call that stalls (Firefox
+  // compiling a pipeline) can let Firefox run clicks, sliders and visibility
+  // events inside it while it offers to stop the page; those re-entered the
+  // player, which wasm-bindgen refuses ("recursive use of an object") for good.
+  // Here a call made while another runs is skipped and returns that method's
+  // last result.
+  window.guarded = (player) => {
+    let busy = false;
+    const last = new Map();
+    return new Proxy(player, {
+      get(target, key) {
+        const value = target[key];
+        if (typeof value !== "function") return value;
+        return (...args) => {
+          if (busy) return last.get(key);
+          busy = true;
+          try {
+            const result = value.apply(target, args);
+            last.set(key, result);
+            return result;
+          } finally {
+            busy = false;
+          }
+        };
+      },
+    });
+  };
+</script>
+<script>
   // Sentry for errors, PostHog for page views and usage. Off for local builds,
   // automated checks (?time= or ?t= stills, WebDriver) and with ?notrack.
   window.telemetry = {
@@ -39,6 +68,7 @@
         [/no adapter|No suitable graphics adapter|WebGPU is not available|WebGPU enabled is required|getContext\(\) returned null/, "no-gpu"],
         [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Importing a module script failed|error loading dynamically imported module/, "network"],
         [/Failed to start the audio device/, "audio"],
+        [/out of memory|allocation too large|Array buffer allocation failed/i, "memory"],
       ].find(([re]) => re.test(text))?.[1];
       if (cause) Object.assign(event, { level: "warning", fingerprint: ["environment", cause, telemetry.demo] });
       return ++sentryEvents <= 25 ? event : null;
@@ -167,7 +197,7 @@
     await new Promise((r) => setTimeout(r, 30));
     try {
       [canvas.width, canvas.height] = size();
-      player = await WebPlayer.create(canvas, files, Number(query.get("shadow")) || 0);
+      player = guarded(await WebPlayer.create(canvas, files, Number(query.get("shadow")) || 0));
     } catch (e) {
       console.error(e);
       $("play").disabled = false;
@@ -253,7 +283,8 @@
     const worker = async () => {
       while (next < count) {
         const n = next++;
-        const part = await download(n);
+        // A dropped request is common on slow connections: ask again, twice.
+        const part = (await download(n)) ?? (await download(n)) ?? (await download(n));
         if (!part) throw new Error(`part ${n + 1} is missing`);
         bytes += part.length;
         files.append(part);
@@ -271,7 +302,10 @@
   } catch (e) {
     console.error(e);
     files = null;
-    status(`Download failed: ${e.message ?? e}`, true);
+    // The demo's files take about 1.2 GB of the page's memory once unpacked;
+    // the browser refuses that on machines short of memory.
+    const memory = /out of memory|allocation too large|allocation failed/i.test(e.message ?? e);
+    status(memory ? "Not enough memory: this demo needs about 1.5 GB for itself. Close other tabs or programs and reload." : `Download failed: ${e.message ?? e}`, true);
   }
   $("progress").hidden = true;
 </script>

@@ -423,7 +423,7 @@ async function main() {
     resize();
     $('progress').textContent = 'Compiling the ray tracing programs…';
     await new Promise((r) => setTimeout(r, 30));
-    player = await WebPlayer.create(canvas, base);
+    player = guarded(await WebPlayer.create(canvas, base));
     catalog = JSON.parse(player.catalog());
     const first = Math.max(0, catalog.scenes.findIndex((s) => s.name === 'Default'));
     const missing = player.missing('scene', first);

@@ -51,7 +51,7 @@ async function boot() {
     init(), content("scene.bin"), content("norm.bin"), content("disp.bin"),
   ]);
   status.textContent = "Building the city…";
-  const player = await WebPlayer.create(canvas, scene, normals, displacement);
+  const player = guarded(await WebPlayer.create(canvas, scene, normals, displacement));
   const handled = new Set(["f1", "f2", "f3", "0", "1", "2", "3", "6", "7", "9",
     "h", "j", "p", "w", "a", "s", "d", "x", "c", " ", "shift",
     "arrowup", "arrowdown", "arrowleft", "arrowright"]);

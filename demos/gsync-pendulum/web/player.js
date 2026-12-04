@@ -125,7 +125,7 @@ try {
   if (!navigator.gpu) throw new Error('This demo requires a browser with WebGPU enabled.');
   const [, meshes, textures] = await Promise.all([init(), asset('meshes'), asset('textures')]);
   resize();
-  player = await WebPlayer.create(canvas, meshes, textures);
+  player = guarded(await WebPlayer.create(canvas, meshes, textures));
   new ResizeObserver(resize).observe(canvas);
   resize();
   controls.inert = false;
