@@ -24,6 +24,9 @@ pub struct Overlay {
     sampler: wgpu::Sampler,
     white: wgpu::BindGroup,
     logos: Vec<Logo>,
+    /// The quads of the last frame, reused: wgpu does not free a dropped buffer on
+    /// the web, and one made every frame ran iPhones and Android phones out of memory.
+    vertices: std::cell::RefCell<Option<wgpu::Buffer>>,
 }
 
 /// Uncompressed 32-bit TGA, as `Logo2.tga` is stored.
@@ -109,6 +112,7 @@ impl Overlay {
             sampler,
             white,
             logos: Vec::new(),
+            vertices: Default::default(),
         }
     }
 
@@ -162,6 +166,26 @@ impl Overlay {
     }
 
     /// `brightness` 1 leaves the frame untouched, 0 is black.
+    /// The vertex buffer holding `data`, grown when it is too small. Drawn once per
+    /// submit, so writing over last frame's quads is safe.
+    fn vertex_buffer(&self, gpu: &Gpu, data: &[u8]) -> wgpu::Buffer {
+        let mut slot = self.vertices.borrow_mut();
+        if slot.as_ref().is_none_or(|b| b.size() < data.len() as u64) {
+            if let Some(old) = slot.take() {
+                old.destroy();
+            }
+            *slot = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("overlay"),
+                size: (data.len() as u64).next_power_of_two().max(1024),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let buffer = slot.clone().unwrap();
+        gpu.queue.write_buffer(&buffer, 0, data);
+        buffer
+    }
+
     pub fn draw(
         &self,
         gpu: &Gpu,
@@ -201,13 +225,7 @@ impl Overlay {
             return;
         }
         let vertices: Vec<[f32; 8]> = quads.iter().flat_map(|q| q.1).collect();
-        let buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("overlay"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
+        let buffer = self.vertex_buffer(gpu, bytemuck::cast_slice(&vertices));
         let mut pass = targets.begin_overlay(enc);
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, buffer.slice(..));

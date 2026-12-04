@@ -188,6 +188,9 @@ pub struct Scene {
     draw_group: wgpu::BindGroup,
     shadow_view: wgpu::TextureView,
     depth: Option<(u32, u32, wgpu::TextureView)>,
+    /// The menu quads, reused each frame: wgpu does not free a dropped buffer on the
+    /// web, and one made per frame filled a phone's memory.
+    ui_buffer: Option<wgpu::Buffer>,
     ui_pipeline: wgpu::RenderPipeline,
     ui_groups: HashMap<String, wgpu::BindGroup>,
     fill_pipeline: wgpu::RenderPipeline,
@@ -737,6 +740,7 @@ impl Scene {
             draw_group,
             shadow_view,
             depth: None,
+            ui_buffer: None,
             ui_pipeline,
             ui_groups,
             fill_pipeline,
@@ -911,13 +915,21 @@ impl Scene {
         }
         let depth = &self.depth.as_ref().expect("depth").2;
         let quads = self.ui_vertices(frame);
-        let ui_buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let vertices: Vec<_> = quads.iter().flat_map(|q| q.1).collect();
+        let bytes: &[u8] = bytemuck::cast_slice(&vertices);
+        if self.ui_buffer.as_ref().is_none_or(|b| b.size() < bytes.len() as u64) {
+            if let Some(old) = self.ui_buffer.take() {
+                old.destroy();
+            }
+            self.ui_buffer = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("menu"),
-                contents: bytemuck::cast_slice(&quads.iter().flat_map(|q| q.1).collect::<Vec<_>>()),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
+                size: (bytes.len() as u64).next_power_of_two().max(1024),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let ui_buffer = self.ui_buffer.clone().expect("menu buffer");
+        gpu.queue.write_buffer(&ui_buffer, 0, bytes);
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("screen_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
