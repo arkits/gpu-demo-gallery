@@ -24,15 +24,39 @@
     integrations: [Sentry.browserTracingIntegration(), Sentry.captureConsoleIntegration({ levels: ["error"] })],
     tracesSampleRate: 0.2,
     enableLogs: true,
-    beforeSend: (event) => (++sentryEvents <= 25 ? event : null),
+    beforeSend: (event) => {
+      const error = event.exception?.values?.[0];
+      const text = `${error?.type ?? ""}: ${error?.value ?? ""} ${event.message ?? ""}`;
+      // A browser extension's own failure, not the page's.
+      if (/runtime\.sendMessage|Extension context invalidated/.test(text)) return null;
+      // After a Rust panic every later call into the player fails the same way;
+      // the panic itself is the report worth having.
+      if (/panicked at |RuntimeError: unreachable/.test(text)) telemetry.panicked = true;
+      if (telemetry.panicked && /recursive use of an object|null pointer passed to rust/.test(text)) return null;
+      // The visitor's machine or connection, not a fault in a demo: kept, but as
+      // warnings grouped by cause so that real errors stand out.
+      const cause = [
+        [/no adapter|No suitable graphics adapter|WebGPU is not available|WebGPU enabled is required|getContext\(\) returned null/, "no-gpu"],
+        [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Importing a module script failed|error loading dynamically imported module/, "network"],
+        [/Failed to start the audio device/, "audio"],
+      ].find(([re]) => re.test(text))?.[1];
+      if (cause) Object.assign(event, { level: "warning", fingerprint: ["environment", cause, telemetry.demo] });
+      return ++sentryEvents <= 25 ? event : null;
+    },
     initialScope: { tags: { demo: telemetry.demo, webgpu: "gpu" in navigator } },
   });
 </script>
 <script type="importmap">{ "imports": { "posthog-js": "https://nazar.archit.xyz/static/module.js" } }</script>
 <script type="module" async>
-  if (telemetry.on) {
-    // async and loaded on its own, so the demo never waits for it.
-    const { default: posthog } = await import("posthog-js");
+  // async and loaded on its own, so the demo never waits for it. Content
+  // blockers often refuse the PostHog script; that is not an error of the page.
+  if (telemetry.on) (async () => {
+    let posthog;
+    try {
+      ({ default: posthog } = await import("posthog-js"));
+    } catch {
+      return;
+    }
     posthog.init("phc_yXnUejYijcWDr7KuwBVpFPWzSa8jGkv2nRAtAuXbgrHv", {
       api_host: "https://nazar.archit.xyz",
       defaults: "2026-05-30",
@@ -47,7 +71,7 @@
       posthog.register(gpu);
       window.Sentry?.setTags(gpu);
     }
-  }
+  })();
 </script>
 <!-- /telemetry -->
 <title>Dawn</title>
@@ -353,10 +377,13 @@
   }
 
   try {
-    await init();
+    // Phones often drop the first download of the player; try once more.
+    await init().catch(() => init());
   } catch (e) {
     console.error(e);
     status(`Could not load the player: ${e.message ?? e}`, true);
+    // Nothing below works without the player, so stop here.
+    await new Promise(() => {});
   }
   $("play").addEventListener("click", start);
   $("folder").addEventListener("change", (e) => take([...e.target.files]));
