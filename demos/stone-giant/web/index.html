@@ -66,7 +66,7 @@
       // warnings grouped by cause so that real errors stand out.
       const cause = [
         [/no adapter|No suitable graphics adapter|WebGPU is not available|WebGPU enabled is required|getContext\(\) returned null/, "no-gpu"],
-        [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Importing a module script failed|error loading dynamically imported module/, "network"],
+        [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Error in input stream|Importing a module script failed|error loading dynamically imported module/, "network"],
         [/Failed to start the audio device/, "audio"],
         [/out of memory|allocation too large|Array buffer allocation failed/i, "memory"],
       ].find(([re]) => re.test(text))?.[1];

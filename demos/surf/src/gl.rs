@@ -544,8 +544,17 @@ impl Gl {
         self.meshes.len() - 1
     }
 
+    /// Swaps a mesh's triangles. The buffer is written over while it has room: on the
+    /// web wgpu never frees a dropped buffer, and some demos replace a mesh every frame.
     pub fn replace_mesh(&mut self, gpu: &Gpu, id: MeshId, vertices: &[Vertex]) {
-        self.meshes[id] = mesh(gpu, vertices);
+        let bytes = mesh_bytes(vertices);
+        let (buffer, count) = &mut self.meshes[id];
+        if buffer.size() < bytes.len() as u64 {
+            buffer.destroy();
+            *buffer = mesh_buffer(gpu, (bytes.len() as u64).next_power_of_two());
+        }
+        gpu.queue.write_buffer(buffer, 0, bytes);
+        *count = vertices.len() as u32;
     }
 
     pub fn draw_mesh(&mut self, state: State, surface: &Surface, mesh: MeshId) {
@@ -957,17 +966,27 @@ impl Gl {
 }
 
 fn mesh(gpu: &Gpu, vertices: &[Vertex]) -> (wgpu::Buffer, u32) {
-    let buffer = gpu
-        .device
-        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mesh"),
-            contents: match vertices {
-                [] => &[0; 16],
-                v => bytemuck::cast_slice(v),
-            },
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+    let bytes = mesh_bytes(vertices);
+    let buffer = mesh_buffer(gpu, bytes.len() as u64);
+    gpu.queue.write_buffer(&buffer, 0, bytes);
     (buffer, vertices.len() as u32)
+}
+
+/// Not mapped at creation: Chrome refuses large mapped buffers on some GPUs.
+fn mesh_buffer(gpu: &Gpu, size: u64) -> wgpu::Buffer {
+    gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("mesh"),
+        size,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn mesh_bytes(vertices: &[Vertex]) -> &[u8] {
+    match vertices {
+        [] => &[0; 16],
+        v => bytemuck::cast_slice(v),
+    }
 }
 
 fn sampler(gpu: &Gpu, s: Sampling) -> wgpu::Sampler {
