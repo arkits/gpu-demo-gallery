@@ -60,13 +60,16 @@
       if (/runtime\.sendMessage|Extension context invalidated/.test(text)) return null;
       // After a Rust panic every later call into the player fails the same way;
       // the panic itself is the report worth having.
-      if (/panicked at |RuntimeError: unreachable/.test(text)) telemetry.panicked = true;
-      if (telemetry.panicked && /recursive use of an object|null pointer passed to rust/.test(text)) return null;
+      // Chrome says "unreachable", Firefox "unreachable executed", Safari
+      // "Unreachable code should not be executed".
+      // A trap with no panic before it is still reported.
+      if (telemetry.panicked && /recursive use of an object|null pointer passed to rust|RuntimeError: unreachable/i.test(text)) return null;
+      if (/panicked at |RuntimeError: unreachable/i.test(text)) telemetry.panicked = true;
       // The visitor's machine or connection, not a fault in a demo: kept, but as
       // warnings grouped by cause so that real errors stand out.
       const cause = [
         [/no adapter|No suitable graphics adapter|WebGPU is not available|WebGPU enabled is required|getContext\(\) returned null/, "no-gpu"],
-        [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Error in input stream|Importing a module script failed|error loading dynamically imported module/, "network"],
+        [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Error in input stream|AbortError: The operation was aborted|Importing a module script failed|error loading dynamically imported module/, "network"],
         [/Failed to start the audio device/, "audio"],
         [/out of memory|allocation too large|Array buffer allocation failed/i, "memory"],
       ].find(([re]) => re.test(text))?.[1];
@@ -229,8 +232,10 @@
       $("pause").setAttribute("aria-pressed", player.paused());
       player.paused() ? sound.context.suspend() : sound.context.resume();
     };
-    const full = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    const full = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
     $("pause").addEventListener("click", () => { pause(); canvas.focus(); });
+    // iPhones have no full screen for pages.
+    $("full").hidden = !document.fullscreenEnabled;
     $("full").addEventListener("click", () => { full(); canvas.focus(); });
     $("mute").addEventListener("click", () => { sound.mute(); canvas.focus(); });
     let hide;
@@ -271,7 +276,15 @@
     const r = await fetch(`./local/apollo-11-${n}.xz?v=${PACK}`).catch(() => null);
     // Some hosts answer unknown paths with a page: no such part.
     if (!r?.ok || r.headers.get("content-type")?.includes("text/html")) return null;
-    return new Uint8Array(await r.arrayBuffer());
+    // The body can fail too (Firefox: AbortError when the connection drops
+    // mid-part), and is retried like a failed request. Running out of memory
+    // is not retried: it would only fail again.
+    try {
+      return new Uint8Array(await r.arrayBuffer());
+    } catch (e) {
+      if (e instanceof RangeError) throw e;
+      return null;
+    }
   }
   try {
     const count = Number(await (await fetch(`./local/apollo-11.parts?v=${PACK}`).catch(() => null))?.text());

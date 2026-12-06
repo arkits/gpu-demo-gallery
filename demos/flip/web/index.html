@@ -60,13 +60,16 @@
       if (/runtime\.sendMessage|Extension context invalidated/.test(text)) return null;
       // After a Rust panic every later call into the player fails the same way;
       // the panic itself is the report worth having.
-      if (/panicked at |RuntimeError: unreachable/.test(text)) telemetry.panicked = true;
-      if (telemetry.panicked && /recursive use of an object|null pointer passed to rust/.test(text)) return null;
+      // Chrome says "unreachable", Firefox "unreachable executed", Safari
+      // "Unreachable code should not be executed".
+      // A trap with no panic before it is still reported.
+      if (telemetry.panicked && /recursive use of an object|null pointer passed to rust|RuntimeError: unreachable/i.test(text)) return null;
+      if (/panicked at |RuntimeError: unreachable/i.test(text)) telemetry.panicked = true;
       // The visitor's machine or connection, not a fault in a demo: kept, but as
       // warnings grouped by cause so that real errors stand out.
       const cause = [
         [/no adapter|No suitable graphics adapter|WebGPU is not available|WebGPU enabled is required|getContext\(\) returned null/, "no-gpu"],
-        [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Error in input stream|Importing a module script failed|error loading dynamically imported module/, "network"],
+        [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Error in input stream|AbortError: The operation was aborted|Importing a module script failed|error loading dynamically imported module/, "network"],
         [/Failed to start the audio device/, "audio"],
         [/out of memory|allocation too large|Array buffer allocation failed/i, "memory"],
       ].find(([re]) => re.test(text))?.[1];
@@ -227,7 +230,7 @@
 
     addEventListener("keydown", (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-      if (e.key === "Enter" && e.target.tagName !== "BUTTON") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+      if (e.key === "Enter" && e.target.tagName !== "BUTTON") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
       else if (e.key === " " && e.target.tagName === "BUTTON") return;
       else if (player.key(e.key, true)) ;
       else return;
