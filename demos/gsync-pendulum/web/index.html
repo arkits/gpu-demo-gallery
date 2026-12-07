@@ -10,21 +10,27 @@
   // events inside it while it offers to stop the page; those re-entered the
   // player, which wasm-bindgen refuses ("recursive use of an object") for good.
   // Here a call made while another runs is skipped and returns that method's
-  // last result.
+  // last result. A trap, or a browser error (RangeError, TypeError, DOMException)
+  // thrown through wasm, leaves the player borrowed for good: that error is
+  // rethrown and later calls are skipped instead of each failing again. A plain
+  // Error or string is a Rust Err returned on purpose and leaves it usable.
   window.guarded = (player) => {
-    let busy = false;
+    let busy = false, broken = false;
     const last = new Map();
     return new Proxy(player, {
       get(target, key) {
         const value = target[key];
         if (typeof value !== "function") return value;
         return (...args) => {
-          if (busy) return last.get(key);
+          if (busy || broken) return last.get(key);
           busy = true;
           try {
             const result = value.apply(target, args);
             last.set(key, result);
             return result;
+          } catch (e) {
+            broken = (typeof e === "object" && e?.constructor !== Error) || /recursive use of an object/.test(e?.message);
+            throw e;
           } finally {
             busy = false;
           }

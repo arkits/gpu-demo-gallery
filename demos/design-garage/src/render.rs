@@ -95,8 +95,8 @@ pub struct Tracer {
     ping: usize,
     pub out_format: wgpu::TextureFormat,
     dummy: wgpu::Texture,
-    /// Uniform buffers made for one frame's passes, destroyed by `submitted`.
-    spent: std::cell::RefCell<Vec<wgpu::Buffer>>,
+    /// One uniform buffer per post pass, reused every frame (see `uniform`).
+    uniforms: std::cell::RefCell<(Vec<wgpu::Buffer>, usize)>,
 }
 
 fn storage(device: &wgpu::Device, label: &str, data: &[u8]) -> wgpu::Buffer {
@@ -314,17 +314,35 @@ impl Tracer {
             ping: 0,
             out_format,
             dummy,
-            spent: Default::default(),
+            uniforms: Default::default(),
         })
     }
 
-    /// Call after each submit. On the web wgpu does not free a dropped buffer; the
-    /// browser keeps it until garbage collection, and the uniform buffers made for
-    /// every pass of every frame ran phones out of memory (createBuffer failed).
+    /// Call after each submit: the next frame reuses the same uniform buffers.
     pub fn submitted(&self) {
-        for b in self.spent.borrow_mut().drain(..) {
-            b.destroy();
+        self.uniforms.borrow_mut().1 = 0;
+    }
+
+    /// The next free uniform buffer of this frame, holding `p`. Buffers are made once
+    /// and rewritten with `write_buffer`; a new mapped-at-creation buffer per pass
+    /// failed on iOS Safari ("Length out of range of buffer" from getMappedRange), and
+    /// on the web wgpu never frees a dropped buffer. Writes land before the submit
+    /// that follows, so each pass of a frame needs its own buffer.
+    fn uniform(&self, p: &PostParams) -> wgpu::Buffer {
+        let mut u = self.uniforms.borrow_mut();
+        let (pool, next) = &mut *u;
+        if *next == pool.len() {
+            pool.push(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("post"),
+                size: std::mem::size_of::<PostParams>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
         }
+        let buf = pool[*next].clone();
+        *next += 1;
+        self.queue.write_buffer(&buf, 0, bytemuck::bytes_of(p));
+        buf
     }
 
     /// Upload environment + vehicle as one structure (root -> [environment, vehicle]), writing
@@ -538,15 +556,7 @@ impl Tracer {
         b: &wgpu::Texture,
         view: &wgpu::TextureView,
     ) {
-        // Each pass gets its own uniform buffer slot by writing before encoding a new buffer.
-        let ubuf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("post"),
-                contents: bytemuck::bytes_of(p),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-        self.spent.borrow_mut().push(ubuf.clone());
+        let ubuf = self.uniform(p);
         let sampler = self
             .device
             .create_sampler(&wgpu::SamplerDescriptor::default());
@@ -762,14 +772,7 @@ impl Tracer {
                 multiview_mask: None,
                 cache: None,
             });
-        let ubuf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("post"),
-                contents: bytemuck::bytes_of(p),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-        self.spent.borrow_mut().push(ubuf.clone());
+        let ubuf = self.uniform(p);
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &layout,
