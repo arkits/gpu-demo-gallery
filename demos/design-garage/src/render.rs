@@ -97,6 +97,17 @@ pub struct Tracer {
     dummy: wgpu::Texture,
     /// One uniform buffer per post pass, reused every frame (see `uniform`).
     uniforms: std::cell::RefCell<(Vec<wgpu::Buffer>, usize)>,
+    /// Point sampler of the post passes.
+    nearest: wgpu::Sampler,
+    /// FXAA layout and pipeline, built on first use.
+    fxaa: std::cell::OnceCell<(wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
+    /// Post bind groups by (FXAA?, uniform slot, texture a, texture b). Safari frees
+    /// WebGPU objects only on garbage collection, and a new bind group per pass per frame
+    /// ran it out ("createBindGroup: Unable to make bind group" on iPad after ~17 s).
+    /// Cleared whenever the deposit buffer or a target texture is replaced.
+    groups: std::cell::RefCell<
+        std::collections::HashMap<(bool, usize, wgpu::Texture, wgpu::Texture), wgpu::BindGroup>,
+    >,
 }
 
 fn storage(device: &wgpu::Device, label: &str, data: &[u8]) -> wgpu::Buffer {
@@ -284,6 +295,7 @@ impl Tracer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let accum = [target(&device, 1, 1, ACCUM), target(&device, 1, 1, ACCUM)];
         let blur = target(&device, 1, 1, ACCUM);
         let ldr = target(&device, 1, 1, LDR);
@@ -315,6 +327,9 @@ impl Tracer {
             out_format,
             dummy,
             uniforms: Default::default(),
+            nearest,
+            fxaa: Default::default(),
+            groups: Default::default(),
         })
     }
 
@@ -328,7 +343,7 @@ impl Tracer {
     /// failed on iOS Safari ("Length out of range of buffer" from getMappedRange), and
     /// on the web wgpu never frees a dropped buffer. Writes land before the submit
     /// that follows, so each pass of a frame needs its own buffer.
-    fn uniform(&self, p: &PostParams) -> wgpu::Buffer {
+    fn uniform(&self, p: &PostParams) -> (usize, wgpu::Buffer) {
         let mut u = self.uniforms.borrow_mut();
         let (pool, next) = &mut *u;
         if *next == pool.len() {
@@ -339,10 +354,11 @@ impl Tracer {
                 mapped_at_creation: false,
             }));
         }
-        let buf = pool[*next].clone();
+        let slot = *next;
+        let buf = pool[slot].clone();
         *next += 1;
         self.queue.write_buffer(&buf, 0, bytemuck::bytes_of(p));
-        buf
+        (slot, buf)
     }
 
     /// Upload environment + vehicle as one structure (root -> [environment, vehicle]), writing
@@ -463,11 +479,13 @@ impl Tracer {
         ];
         self.blur = target(&self.device, w, h, ACCUM);
         self.group = None;
+        self.groups.borrow_mut().clear();
     }
 
     fn ensure_ldr(&mut self, w: u32, h: u32) {
         if self.ldr.width() != w || self.ldr.height() != h {
             self.ldr = target(&self.device, w, h, LDR);
+            self.groups.borrow_mut().clear();
         }
     }
 
@@ -556,40 +574,42 @@ impl Tracer {
         b: &wgpu::Texture,
         view: &wgpu::TextureView,
     ) {
-        let ubuf = self.uniform(p);
-        let sampler = self
-            .device
-            .create_sampler(&wgpu::SamplerDescriptor::default());
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.post_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: ubuf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self.deposit.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(
-                        &a.create_view(&Default::default()),
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(
-                        &b.create_view(&Default::default()),
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
+        let (slot, ubuf) = self.uniform(p);
+        let mut groups = self.groups.borrow_mut();
+        let group = groups
+            .entry((false, slot, a.clone(), b.clone()))
+            .or_insert_with(|| {
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &self.post_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: ubuf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: self.deposit.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(
+                                &a.create_view(&Default::default()),
+                            ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(
+                                &b.create_view(&Default::default()),
+                            ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::Sampler(&self.nearest),
+                        },
+                    ],
+                })
+            });
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -607,7 +627,7 @@ impl Tracer {
             multiview_mask: None,
         });
         pass.set_pipeline(pipe);
-        pass.set_bind_group(0, &group, &[]);
+        pass.set_bind_group(0, &*group, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -682,127 +702,135 @@ impl Tracer {
 
     fn fxaa_pass(&self, enc: &mut wgpu::CommandEncoder, p: &PostParams, out: &wgpu::TextureView) {
         // FXAA needs GL_LINEAR on the RGBA8 image: filterable layout.
-        let layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("fxaa"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
+        let (layout, pipe) = self.fxaa.get_or_init(|| {
+            let layout = self
+                .device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("fxaa"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
                         },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
                         },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
                         },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 3,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 3,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
                         },
-                        count: None,
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 4,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                    ],
+                });
+            let _ = &self.p_fxaa_out;
+            let post = self
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("post"),
+                    source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/post.wgsl").into()),
+                });
+            let ppl = self
+                .device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: None,
+                    bind_group_layouts: &[Some(&layout)],
+                    immediate_size: 0,
+                });
+            let pipe = self
+                .device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("fxaa"),
+                    layout: Some(&ppl),
+                    vertex: wgpu::VertexState {
+                        module: &post,
+                        entry_point: Some("vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
                     },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 4,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-        let _ = &self.p_fxaa_out;
-        let post = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("post"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/post.wgsl").into()),
-            });
-        let ppl = self
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: None,
-                bind_group_layouts: &[Some(&layout)],
-                immediate_size: 0,
-            });
-        let pipe = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("fxaa"),
-                layout: Some(&ppl),
-                vertex: wgpu::VertexState {
-                    module: &post,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &post,
-                    entry_point: Some("fxaa"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(self.out_format.into())],
-                }),
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-        let ubuf = self.uniform(p);
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: ubuf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self.deposit.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(
-                        &self.ldr.create_view(&Default::default()),
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(
-                        &self.dummy.create_view(&Default::default()),
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
+                    fragment: Some(wgpu::FragmentState {
+                        module: &post,
+                        entry_point: Some("fxaa"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(self.out_format.into())],
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
+            (layout, pipe)
         });
+        let (slot, ubuf) = self.uniform(p);
+        let mut groups = self.groups.borrow_mut();
+        let group = groups
+            .entry((true, slot, self.ldr.clone(), self.dummy.clone()))
+            .or_insert_with(|| {
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: ubuf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: self.deposit.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(
+                                &self.ldr.create_view(&Default::default()),
+                            ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(
+                                &self.dummy.create_view(&Default::default()),
+                            ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                })
+            });
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -819,8 +847,8 @@ impl Tracer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&pipe);
-        pass.set_bind_group(0, &group, &[]);
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, &*group, &[]);
         pass.draw(0..3, 0..1);
     }
 }

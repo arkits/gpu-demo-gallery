@@ -1,5 +1,35 @@
 <!-- telemetry: copied in by scripts/telemetry.py from scripts/telemetry.html; edit there -->
 <script>
+  // Safari (and every iOS browser, all WebKit) can hand back a short or empty
+  // ArrayBuffer from getMappedRange on a buffer made with mappedAtCreation.
+  // wgpu's create_buffer_init then throws "RangeError: Length out of range of
+  // buffer" while a demo loads. On WebKit such a buffer is made unmapped instead.
+  // Its "mapped range" is plain memory, written with queue.writeBuffer on
+  // unmap(). Buffers the page maps itself (MAP_READ/MAP_WRITE) are left alone.
+  // ?mapshim turns this on in other browsers too, for testing.
+  if (window.GPUDevice && (/AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\/|Edg\//.test(navigator.userAgent) || /[?&]mapshim(=|&|$)/.test(location.search))) {
+    const createBuffer = GPUDevice.prototype.createBuffer;
+    GPUDevice.prototype.createBuffer = function (desc) {
+      if (!desc?.mappedAtCreation || desc.usage & (GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE)) return createBuffer.call(this, desc);
+      const buffer = createBuffer.call(this, { ...desc, mappedAtCreation: false, usage: desc.usage | GPUBufferUsage.COPY_DST });
+      const queue = this.queue;
+      let ranges = [];
+      buffer.getMappedRange = (offset = 0, size) => {
+        const range = new ArrayBuffer(size ?? Math.max(0, desc.size - offset));
+        ranges.push([offset, range]);
+        return range;
+      };
+      buffer.unmap = () => {
+        for (const [offset, range] of ranges ?? []) if (range.byteLength) queue.writeBuffer(buffer, offset, range);
+        ranges = null;
+        delete buffer.getMappedRange;
+        delete buffer.unmap;
+      };
+      return buffer;
+    };
+  }
+</script>
+<script>
   // Calls into the wasm player must not overlap. A call that stalls (Firefox
   // compiling a pipeline) can let Firefox run clicks, sliders and visibility
   // events inside it while it offers to stop the page; those re-entered the

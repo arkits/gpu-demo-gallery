@@ -221,6 +221,12 @@ pub struct Gui {
     bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     font: Option<GTex>,
+    /// Bind group per texture name ("" for the font), made once. A new one per batch
+    /// per frame piled up on Safari, which frees WebGPU objects only on GC.
+    groups: HashMap<String, wgpu::BindGroup>,
+    /// Vertex buffer reused every frame, replaced (and destroyed) when too small. On the
+    /// web wgpu never frees a dropped buffer, and a new mapped one per frame failed on iOS.
+    vb: Option<wgpu::Buffer>,
 }
 
 const SHADER: &str = r#"
@@ -400,6 +406,8 @@ impl Gui {
             bgl,
             sampler,
             font,
+            groups: HashMap::new(),
+            vb: None,
         }
     }
 
@@ -588,29 +596,33 @@ impl Gui {
         let mut verts: Vec<Vert> = Vec::new();
         let mut ranges = Vec::new();
         for (tex, vs) in &batches {
-            let view = if tex.is_empty() {
-                self.font.as_ref().map(|t| &t.view)
-            } else {
-                self.textures
-                    .get(tex)
-                    .and_then(|t| t.as_ref())
-                    .map(|t| &t.view)
-            };
-            let Some(view) = view else { continue };
-            groups.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &self.bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            }));
+            if !self.groups.contains_key(tex) {
+                let view = if tex.is_empty() {
+                    self.font.as_ref().map(|t| &t.view)
+                } else {
+                    self.textures
+                        .get(tex)
+                        .and_then(|t| t.as_ref())
+                        .map(|t| &t.view)
+                };
+                let Some(view) = view else { continue };
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("gui"),
+                    layout: &self.bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                });
+                self.groups.insert(tex.clone(), group);
+            }
+            groups.push(tex.as_str());
             let start = verts.len() as u32;
             verts.extend_from_slice(vs);
             ranges.push(start..verts.len() as u32);
@@ -618,14 +630,24 @@ impl Gui {
         if verts.is_empty() {
             return;
         }
-        let vb = wgpu::util::DeviceExt::create_buffer_init(
-            device,
-            &wgpu::util::BufferInitDescriptor {
+        let bytes: &[u8] = bytemuck::cast_slice(&verts);
+        if self
+            .vb
+            .as_ref()
+            .is_none_or(|b| b.size() < bytes.len() as u64)
+        {
+            if let Some(old) = self.vb.take() {
+                old.destroy();
+            }
+            self.vb = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("gui"),
-                contents: bytemuck::cast_slice(&verts),
-                usage: wgpu::BufferUsages::VERTEX,
-            },
-        );
+                size: (bytes.len() as u64).next_power_of_two().max(4096),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let vb = self.vb.as_ref().unwrap();
+        queue.write_buffer(vb, 0, bytes);
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("gui"),
@@ -644,9 +666,9 @@ impl Gui {
                 multiview_mask: None,
             });
             rp.set_pipeline(&self.pipeline);
-            rp.set_vertex_buffer(0, vb.slice(..));
+            rp.set_vertex_buffer(0, vb.slice(..bytes.len() as u64));
             for (g, r) in groups.iter().zip(ranges) {
-                rp.set_bind_group(0, g, &[]);
+                rp.set_bind_group(0, &self.groups[*g], &[]);
                 rp.draw(r, 0..1);
             }
         }
