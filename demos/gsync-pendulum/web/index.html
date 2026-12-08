@@ -101,7 +101,7 @@
         [/out of memory|allocation too large|Array buffer allocation failed/i, "memory"],
       ].find(([re]) => re.test(text))?.[1]
         // A trap in the wasm allocator is memory running out.
-        ?? (/RuntimeError: unreachable/i.test(text) && frames.some((f) => /__wbindgen_malloc|dlmalloc/.test(f.function ?? "")) ? "memory" : undefined)
+        ?? (/RuntimeError: unreachable/i.test(text) && frames.some((f) => /__wbindgen_malloc|dlmalloc|alloc_error/.test(f.function ?? "")) ? "memory" : undefined)
         ?? (telemetry.ownFiles ? "own-files" : undefined);
       if (cause) Object.assign(event, { level: "warning", fingerprint: ["environment", cause, telemetry.demo] });
       return ++sentryEvents <= 25 ? event : null;
