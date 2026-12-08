@@ -10,6 +10,9 @@ pub struct Gpu {
     pub bc: bool,
     /// set by `Gpu::new`
     pub adapter: Option<wgpu::Adapter>,
+    /// Buffers of one frame's commands, by usage and size, and how many of
+    /// each the frame has taken (`frame_buffer`).
+    frame_pool: std::cell::RefCell<std::collections::HashMap<(u32, u64), (Vec<wgpu::Buffer>, usize)>>,
 }
 
 /// Checks: the GPU time of each pass of a frame, where the adapter has
@@ -184,12 +187,13 @@ impl Gpu {
             queue,
             bc: want.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
             adapter: Some(adapter),
+            frame_pool: Default::default(),
         })
     }
 
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Gpu {
         let bc = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
-        Gpu { device, queue, bc, adapter: None }
+        Gpu { device, queue, bc, adapter: None, frame_pool: Default::default() }
     }
 
     /// Features the renderer uses when the adapter has them.
@@ -214,6 +218,46 @@ impl Gpu {
                 contents: &d,
                 usage,
             })
+    }
+
+    /// A buffer for the current frame's commands only, written with
+    /// `write_buffer` into one kept from earlier frames. wgpu 30 on the web
+    /// frees nothing when a buffer is dropped, so the hundred a frame made
+    /// with `buffer` piled up until Chrome refused `mappedAtCreation`
+    /// ("size (576) is too large for the implementation") and iOS Safari
+    /// mapped short ranges ("Length out of range of buffer"). Valid until
+    /// `next_frame`.
+    pub fn frame_buffer(&self, label: &str, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+        let mut d = data.to_vec();
+        while d.len() % 4 != 0 || d.is_empty() {
+            d.push(0);
+        }
+        let usage = usage | wgpu::BufferUsages::COPY_DST;
+        let size = d.len() as u64;
+        let mut pool = self.frame_pool.borrow_mut();
+        let (bufs, used) = pool.entry((usage.bits(), size)).or_default();
+        if *used == bufs.len() {
+            bufs.push(self.device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false }));
+        }
+        let b = bufs[*used].clone();
+        *used += 1;
+        self.queue.write_buffer(&b, 0, &d);
+        b
+    }
+
+    /// `uniform` for the current frame only (`frame_buffer`).
+    pub fn frame_uniform(&self, label: &str, data: &[u8]) -> wgpu::Buffer {
+        let mut d = data.to_vec();
+        d.resize(d.len().div_ceil(16).max(1) * 16, 0);
+        self.frame_buffer(label, &d, wgpu::BufferUsages::UNIFORM)
+    }
+
+    /// Starts a frame: the last frame's commands were submitted, so its
+    /// `frame_buffer`s can be written again.
+    pub fn next_frame(&self) {
+        for (_, used) in self.frame_pool.borrow_mut().values_mut() {
+            *used = 0;
+        }
     }
 
     pub fn uniform(&self, label: &str, data: &[u8]) -> wgpu::Buffer {

@@ -218,7 +218,7 @@ impl MotionBlur {
     #[allow(clippy::too_many_arguments)]
     fn draw_mrt(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, dummies: &Dummies, bl: &Bloom, prog: &GlobalProgram, inp: Inputs, outs: &[&Target], src: [f32; 4], tex: (f32, f32), missing: &mut Vec<String>) {
         let (ow, oh) = (outs[0].w as f32, outs[0].h as f32);
-        let rect_ub = gpu.uniform("DrawRectangle", &super::global::draw_rect_params(0.0, 0.0, ow, oh, src[0], src[1], src[2], src[3], (ow, oh), tex));
+        let rect_ub = gpu.frame_uniform("DrawRectangle", &super::global::draw_rect_params(0.0, 0.0, ow, oh, src[0], src[1], src[2], src[3], (ow, oh), tex));
         let inp = inp.ub("FDrawRectangleParameters", &rect_ub);
         let groups = prog.bind(gpu, dummies, &inp, missing);
         let key = PipeKey {

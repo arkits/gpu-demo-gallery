@@ -45,6 +45,11 @@
     demo: "flip",
     on: !/^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(location.hostname) && !navigator.webdriver && !/[?&](time|t|notrack)(=|&|$)/.test(location.search),
   };
+  // Pages that take the original demo's files from the visitor: what fails
+  // after they chose some may be their files, not the page.
+  for (const type of ["change", "drop"]) addEventListener(type, (e) => {
+    if (type === "drop" || e.target?.type === "file") telemetry.ownFiles = true;
+  }, true);
 </script>
 <script src="https://browser.sentry-cdn.com/11.22.0/bundle.tracing.logs.metrics.min.js" integrity="sha384-A6zIaEIOLk536QmMSpagNYOodKjGLUZqbEifqYTuKsxtHdj8vp2gJxI6MCsKfnZ0" crossorigin="anonymous"></script>
 <script src="https://browser.sentry-cdn.com/11.22.0/captureconsole.min.js" integrity="sha384-PzDsUhsu6oZCnX0cnn+Y9NdTBm5yY9TIqchkXBG/QOnVd6hlXzZf45T0jqLvnjPL" crossorigin="anonymous"></script>
@@ -63,7 +68,20 @@
       const error = event.exception?.values?.[0];
       const text = `${error?.type ?? ""}: ${error?.value ?? ""} ${event.message ?? ""}`;
       // A browser extension's own failure, not the page's.
-      if (/runtime\.sendMessage|Extension context invalidated/.test(text)) return null;
+      if (/runtime\.sendMessage|Extension context invalidated|Object captured as promise rejection with keys: code, message/.test(text)) return null;
+      const frames = event.exception?.values?.flatMap((v) => v.stacktrace?.frames ?? []) ?? [];
+      // A userscript or extension that logged its own error.
+      if (frames.some((f) => /^(chrome|moz|safari(-web)?)-extension:|\.user(\.js)?$/i.test(f.filename ?? ""))) return null;
+      // Scripts the browser put into the page (Chrome and the Google app on iOS
+      // translate pages with minified code): their frames carry the page's own
+      // address but name functions no script of the page has ("Error: Na",
+      // recursion in "Ak"/"Ck").
+      const page = location.href.split(/[?#]/)[0];
+      const named = frames.filter((f) => f.function && f.function !== "?").map((f) => f.function.split(".").pop());
+      if (frames.length && frames.every((f) => (f.filename ?? "").split(/[?#]/)[0] === page) && named.length) {
+        const own = [...document.querySelectorAll("script:not([src])")].map((s) => s.textContent).join("\n");
+        if (!named.some((n) => n.includes("<") || new RegExp(`\\b${n.replace(/[^\w$]/g, "")}\\b`).test(own))) return null;
+      }
       // After a Rust panic every later call into the player fails the same way;
       // the panic itself is the report worth having.
       // Chrome says "unreachable", Firefox "unreachable executed", Safari
@@ -74,11 +92,16 @@
       // The visitor's machine or connection, not a fault in a demo: kept, but as
       // warnings grouped by cause so that real errors stand out.
       const cause = [
-        [/no adapter|No suitable graphics adapter|WebGPU is not available|WebGPU enabled is required|getContext\(\) returned null/, "no-gpu"],
+        [/no adapter|No suitable graphics adapter|WebGPU is not available|WebGPU enabled is required|has no WebGPU|getContext\(\) returned null/, "no-gpu"],
         [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Error in input stream|AbortError: The operation was aborted|Importing a module script failed|error loading dynamically imported module/, "network"],
         [/Failed to start the audio device/, "audio"],
+        // An old phone's WebGL driver that fails to compile a shader and says no more.
+        [/Internal error in ShaderStages\([A-Z |]+\) shader: *\n/, "gpu-driver"],
         [/out of memory|allocation too large|Array buffer allocation failed/i, "memory"],
-      ].find(([re]) => re.test(text))?.[1];
+      ].find(([re]) => re.test(text))?.[1]
+        // A trap in the wasm allocator is memory running out.
+        ?? (/RuntimeError: unreachable/i.test(text) && frames.some((f) => /__wbindgen_malloc|dlmalloc/.test(f.function ?? "")) ? "memory" : undefined)
+        ?? (telemetry.ownFiles ? "own-files" : undefined);
       if (cause) Object.assign(event, { level: "warning", fingerprint: ["environment", cause, telemetry.demo] });
       return ++sentryEvents <= 25 ? event : null;
     },

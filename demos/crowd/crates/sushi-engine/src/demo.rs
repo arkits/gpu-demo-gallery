@@ -863,26 +863,33 @@ impl Demo {
         }
     }
 
+    /// A buffer holding `data`. A slot freed at the start of this frame (last
+    /// frame's particles) is written over when its buffer is big enough: making
+    /// hundreds of MB a second of new mapped buffers, even destroyed after use,
+    /// left Safari short ranges ("Length out of range of buffer").
     fn buffer(&mut self, gpu: &Gpu, data: &[u8], usage: wgpu::BufferUsages) -> usize {
-        use wgpu::util::DeviceExt;
         let mut data = data.to_vec();
         data.resize(data.len().next_multiple_of(4).max(4), 0);
-        let buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: None,
-                contents: &data,
-                usage,
-            });
-        if let Some(id) = self.free_buffers.pop() {
-            let old = std::mem::replace(&mut self.buffers[id], buffer);
-            self.retired.push(old);
+        let size = data.len() as u64;
+        let usage = usage | wgpu::BufferUsages::COPY_DST;
+        let made = |size: u64| {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false })
+        };
+        let id = if let Some(id) = self.free_buffers.pop() {
             self.index_formats.remove(&id);
+            let old = &self.buffers[id];
+            if old.size() < size || !old.usage().contains(usage) {
+                // Room to grow, so the slot is seldom made again.
+                let old = std::mem::replace(&mut self.buffers[id], made(size.next_power_of_two()));
+                self.retired.push(old);
+            }
             id
         } else {
-            self.buffers.push(buffer);
+            self.buffers.push(made(size));
             self.buffers.len() - 1
-        }
+        };
+        gpu.queue.write_buffer(&self.buffers[id], 0, &data);
+        id
     }
 
     /// With `EnableWireframeOverlay`, the edges of a draw in the override shader's
@@ -1745,7 +1752,9 @@ impl Demo {
         let own = self.camera(chapter, time);
         let used = camera.map_or(own, |f| f(&own));
         self.arena.clear();
-        self.free_buffers.append(&mut self.transient);
+        // Popped in the order they were taken last frame, so each slot gets the same
+        // particles' data again and is rarely too small for it.
+        self.free_buffers.extend(self.transient.drain(..).rev());
         let drawing = Drawing::new(self, chapter, used, camera.is_some());
         let drawing = self.call(gpu, chapter, Some(drawing));
         let Some(d) = drawing else { return Vec::new() };

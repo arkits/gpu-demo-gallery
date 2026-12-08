@@ -210,11 +210,11 @@ pub fn directional_light(
     missing: &mut Vec<String>,
 ) {
     let (w, h) = (t.width as f32, t.height as f32);
-    let rect_ub = gpu.uniform(
+    let rect_ub = gpu.frame_uniform(
         "DrawRectangle",
         &global::draw_rect_params(0.0, 0.0, w, h, 0.0, 0.0, w, h, (w, h), (w, h)),
     );
-    let light_ub = gpu.uniform("DeferredLight", &deferred_light_uniforms(light));
+    let light_ub = gpu.frame_uniform("DeferredLight", &deferred_light_uniforms(light));
     let views: Vec<wgpu::TextureView> = t
         .gbuffer
         .iter()

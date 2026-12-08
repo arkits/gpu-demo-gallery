@@ -214,7 +214,7 @@ impl ShadowTargets {
 /// NDC quad (FShadowProjectionNoTransformVS input) at device depth `z`.
 fn ndc_quad(gpu: &crate::gpu::Gpu, z: f32) -> wgpu::Buffer {
     let v: [f32; 12] = [-1.0, 1.0, z, 1.0, 1.0, z, -1.0, -1.0, z, 1.0, -1.0, z];
-    gpu.buffer(
+    gpu.frame_buffer(
         "ndc quad",
         bytemuck::cast_slice(&v),
         wgpu::BufferUsages::VERTEX,

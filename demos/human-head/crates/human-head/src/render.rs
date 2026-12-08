@@ -97,6 +97,14 @@ pub struct Renderer {
     dummy2d: wgpu::TextureView,
     dummy_cube: wgpu::TextureView,
     dummy_depth: wgpu::TextureView,
+    /// Menu quads' corner buffers, rewritten each frame: wgpu on the web frees
+    /// nothing when a buffer is dropped, and making three a quad every frame
+    /// ran Chrome out of buffer memory (Sentry, 2026-12-07). `quad_at` counts
+    /// those used this frame; texture coordinates and indices never change.
+    quads: Vec<wgpu::Buffer>,
+    quad_at: usize,
+    quad_uv: wgpu::Buffer,
+    quad_index: wgpu::Buffer,
 }
 
 const UNIFORM_SIZE: u64 = 4 << 20;
@@ -178,7 +186,16 @@ impl Renderer {
             1,
             wgpu::TextureFormat::Depth24Plus,
         );
+        let fixed = |label, d: &[u8], usage| {
+            wgpu::util::DeviceExt::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor { label: Some(label), contents: d, usage })
+        };
+        let quad_uv = fixed("menu uv", cast_slice(&[0.0f32, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]), wgpu::BufferUsages::VERTEX);
+        let quad_index = fixed("menu indices", cast_slice(&[0u32, 1, 2, 0, 2, 3]), wgpu::BufferUsages::INDEX);
         Renderer {
+            quads: vec![],
+            quad_at: 0,
+            quad_uv,
+            quad_index,
             device,
             queue,
             programs: vec![],
@@ -1212,6 +1229,7 @@ impl Renderer {
         ui: &mut dyn FnMut(&mut Renderer) -> Result<Vec<Prepared>, Error>,
     ) -> Result<(), Error> {
         self.uniform_at = 0;
+        self.quad_at = 0;
         // Each pass's viewport and camera matrices.
         let mut sizes = Vec::new();
         let mut views = HashMap::new();
@@ -1533,23 +1551,19 @@ impl Renderer {
         let pos: [f32; 12] = [
             r[0], r[1], 0.0, r[2], r[1], 0.0, r[2], r[3], 0.0, r[0], r[3], 0.0,
         ];
-        let uv: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
-        let idx: [u32; 6] = [0, 1, 2, 0, 2, 3];
-        let mk = |d: &[u8], u: wgpu::BufferUsages| {
-            wgpu::util::DeviceExt::create_buffer_init(
-                &self.device,
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("menu"),
-                    contents: d,
-                    usage: u,
-                },
-            )
-        };
-        let vertex = vec![
-            mk(cast_slice(&pos), wgpu::BufferUsages::VERTEX),
-            mk(cast_slice(&uv), wgpu::BufferUsages::VERTEX),
-        ];
-        let index = mk(cast_slice(&idx), wgpu::BufferUsages::INDEX);
+        if self.quad_at == self.quads.len() {
+            self.quads.push(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("menu"),
+                size: std::mem::size_of_val(&pos) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let corners = self.quads[self.quad_at].clone();
+        self.quad_at += 1;
+        self.queue.write_buffer(&corners, 0, cast_slice(&pos));
+        let vertex = vec![corners, self.quad_uv.clone()];
+        let index = self.quad_index.clone();
         let vregs = vec![[0.0f32; 4]; self.programs[vs].iface.constants as usize];
         let vg = self.bind_group_tex(vs, &vregs, None)?;
         let mut fregs = vec![[0.0f32; 4]; self.programs[fs].iface.constants as usize];

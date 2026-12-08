@@ -288,7 +288,7 @@ impl Bloom {
         missing: &mut Vec<String>,
     ) {
         let (ow, oh) = (out.w as f32, out.h as f32);
-        let rect_ub = gpu.uniform("DrawRectangle", &global::draw_rect_params(dst[0], dst[1], dst[2], dst[3], src[0], src[1], src[2], src[3], (ow, oh), tex));
+        let rect_ub = gpu.frame_uniform("DrawRectangle", &global::draw_rect_params(dst[0], dst[1], dst[2], dst[3], src[0], src[1], src[2], src[3], (ow, oh), tex));
         let inp = inp.ub("FDrawRectangleParameters", &rect_ub);
         let groups = prog.bind(gpu, dummies, &inp, missing);
         let key = PipeKey {

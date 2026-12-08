@@ -183,7 +183,7 @@ fn stage_group(
                         None => missing.push(format!("const {}", p.name)),
                     }
                 }
-                bufs.push((slot, gpu.uniform("globals", &data)));
+                bufs.push((slot, gpu.frame_uniform("globals", &data)));
             }
             for &(slot, ty) in &st.reflect.textures {
                 let name = params

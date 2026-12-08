@@ -483,9 +483,9 @@ impl Post {
         cb[28 * 4] = weight;
         cb[31 * 4 + 1..31 * 4 + 4].copy_from_slice(&[color_scale.x, color_scale.y, color_scale.z]);
         cb[32 * 4..32 * 4 + 4].copy_from_slice(&overlay.to_array());
-        let cbuf = gpu.uniform("LUTBlender", bytemuck::cast_slice(&cb));
+        let cbuf = gpu.frame_uniform("LUTBlender", bytemuck::cast_slice(&cb));
         let size = LUT_SIZE as f32;
-        let vs_cb = gpu.uniform(
+        let vs_cb = gpu.frame_uniform(
             "WriteToSlice",
             bytemuck::cast_slice(&[1.0f32, 1.0, 0.0, 0.0]),
         );
@@ -497,7 +497,7 @@ impl Post {
         let verts: [f32; 16] = [
             -1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, -1.0, -1.0, 0.0, 1.0, 1.0, -1.0, 1.0, 1.0,
         ];
-        let vb = gpu.buffer(
+        let vb = gpu.frame_buffer(
             "slice quad",
             bytemuck::cast_slice(&verts),
             wgpu::BufferUsages::VERTEX,
@@ -532,7 +532,7 @@ impl Post {
         };
         let pipe = self.lut_prog.prog.pipeline(gpu, &key);
         for slice in 0..LUT_SIZE {
-            let rt = gpu.uniform("rt_index", bytemuck::cast_slice(&[slice, 0, 0, 0]));
+            let rt = gpu.frame_uniform("rt_index", bytemuck::cast_slice(&[slice, 0, 0, 0]));
             let inp = Inputs::new()
                 .tex("Texture1", lut_view)
                 .samp("Sampler1", &self.linear);
@@ -657,7 +657,7 @@ impl Post {
         missing: &mut Vec<String>,
     ) {
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let rect_ub = gpu.uniform(
+        let rect_ub = gpu.frame_uniform(
             "DrawRectangle",
             &global::draw_rect_params(0.0, 0.0, w, h, 0.0, 0.0, w, h, (w, h), (w, h)),
         );
@@ -773,7 +773,7 @@ impl Post {
         missing: &mut Vec<String>,
     ) {
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let rect_ub = gpu.uniform(
+        let rect_ub = gpu.frame_uniform(
             "DrawRectangle",
             &global::draw_rect_params(0.0, 0.0, w, h, 0.0, 0.0, w, h, (w, h), (w, h)),
         );

@@ -167,6 +167,7 @@ impl Frame {
     /// `fade`: camera fade (OverlayColor alpha, black).
     /// `origin`: where the view sits in `out` (letterboxing).
     pub fn render(&mut self, cam: &Camera, time: f32, fade: f32, out: &wgpu::TextureView, out_format: wgpu::TextureFormat, origin: [u32; 2]) {
+        self.r.gpu.next_frame();
         let (w, h) = (self.targets.width, self.targets.height);
         let sun_dir = self.sun.as_ref().map_or(Vec3::Z, |s| s.direction);
         let jitter = if std::env::var_os("APOLLO_NO_TAA").is_some() { [0.0, 0.0] } else { self.taa.next_jitter() };

@@ -172,7 +172,7 @@ impl Taa {
         // no history (start, camera cut): the current frame stands in
         let history = if cut || !self.valid { scene_color } else { &hist_view };
         let black = dummies.view(gpu, "texture_2d<f32>");
-        let rect_ub = gpu.uniform("DrawRectangle", &global::draw_rect_params(0.0, 0.0, w, h, 0.0, 0.0, w, h, (w, h), (w, h)));
+        let rect_ub = gpu.frame_uniform("DrawRectangle", &global::draw_rect_params(0.0, 0.0, w, h, 0.0, 0.0, w, h, (w, h), (w, h)));
         let mm = [0.5 / w, 0.5 / h, (w - 0.5) / w, (h - 0.5) / h];
         let sz = [w, h, 1.0 / w, 1.0 / h];
         let inp = Inputs::new()

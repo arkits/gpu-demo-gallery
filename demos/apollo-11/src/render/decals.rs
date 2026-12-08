@@ -150,6 +150,6 @@ impl Renderer {
                 v.push(1.0);
             }
         }
-        self.gpu.buffer("decal cube", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX)
+        self.gpu.frame_buffer("decal cube", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX)
     }
 }
