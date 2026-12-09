@@ -123,22 +123,28 @@ impl Files {
 
     pub fn open(data: &[u8]) -> Result<Self, Error> {
         if data.starts_with(b"\xfd7zXZ\0") {
-            let mut raw = Vec::new();
-            lzma_rust2::XzReader::new(data, false).read_to_end(&mut raw)?;
-            return Self::unpack(&raw);
+            // Each file straight from the decoder: unpacking the whole pack first and then
+            // copying the files out of it held the unpacked size twice, which ran phones out
+            // of memory.
+            return Self::unpack(lzma_rust2::XzReader::new(data, false));
         }
         // Split web packs are concatenated in order.
         Self::unpack(data)
     }
 
-    fn unpack(mut d: &[u8]) -> Result<Self, Error> {
-        fn take<'a>(d: &mut &'a [u8], n: usize) -> Result<&'a [u8], Error> {
-            let (a, b) = d.split_at_checked(n).ok_or("pack is cut short")?;
-            *d = b;
+    fn unpack(mut d: impl Read) -> Result<Self, Error> {
+        fn take(d: &mut impl Read, n: usize) -> Result<Vec<u8>, Error> {
+            let mut a = Vec::new();
+            a.try_reserve_exact(n)?;
+            d.take(n as u64).read_to_end(&mut a)?;
+            if a.len() < n {
+                return Err("pack is cut short".into());
+            }
             Ok(a)
         }
-        fn int(d: &mut &[u8]) -> Result<usize, Error> {
-            Ok(u32::from_le_bytes(take(d, 4)?.try_into()?) as usize)
+        fn int(d: &mut impl Read) -> Result<usize, Error> {
+            let b = take(d, 4)?;
+            Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
         }
         if take(&mut d, 8)? != MAGIC {
             return Err("unrecognized pack".into());
@@ -146,17 +152,18 @@ impl Files {
         let mut table = Vec::new();
         for _ in 0..int(&mut d)? {
             let n = int(&mut d)?;
-            let name = std::str::from_utf8(take(&mut d, n)?)?.to_owned();
+            let name = String::from_utf8(take(&mut d, n)?)?;
             table.push((name, int(&mut d)?));
         }
         let mut files = Self::default();
         for (name, size) in table {
-            let data = take(&mut d, size)?.to_vec();
+            let data = take(&mut d, size)?;
             if files.0.insert(name, data).is_some() {
                 return Err("duplicate entry in asset pack".into());
             }
         }
-        if !d.is_empty() {
+        // Reading on to the end also checks the stream's index and checksums.
+        if d.read(&mut [0])? != 0 {
             return Err("pack has extra bytes".into());
         }
         Ok(files)

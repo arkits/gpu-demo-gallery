@@ -142,12 +142,12 @@ try {
       requestAnimationFrame(frame);
     } catch (error) {
       status.hidden = false;
-      status.textContent = error.message;
+      status.textContent = plainError(error);
       controls.inert = true;
     }
   }
   requestAnimationFrame(frame);
 } catch (error) {
   status.hidden = false;
-  status.textContent = error.message;
+  status.textContent = plainError(error);
 }

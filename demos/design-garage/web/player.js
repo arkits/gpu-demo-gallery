@@ -442,7 +442,7 @@ async function main() {
     player.load_scene(first);
   } catch (e) {
     console.error(e);
-    return fail(e.message || String(e));
+    return fail(plainError(e));
   }
   TABS.forEach((t, i) => { const d = el('div', 'tab', t); d.onclick = () => openTab(tab === i ? -1 : i); $('tabs').append(d); });
   buildToolbar();

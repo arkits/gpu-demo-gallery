@@ -7,7 +7,7 @@ start().catch(showError);
 
 function showError(error) {
   const status = byId("status");
-  status.textContent = error instanceof Error ? error.message : String(error);
+  status.textContent = plainError(error);
   status.hidden = false;
 }
 

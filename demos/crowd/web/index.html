@@ -34,6 +34,169 @@
   }
 </script>
 <script>
+  // Downloads that drop part way (a phone changing networks, iOS pausing a tab
+  // in the background) used to fail the whole demo ("TypeError: Load failed",
+  // "network error"). A same-origin GET is now tried again, and a body cut off
+  // part way is fetched again from where it stopped: with a Range request where
+  // the server honours one, otherwise from the start, skipping what the page has
+  // already had. The page sees one unbroken response.
+  (() => {
+    const fetch0 = window.fetch;
+    if (!fetch0 || !window.ReadableStream) return;
+    const tries = 5;
+    const wait = async (n) => {
+      if (document.visibilityState === "hidden") await new Promise((r) => document.addEventListener("visibilitychange", r, { once: true }));
+      await new Promise((r) => setTimeout(r, 500 * 2 ** n));
+    };
+    // fetch rejects with a TypeError when the network fails, and so does reading a cut-off body.
+    const dropped = (e, request) => e instanceof TypeError && !request.signal?.aborted;
+    window.fetch = async function (input, init) {
+      let request;
+      try {
+        request = new Request(input, init);
+      } catch {
+        return fetch0.call(this, input, init);
+      }
+      if (request.method !== "GET" || new URL(request.url).origin !== location.origin) return fetch0.call(this, input, init);
+      const get = async (headers) => {
+        for (let n = 0; ; n++) {
+          try {
+            return await fetch0.call(window, headers ? new Request(request, { headers }) : request.clone());
+          } catch (e) {
+            if (!dropped(e, request) || n + 1 >= tries) throw e;
+            await wait(n);
+          }
+        }
+      };
+      const response = await get();
+      if (!response.ok || !response.body || response.status === 206) return response;
+      const tag = response.headers.get("etag");
+      // Byte ranges count the encoded body; only a plain one can be resumed by range.
+      const plain = !response.headers.get("content-encoding");
+      let reader = response.body.getReader(), got = 0, n = 0;
+      const again = async () => {
+        const headers = new Headers(request.headers);
+        if (plain && tag) {
+          headers.set("range", `bytes=${got}-`);
+          headers.set("if-range", tag);
+        }
+        const r = await get(headers);
+        if (r.status === 206 && r.headers.get("content-range")?.startsWith(`bytes ${got}-`)) return r.body.getReader();
+        if (r.status !== 200 || !r.body || (tag && r.headers.get("etag") !== tag)) throw new TypeError("network error: the file changed while it downloaded");
+        const whole = r.body.getReader();
+        let skip = got;
+        return {
+          async read() {
+            for (;;) {
+              const part = await whole.read();
+              if (part.done || !skip) return part;
+              if (part.value.byteLength <= skip) skip -= part.value.byteLength;
+              else {
+                const value = part.value.subarray(skip);
+                skip = 0;
+                return { done: false, value };
+              }
+            }
+          },
+          cancel: (why) => whole.cancel(why),
+        };
+      };
+      const body = new ReadableStream({
+        async pull(out) {
+          for (;;) {
+            try {
+              const part = await reader.read();
+              if (part.done) return out.close();
+              got += part.value.byteLength;
+              n = 0;
+              return out.enqueue(part.value);
+            } catch (e) {
+              if (!dropped(e, request) || n + 1 >= tries) throw e;
+              await wait(n++);
+              reader = await again();
+            }
+          }
+        },
+        cancel: (why) => reader.cancel(why),
+      });
+      const whole = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+      Object.defineProperty(whole, "url", { value: response.url });
+      return whole;
+    };
+  })();
+
+  // Safari can refuse to start audio ("InvalidStateError: Failed to start the
+  // audio device") when a tab comes back or a context resumes without a fresh
+  // tap. The pages resume and suspend in many places without waiting on the
+  // result: such a refusal now waits for the next tap or key instead of
+  // surfacing as an unhandled rejection.
+  if (window.AudioContext) {
+    const resume = AudioContext.prototype.resume;
+    AudioContext.prototype.resume = function () {
+      return resume.call(this).catch((e) => {
+        if (e?.name !== "InvalidStateError" || this.state === "closed") throw e;
+        const retry = () => this.state === "suspended" && resume.call(this).catch(() => {});
+        for (const type of ["pointerdown", "keydown"]) addEventListener(type, retry, { once: true, capture: true });
+      });
+    };
+    const suspend = AudioContext.prototype.suspend;
+    AudioContext.prototype.suspend = function () {
+      return suspend.call(this).catch((e) => {
+        if (e?.name !== "InvalidStateError" || this.state === "closed") throw e;
+      });
+    };
+  }
+
+  // Plain words for a failure the visitor can do something about; anything
+  // else is shown as it is.
+  window.plainError = (e) => {
+    const text = String(e?.message ?? e);
+    if (!navigator.gpu && /WebGPU|adapter|webgpu/.test(text)) return "this browser has no WebGPU. A current Chrome or Edge, or Safari 26 or later, has it.";
+    if (/No suitable graphics adapter|no adapter|getContext\(\) returned null; webgpu/.test(text)) return "the browser has WebGPU but offers no graphics adapter for it. Its hardware acceleration may be switched off, or this graphics chip or driver is on its block list (chrome://gpu tells which); a newer graphics driver often helps.";
+    if (/webgl2 not available/.test(text)) return "the browser offers no WebGL 2 here. Its hardware acceleration may be switched off, or this graphics chip or driver is on its block list; a newer graphics driver often helps.";
+    if (/Load failed|Failed to fetch|NetworkError|network error|Error in input stream/.test(text)) return "the connection dropped while the demo downloaded. Check it and reload the page.";
+    if (/out of memory|allocation too large|Array buffer allocation failed/i.test(text)) return "this device ran out of memory. Close other tabs and reload the page.";
+    return text;
+  };
+
+  // A demo that stops while it runs (a trap, or the browser losing its GPU) said
+  // nothing and froze. This says so, with a way back.
+  window.demoStopped = (e) => {
+    if (document.getElementById("demo-stopped") || !document.body) return;
+    const lost = window.telemetry?.gpuLost;
+    const box = document.createElement("div");
+    box.id = "demo-stopped";
+    box.setAttribute("role", "alert");
+    box.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;max-width:min(560px,calc(100vw - 32px));box-sizing:border-box;padding:12px 16px;border-radius:10px;background:#1c1c1e;color:#f2f2f2;font:15px/1.4 system-ui,sans-serif;box-shadow:0 6px 24px #0008;display:flex;gap:12px;align-items:center";
+    const text = document.createElement("span");
+    text.textContent = lost ? "The browser lost its graphics device, so the demo stopped."
+      : e instanceof WebAssembly.RuntimeError ? "The demo hit an internal error and stopped."
+      : `The demo stopped: ${plainError(e)}`;
+    const button = document.createElement("button");
+    button.textContent = "Reload";
+    button.style.cssText = "flex:none;font:inherit;padding:6px 14px;border-radius:8px;border:0;background:#f2f2f2;color:#1c1c1e;cursor:pointer";
+    button.onclick = () => location.reload();
+    box.append(text, button);
+    document.body.append(box);
+  };
+
+  // When the browser drops the GPU device (Safari restarting its GPU process,
+  // a driver reset), what fails after it is the loss, not the demo.
+  if (window.GPUAdapter) {
+    const requestDevice = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function (...args) {
+      const device = await requestDevice.apply(this, args);
+      device.lost?.then((info) => {
+        if (info.reason === "destroyed") return;
+        window.telemetry && (telemetry.gpuLost = info.message || "lost");
+        window.Sentry?.addBreadcrumb({ category: "gpu", level: "warning", message: `device lost: ${info.message}` });
+        demoStopped();
+      });
+      return device;
+    };
+  }
+</script>
+<script>
   // Calls into the wasm player must not overlap. A call that stalls (Firefox
   // compiling a pipeline) can let Firefox run clicks, sliders and visibility
   // events inside it while it offers to stop the page; those re-entered the
@@ -59,6 +222,7 @@
             return result;
           } catch (e) {
             broken = (typeof e === "object" && e?.constructor !== Error) || /recursive use of an object/.test(e?.message);
+            if (broken) demoStopped(e);
             throw e;
           } finally {
             busy = false;
@@ -74,6 +238,19 @@
   window.telemetry = {
     demo: "crowd",
     on: !/^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(location.hostname) && !navigator.webdriver && !/[?&](time|t|notrack)(=|&|$)/.test(location.search),
+  };
+  // PostHog loads on its own; events wait for it.
+  telemetry.queue = [];
+  telemetry.capture = (name, props) => telemetry.queue.push([name, props]);
+  // What a browser without a usable GPU does offer: WebGPU at all, a full
+  // adapter, a compatibility-mode one (Chrome on older GPUs), WebGL 2.
+  window.gpuReport = async () => {
+    const adapter = (options) => navigator.gpu?.requestAdapter(options).then(Boolean, () => false) ?? false;
+    let webgl2 = false;
+    try {
+      webgl2 = !!document.createElement("canvas").getContext("webgl2");
+    } catch {}
+    return { has_webgpu: !!navigator.gpu, core_adapter: await adapter(), compat_adapter: await adapter({ featureLevel: "compatibility" }), webgl2 };
   };
   // Pages that take the original demo's files from the visitor: what fails
   // after they chose some may be their files, not the page.
@@ -124,7 +301,7 @@
       if (/panicked at |RuntimeError: unreachable/i.test(text)) telemetry.panicked = true;
       // The visitor's machine or connection, not a fault in a demo: kept, but as
       // warnings grouped by cause so that real errors stand out.
-      const cause = [
+      const cause = (telemetry.gpuLost ? "gpu-lost" : undefined) ?? [
         [/no adapter|No suitable graphics adapter|WebGPU is not available|WebGPU enabled is required|has no WebGPU|getContext\(\) returned null/, "no-gpu"],
         [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Error in input stream|AbortError: The operation was aborted|Importing a module script failed|error loading dynamically imported module/, "network"],
         [/Failed to start the audio device/, "audio"],
@@ -135,6 +312,15 @@
         // A trap in the wasm allocator is memory running out.
         ?? (/RuntimeError: unreachable/i.test(text) && frames.some((f) => /__wbindgen_malloc|dlmalloc|alloc_error/.test(f.function ?? "")) ? "memory" : undefined)
         ?? (telemetry.ownFiles ? "own-files" : undefined);
+      // A browser or machine without a usable GPU is a fact about visitors, not a
+      // fault: counted in PostHog (with what the browser does offer), not Sentry.
+      if (cause === "no-gpu") {
+        if (!telemetry.noGpu) {
+          telemetry.noGpu = true;
+          gpuReport().then((offer) => telemetry.capture("no_gpu", { ...offer, message: text.slice(0, 300) }));
+        }
+        return null;
+      }
       if (cause) Object.assign(event, { level: "warning", fingerprint: ["environment", cause, telemetry.demo] });
       return ++sentryEvents <= 25 ? event : null;
     },
@@ -158,6 +344,8 @@
       capture_exceptions: true,
     });
     posthog.register({ demo: telemetry.demo, webgpu: "gpu" in navigator });
+    telemetry.capture = (name, props) => posthog.capture(name, props);
+    for (const [name, props] of telemetry.queue.splice(0)) posthog.capture(name, props);
     window.Sentry?.setTag("posthog_id", posthog.get_distinct_id());
     // Which GPUs people run the demos on.
     const info = await navigator.gpu?.requestAdapter().then((a) => a?.info).catch(() => null);
@@ -306,7 +494,7 @@
       await (await sound)?.context.close();
       $("play").disabled = false;
       if (!navigator.gpu) return status("This browser has no WebGPU, which Crowd needs.", true);
-      return status(`Could not start: ${e.message ?? e}`, true);
+      return status(`Could not start: ${plainError(e)}`, true);
     }
     status("Preparing graphics…");
     // Each call compiles the shaders of one more moment of the show.
@@ -422,7 +610,7 @@
   addEventListener("drop", dropped);
   wasmReady.catch((e) => {
     console.error(e);
-    status(`Could not load the player: ${e.message ?? e}`, true);
+    status(`Could not load the player: ${plainError(e)}`, true);
   });
   // Content served with the page: scripts/serve.py locally, or a bundled deployment.
   async function get(url, onBytes, signal) {
@@ -473,7 +661,7 @@
     $("play").hidden = true;
     $("play").disabled = false;
     loading = null;
-    status(`Download failed: ${e.message ?? e}`, true);
+    status(`Download failed: ${plainError(e)}`, true);
   }
   $("progress").hidden = true;
 </script>

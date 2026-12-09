@@ -65,6 +65,10 @@ impl<'a> Reader<'a> {
         }
         Ok(self.take(count as usize * size)?.to_vec())
     }
+    /// Like `array`, but borrowed from the file: for blocks only read while loading.
+    fn slice(&mut self, count: i32, size: usize) -> Result<&'a [u8], Error> {
+        self.take(count.max(0) as usize * size)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -158,8 +162,10 @@ impl World {
         let block7 = r.array(h(7), 0x54)?;
         let mirrors_raw = r.array(h(9), MIRROR)?;
         let tex_raw = r.array(h(0xb), 0x4f)?;
-        let pixels = r.array(h(0x12), 1)?;
-        let _extra = r.array(h(0x1d), 0x396)?;
+        // Texture pixels are only read while loading: borrowed, not copied (a large copy here
+        // ran a phone out of memory).
+        let pixels = r.slice(h(0x12), 1)?;
+        let _extra = r.slice(h(0x1d), 0x396)?;
         let mut mirror_rooms = Vec::new();
         for m in mirrors_raw.chunks_exact(MIRROR) {
             mirror_rooms.push(r.array(i32_at(m, 0xb8), ROOM)?);
@@ -219,7 +225,7 @@ impl World {
         }
         let textures = tex_raw
             .chunks_exact(0x4f)
-            .map(|t| texture(t, &pixels))
+            .map(|t| texture(t, pixels))
             .collect();
         Ok(Self {
             header,

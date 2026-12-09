@@ -146,6 +146,6 @@ async function boot() {
 }
 
 boot().catch((error) => {
-  status.textContent = error.message || String(error);
+  status.textContent = plainError(error);
   console.error(error);
 });
