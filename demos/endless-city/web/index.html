@@ -243,6 +243,15 @@
   // PostHog loads on its own; events wait for it.
   telemetry.queue = [];
   telemetry.capture = (name, props) => telemetry.queue.push([name, props]);
+  // Whether this engine fails to parse syntax the pages use.
+  const oldEngine = () => {
+    try {
+      new Function("let a; a ??= 1; a ||= 2; class B { static s = 1; #p = 1; m() { return this.#p; } }");
+      return false;
+    } catch (e) {
+      return e instanceof SyntaxError;
+    }
+  };
   // What a browser without a usable GPU does offer: WebGPU at all, a full
   // adapter, a compatibility-mode one (Chrome on older GPUs), WebGL 2.
   window.gpuReport = async () => {
@@ -315,6 +324,16 @@
         ?? (telemetry.ownFiles ? "own-files" : undefined);
       // A browser or machine without a usable GPU is a fact about visitors, not a
       // fault: counted in PostHog (with what the browser does offer), not Sentry.
+      // An engine that cannot parse the pages' own syntax (??=, class fields):
+      // crawlers with a spoofed user agent ("Chrome 116" that lacks ??=) and
+      // very old browsers. Counted in PostHog, like a missing GPU.
+      if (error?.type === "SyntaxError" && oldEngine()) {
+        if (!telemetry.oldEngine) {
+          telemetry.oldEngine = true;
+          telemetry.capture("old_engine", { message: text.slice(0, 300) });
+        }
+        return null;
+      }
       if (cause === "no-gpu") {
         if (!telemetry.noGpu) {
           telemetry.noGpu = true;
