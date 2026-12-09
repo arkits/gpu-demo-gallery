@@ -99,6 +99,9 @@
       const text = `${error?.type ?? ""}: ${error?.value ?? ""} ${event.message ?? ""}`;
       // A browser extension's own failure, not the page's.
       if (/runtime\.sendMessage|Extension context invalidated|Object captured as promise rejection with keys: code, message/.test(text)) return null;
+      // PostHog's own logging (its client rate limit) and a content blocker
+      // refusing the PostHog script: telemetry, not the page.
+      if (/\[PostHog\.js\]|dynamically imported module: https:\/\/nazar\.archit\.xyz\//.test(text)) return null;
       const frames = event.exception?.values?.flatMap((v) => v.stacktrace?.frames ?? []) ?? [];
       // A userscript or extension that logged its own error.
       if (frames.some((f) => /^(chrome|moz|safari(-web)?)-extension:|\.user(\.js)?$/i.test(f.filename ?? ""))) return null;

@@ -165,7 +165,7 @@ function openTab(i) {
     const r = group('Resolution');
     refreshers.push(slider(r, 'Resolution', 0.1, 1, 1, () => player_state().scale, (v) => player.set('scale', v), (v) => `${Math.round(v * 100)}%`));
     const sz = el('div', '', ''); r.append(sz);
-    refreshers.push(() => { const [w, h] = player.render_size(); sz.textContent = `${w}x${h}`; });
+    refreshers.push(() => { const [w, h] = player.render_size() ?? []; if (w) sz.textContent = `${w}x${h}`; });
     const lens = group('Lens');
     refreshers.push(slider(lens, 'Depth of Field', 0.95, 65, 3.5, () => player_state().dof, (v) => player.set('dof', v)));
     refreshers.push(slider(lens, 'Field of View', 1.4, 30, 4, () => player_state().fov, (v) => player.set('fov', v)));
@@ -340,7 +340,12 @@ function setPick(m) { player.set_pick(player_state().pick === m ? '' : m); refre
 
 // --- status, input --------------------------------------------------------------------------
 let lastState = 0, frames = 0, fpsT = performance.now(), snapshot = false, stats = true;
-function player_state() { if (!state.__fresh) { state = JSON.parse(player.state()); state.__fresh = true; } return state; }
+// After the player has thrown, guarded() skips calls and they return undefined;
+// keep the last state then.
+function player_state() {
+  if (!state.__fresh) { const json = player.state(); if (json !== undefined) state = JSON.parse(json); state.__fresh = true; }
+  return state;
+}
 function refresh(rebuild) {
   state.__fresh = false;
   const s = player_state();

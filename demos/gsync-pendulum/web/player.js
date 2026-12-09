@@ -45,7 +45,7 @@ function command(name) {
     const [min, max = min] = name.split('–').map(Number);
     range(min, max);
   }
-  player.command(name);
+  player?.command(name);
 }
 
 for (const button of controls.querySelectorAll('button')) {
@@ -57,10 +57,10 @@ for (const slider of [low, high]) {
     if (+low.value > +high.value) (slider === low ? high : low).value = slider.value;
     range(+low.value, +high.value);
     select(rateButtons, null);
-    player.rates(+low.value, +high.value);
+    player?.rates(+low.value, +high.value);
   });
 }
-spin.addEventListener('input', () => player.spin(+spin.value));
+spin.addEventListener('input', () => player?.spin(+spin.value));
 
 async function fullscreen() {
   try {
@@ -82,7 +82,7 @@ canvas.addEventListener('pointerdown', event => {
   canvas.setPointerCapture(pointer);
 });
 canvas.addEventListener('pointermove', event => {
-  if (event.pointerId === pointer) player.look(event.movementX, event.movementY);
+  if (event.pointerId === pointer) player?.look(event.movementX, event.movementY);
 });
 canvas.addEventListener('lostpointercapture', event => {
   if (event.pointerId === pointer) pointer = undefined;
@@ -90,7 +90,7 @@ canvas.addEventListener('lostpointercapture', event => {
 canvas.addEventListener('wheel', event => {
   if (player && toggles.get('zoom').getAttribute('aria-pressed') === 'true') {
     event.preventDefault();
-    player.zoom(event.deltaY * (event.deltaMode === 1 ? 16 : 1));
+    player?.zoom(event.deltaY * (event.deltaMode === 1 ? 16 : 1));
   }
 }, { passive: false });
 

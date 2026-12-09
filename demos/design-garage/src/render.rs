@@ -2,7 +2,6 @@
 //! chain (0x426750): launch -> deposition (running average) -> bloom X -> tone map
 //! (-> FXAA when the Whitted entry point rendered, 0x424f30 / 0x4254d0).
 
-use wgpu::util::DeviceExt;
 
 use crate::Error;
 use crate::model::GpuModel;
@@ -110,17 +109,21 @@ pub struct Tracer {
     >,
 }
 
-fn storage(device: &wgpu::Device, label: &str, data: &[u8]) -> wgpu::Buffer {
-    let data = if data.is_empty() {
-        &[0u8; 16][..]
-    } else {
-        data
-    };
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+/// A storage buffer filled through the queue. Chrome refuses large buffers mapped at
+/// creation where shared memory is short ("createBuffer failed, size (25276128) is too
+/// large for the implementation when mappedAtCreation == true", ChromeOS); the BVH
+/// nodes alone are ~25 MB.
+fn storage(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, data: &[u8]) -> wgpu::Buffer {
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
-        contents: data,
+        size: (data.len().max(16) as u64).div_ceil(4) * 4,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-    })
+        mapped_at_creation: false,
+    });
+    if !data.is_empty() {
+        queue.write_buffer(&buf, 0, data);
+    }
+    buf
 }
 
 fn target(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -197,9 +200,9 @@ impl Tracer {
         let mc = compute("main_montecarlo");
         let wh = compute("main_whitted");
         let (_, consts_words) = src.constants();
-        let consts = storage(&device, "consts", bytemuck::cast_slice(&consts_words));
-        let ctx = storage(&device, "ctx", bytemuck::cast_slice(&Context::default().0));
-        let matp = storage(&device, "matp", &[0u8; 256]);
+        let consts = storage(&device, &queue, "consts", bytemuck::cast_slice(&consts_words));
+        let ctx = storage(&device, &queue, "ctx", bytemuck::cast_slice(&Context::default().0));
+        let matp = storage(&device, &queue, "matp", &[0u8; 256]);
         let deposit = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("deposit"),
             size: 16,
@@ -420,7 +423,7 @@ impl Tracer {
             .sqrt()
             * 0.5;
         let buffers = vec![
-            storage(d, "nodes", bytemuck::cast_slice(&nodes)),
+            storage(d, q, "nodes", bytemuck::cast_slice(&nodes)),
             two(
                 "tris",
                 bytemuck::cast_slice(&env.tris),
@@ -436,7 +439,7 @@ impl Tracer {
                 bytemuck::cast_slice(&env.vattr),
                 bytemuck::cast_slice(&veh.vattr),
             ),
-            storage(d, "texinfo", bytemuck::cast_slice(&texinfo)),
+            storage(d, q, "texinfo", bytemuck::cast_slice(&texinfo)),
             texels,
         ];
         self.scene = Some(Scene {
@@ -454,7 +457,7 @@ impl Tracer {
 
     pub fn set_materials(&mut self, words: &[u32]) {
         if words.len() * 4 > self.matp.size() as usize {
-            self.matp = storage(&self.device, "matp", bytemuck::cast_slice(words));
+            self.matp = storage(&self.device, &self.queue, "matp", bytemuck::cast_slice(words));
             self.group = None;
         } else {
             self.queue
