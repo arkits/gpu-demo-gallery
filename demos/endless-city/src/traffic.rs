@@ -224,7 +224,9 @@ impl Spline {
             }
             let mut candidate = candidate;
             if out_of_band {
-                candidate.y = candidate.y.clamp(self.min_height, self.max_height);
+                // Not clamp(): a free camera far below the city drops
+                // max_height under the 10.0 floor and clamp panics on that.
+                candidate.y = candidate.y.max(self.min_height).min(self.max_height);
             }
             let last = self.points.last().copied().unwrap_or(self.head);
             let step = candidate - last;
