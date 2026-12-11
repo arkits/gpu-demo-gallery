@@ -170,6 +170,8 @@
     box.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;max-width:min(560px,calc(100vw - 32px));box-sizing:border-box;padding:12px 16px;border-radius:10px;background:#1c1c1e;color:#f2f2f2;font:15px/1.4 system-ui,sans-serif;box-shadow:0 6px 24px #0008;display:flex;gap:12px;align-items:center";
     const text = document.createElement("span");
     text.textContent = lost ? "The browser lost its graphics device, so the demo stopped."
+      // A trap in Rust's allocator: the tab's memory ran out (Apollo 11 after hours).
+      : e instanceof WebAssembly.RuntimeError && /alloc_error|__wbindgen_malloc|dlmalloc/.test(e.stack ?? "") ? "The demo ran out of memory and stopped. Close other tabs and reload the page."
       : e instanceof WebAssembly.RuntimeError ? "The demo hit an internal error and stopped."
       : `The demo stopped: ${plainError(e)}`;
     const button = document.createElement("button");
@@ -218,6 +220,21 @@
       return device;
     };
   }
+  // Safari can hand out a WebGL 2 context that is lost from the start (its GPU
+  // process gone, or too many contexts). wgpu's WebGL backend then panics in
+  // glow, whose getSupportedExtensions() is null on a lost context (Gas Station,
+  // Safari 17.5). Given null instead, wgpu returns "webgl2 not available" and the
+  // page says so.
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    const context = getContext.call(this, type, ...rest);
+    if (type !== "webgl2" || !context) return context;
+    if (context.isContextLost() || !context.getSupportedExtensions()) {
+      window.Sentry?.addBreadcrumb({ category: "gpu", level: "warning", message: "webgl2 context lost on creation" });
+      return null;
+    }
+    return context;
+  };
 </script>
 <script>
   // Calls into the wasm player must not overlap. A call that stalls (Firefox
@@ -352,6 +369,8 @@
         [/no adapter|No suitable graphics adapter|WebGPU is not available|WebGPU enabled is required|has no WebGPU|getContext\(\) returned null/, "no-gpu"],
         [/Load failed|Failed to fetch|NetworkError|network error|Response body loading was aborted|Error in input stream|AbortError: The operation was aborted|Importing a module script failed|error loading dynamically imported module/, "network"],
         [/Failed to start the audio device/, "audio"],
+        // A WebGL 2 context lost between getContext and wgpu's adapter request.
+        [/glow-[\d.]+\/src\/web_sys\.rs/, "gpu-lost"],
         // An old phone's WebGL driver that fails to compile a shader and says no more.
         [/Internal error in ShaderStages\([A-Z |]+\) shader: *\n/, "gpu-driver"],
         [/out of memory|allocation too large|Array buffer allocation failed/i, "memory"],
