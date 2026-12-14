@@ -1,6 +1,6 @@
 # GPU demo gallery
 
-[Open the gallery](https://gpu-demo-gallery.pages.dev)
+[Open the gallery](https://gpu-demo-gallery.pages.dev) · [Read the write-up](https://archit.xyz/posts/gpu-demo-gallery/)
 
 Playable ports of 72 graphics card demos from 3dfx, NVIDIA, ATI, Matrox, STMicroelectronics and ELSA, originally released between 1997 and 2014. The old Glide, S3D, OpenGL and Direct3D programs now run in the browser with WebGPU or WebGL2. Each demo also has a native player.
 
