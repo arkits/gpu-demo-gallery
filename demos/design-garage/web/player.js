@@ -27,7 +27,7 @@ async function fetchParts(name, parts, onBytes) {
       onBytes?.(value.length);
     }
   }
-  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+  return joinBytes(chunks);
 }
 
 // The original ran on Windows, where paths ignore case: Scene 9 names

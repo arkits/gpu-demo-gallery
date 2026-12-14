@@ -11,12 +11,16 @@
   // Its "mapped range" is plain memory, written with queue.writeBuffer on
   // unmap(). Buffers the page maps itself (MAP_READ/MAP_WRITE) are left alone.
   // ?mapshim turns this on in other browsers too, for testing.
-  if (window.GPUDevice && (/AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\/|Edg\//.test(navigator.userAgent) || /[?&]mapshim(=|&|$)/.test(location.search))) {
+  // Chrome on a phone short of memory refuses even a small mapped buffer
+  // ("createBuffer failed, size (2632) is too large for the implementation when
+  // mappedAtCreation == true"), and wgpu panics on it. There the same unmapped
+  // buffer is made as a fallback.
+  if (window.GPUDevice) {
     const createBuffer = GPUDevice.prototype.createBuffer;
-    GPUDevice.prototype.createBuffer = function (desc) {
-      if (!desc?.mappedAtCreation || desc.usage & (GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE)) return createBuffer.call(this, desc);
-      const buffer = createBuffer.call(this, { ...desc, mappedAtCreation: false, usage: desc.usage | GPUBufferUsage.COPY_DST });
-      const queue = this.queue;
+    const always = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\/|Edg\//.test(navigator.userAgent) || /[?&]mapshim(=|&|$)/.test(location.search);
+    const unmapped = (device, desc) => {
+      const buffer = createBuffer.call(device, { ...desc, mappedAtCreation: false, usage: desc.usage | GPUBufferUsage.COPY_DST });
+      const queue = device.queue;
       let ranges = [];
       buffer.getMappedRange = (offset = 0, size) => {
         const range = new ArrayBuffer(size ?? Math.max(0, desc.size - offset));
@@ -30,6 +34,17 @@
         delete buffer.unmap;
       };
       return buffer;
+    };
+    GPUDevice.prototype.createBuffer = function (desc) {
+      if (!desc?.mappedAtCreation || desc.usage & (GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE)) return createBuffer.call(this, desc);
+      if (always) return unmapped(this, desc);
+      try {
+        return createBuffer.call(this, desc);
+      } catch (e) {
+        if (!(e instanceof RangeError)) throw e;
+        window.Sentry?.addBreadcrumb({ category: "gpu", message: `mapped buffer of ${desc.size} bytes refused; made unmapped` });
+        return unmapped(this, desc);
+      }
     };
   }
 </script>
@@ -146,6 +161,20 @@
       });
     };
   }
+
+  // Joins downloaded chunks (arrays of them nest) into one array. Not through a
+  // Blob: Chromium keeps a large Blob on disk, and reading it back fails on some
+  // phones ("NotReadableError: The requested file could not be read").
+  window.joinBytes = (chunks) => {
+    chunks = chunks.flat(Infinity);
+    const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    let at = 0;
+    for (const c of chunks) {
+      out.set(c, at);
+      at += c.length;
+    }
+    return out;
+  };
 
   // Plain words for a failure the visitor can do something about; anything
   // else is shown as it is.
@@ -622,7 +651,7 @@
     window.demo = { player, audio };
   }
 
-  const bytes = async (f) => new Uint8Array(await f.arrayBuffer());
+  const bytes = async (f) => (Array.isArray(f) ? joinBytes(f) : new Uint8Array(await f.arrayBuffer()));
   async function take(files) {
     for (const f of files) {
       const name = f.name.toLowerCase();
@@ -679,7 +708,7 @@
       parts.push(value);
       onProgress?.((done += value.length), total);
     }
-    return new Blob(parts);
+    return parts;
   }
   const mb = (n) => (n / 1e6).toFixed(0);
   try {
@@ -701,10 +730,10 @@
         get("./local/Audio/ChimpLoop.wav"),
         ...names.map((name, i) => get(`./local/${encodeURIComponent(name)}`, (n) => { got[i] = n; show(); })),
       ]);
-      const archive = parts.every(Boolean) ? new Blob(parts) : null;
-      if (archive && archive.size !== total) throw new Error("incomplete download");
+      const archive = parts.every(Boolean) ? joinBytes(parts) : null;
+      if (archive && archive.length !== total) throw new Error("incomplete download");
       if (!archive) throw new Error("the demo data could not be downloaded");
-      data.archive = await bytes(archive);
+      data.archive = archive;
       if (intro && loop) [data.intro, data.loop] = [await bytes(intro), await bytes(loop)];
       offer();
     }

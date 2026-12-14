@@ -11,12 +11,16 @@
   // Its "mapped range" is plain memory, written with queue.writeBuffer on
   // unmap(). Buffers the page maps itself (MAP_READ/MAP_WRITE) are left alone.
   // ?mapshim turns this on in other browsers too, for testing.
-  if (window.GPUDevice && (/AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\/|Edg\//.test(navigator.userAgent) || /[?&]mapshim(=|&|$)/.test(location.search))) {
+  // Chrome on a phone short of memory refuses even a small mapped buffer
+  // ("createBuffer failed, size (2632) is too large for the implementation when
+  // mappedAtCreation == true"), and wgpu panics on it. There the same unmapped
+  // buffer is made as a fallback.
+  if (window.GPUDevice) {
     const createBuffer = GPUDevice.prototype.createBuffer;
-    GPUDevice.prototype.createBuffer = function (desc) {
-      if (!desc?.mappedAtCreation || desc.usage & (GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE)) return createBuffer.call(this, desc);
-      const buffer = createBuffer.call(this, { ...desc, mappedAtCreation: false, usage: desc.usage | GPUBufferUsage.COPY_DST });
-      const queue = this.queue;
+    const always = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\/|Edg\//.test(navigator.userAgent) || /[?&]mapshim(=|&|$)/.test(location.search);
+    const unmapped = (device, desc) => {
+      const buffer = createBuffer.call(device, { ...desc, mappedAtCreation: false, usage: desc.usage | GPUBufferUsage.COPY_DST });
+      const queue = device.queue;
       let ranges = [];
       buffer.getMappedRange = (offset = 0, size) => {
         const range = new ArrayBuffer(size ?? Math.max(0, desc.size - offset));
@@ -30,6 +34,17 @@
         delete buffer.unmap;
       };
       return buffer;
+    };
+    GPUDevice.prototype.createBuffer = function (desc) {
+      if (!desc?.mappedAtCreation || desc.usage & (GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE)) return createBuffer.call(this, desc);
+      if (always) return unmapped(this, desc);
+      try {
+        return createBuffer.call(this, desc);
+      } catch (e) {
+        if (!(e instanceof RangeError)) throw e;
+        window.Sentry?.addBreadcrumb({ category: "gpu", message: `mapped buffer of ${desc.size} bytes refused; made unmapped` });
+        return unmapped(this, desc);
+      }
     };
   }
 </script>
@@ -146,6 +161,20 @@
       });
     };
   }
+
+  // Joins downloaded chunks (arrays of them nest) into one array. Not through a
+  // Blob: Chromium keeps a large Blob on disk, and reading it back fails on some
+  // phones ("NotReadableError: The requested file could not be read").
+  window.joinBytes = (chunks) => {
+    chunks = chunks.flat(Infinity);
+    const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    let at = 0;
+    for (const c of chunks) {
+      out.set(c, at);
+      at += c.length;
+    }
+    return out;
+  };
 
   // Plain words for a failure the visitor can do something about; anything
   // else is shown as it is.
@@ -697,13 +726,13 @@
     const chunks = [];
     for (const reader = r.body.getReader(); ; ) {
       const { done, value } = await reader.read();
-      if (done) return new Blob(chunks);
+      if (done) return chunks;
       chunks.push(value);
       onBytes?.(value.length);
     }
   }
   // The demo goes on without its sound or logo.
-  const extra = (url) => get(url).then(bytes).catch((e) => (console.error(e), null));
+  const extra = (url) => get(url).then(joinBytes).catch((e) => (console.error(e), null));
   const mb = (n) => (n / 1e6).toFixed(0);
   try {
     const manifest = await fetch("./local/assets.json").catch(() => null);
@@ -725,7 +754,7 @@
           status(`Downloading ${mb(done)} of ${mb(total)} MB…`);
         }, stop.signal)));
         if (done !== total) throw new Error("incomplete download");
-        const archive = await bytes(new Blob(parts));
+        const archive = joinBytes(parts);
         [data.intro, data.loop, data.logo] = await Promise.all(extras);
         data.archive = archive;
       })();
