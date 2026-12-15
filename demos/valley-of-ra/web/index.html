@@ -376,6 +376,10 @@
       // PostHog's own logging (its client rate limit) and a content blocker
       // refusing the PostHog script: telemetry, not the page.
       if (/\[PostHog\.js\]|dynamically imported module: https:\/\/nazar\.archit\.xyz\//.test(text)) return null;
+      // An extension that wraps media play() and drops the browser's own promise:
+      // a pause() before playback begins then rejects it with nobody listening.
+      // The pages catch every play() of theirs, and the audio plays on.
+      if (error?.mechanism?.type?.endsWith("onunhandledrejection") && /AbortError: The play\(\) request was interrupted by a call to pause\(\)/.test(text)) return null;
       const frames = event.exception?.values?.flatMap((v) => v.stacktrace?.frames ?? []) ?? [];
       // A userscript or extension that logged its own error.
       if (frames.some((f) => /^(chrome|moz|safari(-web)?)-extension:|\.user(\.js)?$/i.test(f.filename ?? ""))) return null;
