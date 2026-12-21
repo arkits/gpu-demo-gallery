@@ -385,12 +385,14 @@
       if (frames.some((f) => /^(chrome|moz|safari(-web)?)-extension:|\.user(\.js)?$/i.test(f.filename ?? ""))) return null;
       // Scripts the browser put into the page (Chrome and the Google app on iOS
       // translate pages with minified code): their frames carry the page's own
-      // address but name functions no script of the page has ("Error: Na",
-      // recursion in "Ak"/"Ck").
+      // address but name functions no script of the page has (a two-letter
+      // "Error: ..." or endless recursion between two such names). Comments are
+      // left out of the search: naming those functions in one once let them through.
       const page = location.href.split(/[?#]/)[0];
       const named = frames.filter((f) => f.function && f.function !== "?").map((f) => f.function.split(".").pop());
       if (frames.length && frames.every((f) => (f.filename ?? "").split(/[?#]/)[0] === page) && named.length) {
-        const own = [...document.querySelectorAll("script:not([src])")].map((s) => s.textContent).join("\n");
+        const own = [...document.querySelectorAll("script:not([src])")].map((s) => s.textContent).join("\n")
+          .replace(/\/\*[\s\S]*?\*\/|(^|[^:\\"'`])\/\/.*$/gm, "$1");
         if (!named.some((n) => n.includes("<") || new RegExp(`\\b${n.replace(/[^\w$]/g, "")}\\b`).test(own))) return null;
       }
       // After a Rust panic every later call into the player fails the same way;

@@ -442,6 +442,13 @@ impl Tracer {
             storage(d, q, "texinfo", bytemuck::cast_slice(&texinfo)),
             texels,
         ];
+        // On the web wgpu frees nothing on drop: without destroy() every car or
+        // environment switch kept the old scene (about 200 MB of BVH, geometry and texels), and an iPad
+        // refused the next pass after four switches ("Unable to begin render pass").
+        // Earlier frames are already submitted; destroy waits for them.
+        if let Some(old) = self.scene.take() {
+            old.buffers.iter().for_each(wgpu::Buffer::destroy);
+        }
         self.scene = Some(Scene {
             buffers,
             radius: r,
@@ -457,6 +464,7 @@ impl Tracer {
 
     pub fn set_materials(&mut self, words: &[u32]) {
         if words.len() * 4 > self.matp.size() as usize {
+            self.matp.destroy();
             self.matp = storage(&self.device, &self.queue, "matp", bytemuck::cast_slice(words));
             self.group = None;
         } else {
@@ -470,6 +478,9 @@ impl Tracer {
             return;
         }
         self.deposit_size = (w, h);
+        // Called before this frame's first pass, so only submitted work used these.
+        self.deposit.destroy();
+        self.accum.iter().chain([&self.blur]).for_each(wgpu::Texture::destroy);
         self.deposit = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("deposit"),
             size: (w as u64 * h as u64 * 16).max(16),
@@ -487,6 +498,8 @@ impl Tracer {
 
     fn ensure_ldr(&mut self, w: u32, h: u32) {
         if self.ldr.width() != w || self.ldr.height() != h {
+            // No earlier pass of this frame used it.
+            self.ldr.destroy();
             self.ldr = target(&self.device, w, h, LDR);
             self.groups.borrow_mut().clear();
         }
