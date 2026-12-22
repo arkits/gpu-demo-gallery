@@ -1,3 +1,4 @@
+use sushi_engine::Archive;
 use sushi_engine::demo::Demo;
 use sushi_engine::gpu::Gpu;
 use sushi_engine::overlay::{Corner, Overlay, read_tga};
@@ -36,7 +37,8 @@ impl Player {
         instance: &wgpu::Instance,
         target: impl Into<wgpu::SurfaceTarget<'static>>,
         (width, height): (u32, u32),
-        data: &Data,
+        archive: &Archive,
+        logo: Option<&[u8]>,
     ) -> Result<Self, Error> {
         let surface = instance.create_surface(target)?;
         let adapter = instance
@@ -58,13 +60,13 @@ impl Player {
         surface.configure(&gpu.device, &config);
         let targets = Targets::new(&gpu, config.width, config.height);
         let presenter = Presenter::new(&gpu, config.format);
-        let mut demo = Demo::load(&gpu, &data.archive)?;
+        let mut demo = Demo::from_archive(&gpu, archive)?;
         let mut overlay = Overlay::new(&gpu);
         // Sizes and corners from 0x421c50.
         if !demo.chip_logo().is_empty() {
             overlay.add_logo(&gpu, demo.chip_logo(), Corner::BottomRight, 0.27);
         }
-        if let Some(logo) = data.logo.as_deref().and_then(read_tga) {
+        if let Some(logo) = logo.and_then(read_tga) {
             overlay.add_logo(&gpu, &[logo], Corner::BottomLeft, 0.25);
         }
         let ready = Arc::new(AtomicBool::new(false));

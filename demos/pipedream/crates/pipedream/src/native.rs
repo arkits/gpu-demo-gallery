@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pipedream::{Data, Player};
+use sushi_engine::Archive;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -201,11 +202,13 @@ impl App {
         let window = Arc::new(el.create_window(attrs)?);
         let size = window.inner_size();
         let instance = wgpu::Instance::default();
+        let archive = Archive::open(&self.data.archive)?;
         let player = Player::new(
             &instance,
             window.clone(),
             (size.width, size.height),
-            &self.data,
+            &archive,
+            self.data.logo.as_deref(),
         );
         let mut player = pollster::block_on(player)?;
         while !player.ready() {
