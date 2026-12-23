@@ -318,7 +318,10 @@ impl Demo {
 
     pub fn resize(&mut self, w: u32, h: u32) {
         let _ = (w, h);
-        self.depth = None;
+        // The browser frees nothing on drop.
+        if let Some((t, _)) = self.depth.take() {
+            t.destroy();
+        }
     }
 
     pub fn release_input(&mut self) {

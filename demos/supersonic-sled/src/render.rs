@@ -201,7 +201,6 @@ struct PipeKey {
 /// A constant buffer's contents: RDEF layout plus the param nodes that fill it.
 #[derive(Clone)]
 struct CbSrc {
-    name: String,
     /// The cbuffer's name in the shader (RDEF).
     cb: String,
     size: u32,
@@ -212,10 +211,24 @@ struct CbSrc {
     shape_transform: Option<String>,
 }
 
+/// Where one constant buffer lives in `Renderer::cb_blocks`.
 struct CbInst {
-    src: usize,
-    buf: wgpu::Buffer,
+    block: usize,
+    offset: usize,
+    size: usize,
 }
+
+/// Constant buffers share a few large buffers, each written once a frame. The scenes
+/// have about 3600 of them, and in Safari every `writeBuffer` is a message to its GPU
+/// process: that many a frame fills the queue until the browser refuses a render pass
+/// ("InvalidStateError: ... Unable to begin render pass").
+struct CbBlock {
+    buf: wgpu::Buffer,
+    data: Vec<u8>,
+    used: usize,
+}
+
+const CB_BLOCK: usize = 1 << 18;
 
 struct Draw {
     shape: String,
@@ -275,6 +288,7 @@ pub struct Renderer {
     cb_srcs: Vec<CbSrc>,
     cb_global: HashMap<String, usize>,
     cb_insts: HashMap<(usize, usize), CbInst>,
+    cb_blocks: Vec<CbBlock>,
     passes: Vec<PassPlan>,
     zero_vb: wgpu::Buffer,
     random: u32,
@@ -544,6 +558,7 @@ impl Renderer {
             cb_srcs: Vec::new(),
             cb_global: HashMap::new(),
             cb_insts: HashMap::new(),
+            cb_blocks: Vec::new(),
             passes: Vec::new(),
             zero_vb,
             random: 1,
@@ -1539,7 +1554,6 @@ impl Renderer {
                     .unwrap_or_default();
                 let i = self.cb_srcs.len();
                 self.cb_srcs.push(CbSrc {
-                    name: target.clone(),
                     cb: name.to_string(),
                     size,
                     vars,
@@ -1554,7 +1568,6 @@ impl Renderer {
                 let constants = p.nodes("constants").into_iter().cloned().collect();
                 let i = self.cb_srcs.len();
                 self.cb_srcs.push(CbSrc {
-                    name: format!("{owner}/{name}"),
                     cb: name.to_string(),
                     size,
                     vars,
@@ -1577,7 +1590,6 @@ impl Renderer {
             .unwrap_or_default();
         let i = self.cb_srcs.len();
         self.cb_srcs.push(CbSrc {
-            name: name.into(),
             cb: name.to_string(),
             size,
             vars,
@@ -2106,15 +2118,9 @@ impl Renderer {
                             );
                             let key = (src, pass);
                             if !self.cb_insts.contains_key(&key) {
-                                let size = self.cb_srcs[src].size.max(16) as u64;
-                                let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-                                    label: Some(&self.cb_srcs[src].name),
-                                    size: size.div_ceil(16) * 16,
-                                    usage: wgpu::BufferUsages::UNIFORM
-                                        | wgpu::BufferUsages::COPY_DST,
-                                    mapped_at_creation: false,
-                                });
-                                self.cb_insts.insert(key, CbInst { src, buf });
+                                let size = self.cb_srcs[src].size.max(16) as usize;
+                                let inst = self.alloc_cb(size.div_ceil(16) * 16);
+                                self.cb_insts.insert(key, inst);
                             }
                             entries_data.push((r.binding, Res::Cb(key)));
                         }
@@ -2203,7 +2209,14 @@ impl Renderer {
             let mut entries = Vec::new();
             for (b, r) in &entries_data {
                 let resource = match r {
-                    Res::Cb(k) => self.cb_insts[k].buf.as_entire_binding(),
+                    Res::Cb(k) => {
+                        let c = &self.cb_insts[k];
+                        wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.cb_blocks[c.block].buf,
+                            offset: c.offset as u64,
+                            size: wgpu::BufferSize::new(c.size as u64),
+                        })
+                    }
                     Res::Tex(t) => {
                         wgpu::BindingResource::TextureView(&self.textures[t].sample_view)
                     }
@@ -2317,6 +2330,34 @@ impl Renderer {
 
     // ---------------------------------------------------------------- frame
 
+    /// Room for a constant buffer of `size` bytes in a shared block.
+    fn alloc_cb(&mut self, size: usize) -> CbInst {
+        let align = self.device.limits().min_uniform_buffer_offset_alignment as usize;
+        let fits = |b: &CbBlock| b.used.next_multiple_of(align) + size <= b.data.len();
+        if !self.cb_blocks.last().is_some_and(fits) {
+            let len = CB_BLOCK.max(size);
+            self.cb_blocks.push(CbBlock {
+                buf: self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("constants"),
+                    size: len as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+                data: vec![0; len],
+                used: 0,
+            });
+        }
+        let block = self.cb_blocks.len() - 1;
+        let b = &mut self.cb_blocks[block];
+        let offset = b.used.next_multiple_of(align);
+        b.used = offset + size;
+        CbInst {
+            block,
+            offset,
+            size,
+        }
+    }
+
     /// Overwrite the start of a mesh stream (run-time data such as particles).
     /// A buffer the application fills, bound wherever a `BufferParam` names this
     /// geometry and channel (the debris systems create theirs in code, `0x4c6270`).
@@ -2397,8 +2438,8 @@ impl Renderer {
     ) {
         self.random = self.random.wrapping_mul(1103515245).wrapping_add(12345);
         // Fill constant buffers per pass.
-        let mut writes: Vec<(usize, usize, Vec<u8>)> = Vec::new();
-        for ((src, pass), _) in &self.cb_insts {
+        let mut blocks = std::mem::take(&mut self.cb_blocks);
+        for ((src, pass), inst) in &self.cb_insts {
             let p = &self.passes[*pass];
             let cam = fr.cams.get(&p.camera).copied().unwrap_or_default();
             let size = p
@@ -2409,14 +2450,15 @@ impl Renderer {
                 .map(|t| t.size)
                 .unwrap_or(self.size);
             let data = self.pack(&self.cb_srcs[*src], fr, &cam, size);
-            writes.push((*src, *pass, data));
+            let slot = &mut blocks[inst.block].data[inst.offset..inst.offset + inst.size];
+            let n = data.len().min(slot.len());
+            slot[..n].copy_from_slice(&data[..n]);
+            slot[n..].fill(0);
         }
-        for (src, pass, data) in writes {
-            let inst = &self.cb_insts[&(src, pass)];
-            let mut d = data;
-            d.resize(inst.buf.size() as usize, 0);
-            self.queue.write_buffer(&inst.buf, 0, &d);
+        for b in &blocks {
+            self.queue.write_buffer(&b.buf, 0, &b.data[..b.used]);
         }
+        self.cb_blocks = blocks;
         let mut enc = self.device.create_command_encoder(&Default::default());
         for p in &self.passes {
             if !p.active {

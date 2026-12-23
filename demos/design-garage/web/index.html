@@ -185,7 +185,7 @@
     if (/No suitable graphics adapter|no adapter|getContext\(\) returned null; webgpu/.test(text)) return "the browser has WebGPU but offers no graphics adapter for it. Its hardware acceleration may be switched off, or this graphics chip or driver is on its block list (chrome://gpu tells which); a newer graphics driver often helps.";
     if (/webgl2 not available/.test(text)) return "the browser offers no WebGL 2 here. Its hardware acceleration may be switched off, or this graphics chip or driver is on its block list; a newer graphics driver often helps.";
     if (/Load failed|Failed to fetch|NetworkError|network error|Error in input stream/.test(text)) return "the connection dropped while the demo downloaded. Check it and reload the page.";
-    if (/out of memory|allocation too large|Array buffer allocation failed/i.test(text)) return "this device ran out of memory. Close other tabs and reload the page.";
+    if (/out of memory|not enough memory|allocation too large|Array buffer allocation failed/i.test(text)) return "this device ran out of memory. Close other tabs and reload the page.";
     return text;
   };
 
@@ -413,7 +413,7 @@
         [/glow-[\d.]+\/src\/web_sys\.rs/, "gpu-lost"],
         // An old phone's WebGL driver that fails to compile a shader and says no more.
         [/Internal error in ShaderStages\([A-Z |]+\) shader: *\n/, "gpu-driver"],
-        [/out of memory|allocation too large|Array buffer allocation failed/i, "memory"],
+        [/out of memory|not enough memory|allocation too large|Array buffer allocation failed/i, "memory"],
       ].find(([re]) => re.test(text))?.[1]
         // A trap in the wasm allocator is memory running out.
         ?? (/RuntimeError: unreachable/i.test(text) && frames.some((f) => /__wbindgen_malloc|dlmalloc|alloc_error/.test(f.function ?? "")) ? "memory" : undefined)
