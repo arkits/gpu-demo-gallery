@@ -215,7 +215,11 @@ fn layout(header: &ShaderHeader, stream: usize) -> Result<VertexLayout> {
 impl Demo {
     /// `data` is the contents of the user's `Sushi.ati`.
     pub fn load(gpu: &Gpu, data: &[u8]) -> Result<Self> {
-        let archive = Archive::open(data)?;
+        Self::from_archive(gpu, &Archive::open(data)?)
+    }
+
+    /// From an opened archive, so the packed bytes can be freed before parsing.
+    pub fn from_archive(gpu: &Gpu, archive: &Archive) -> Result<Self> {
         let file = |name: &str| {
             archive
                 .get(name)
@@ -258,8 +262,8 @@ impl Demo {
             chip_logo: Vec::new(),
         };
         demo.create_buffers(gpu);
-        demo.load_scene(gpu, &archive, &scene)?;
-        demo.load_objects(gpu, &archive, &text("Objects/CarRoom.ini")?)?;
+        demo.load_scene(gpu, archive, &scene)?;
+        demo.load_objects(gpu, archive, &text("Objects/CarRoom.ini")?)?;
         demo.prewarm(gpu);
         let globals = scene::read_scene(file("Globals.ati")?)?;
         // Texture 3 of Globals.ati is ChipLogo.tga (0x421c50).

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use sushi_engine::Archive;
 use the_assassin::{Player, SOUNDTRACK, TITLE};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -205,7 +206,7 @@ impl App {
             &instance,
             window.clone(),
             (size.width, size.height),
-            &self.archive,
+            Archive::open(&self.archive)?,
             &self.logo,
         );
         let mut player = pollster::block_on(player)?;

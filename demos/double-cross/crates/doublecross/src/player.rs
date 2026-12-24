@@ -1,3 +1,4 @@
+use sushi_engine::Archive;
 use sushi_engine::demo::Demo;
 use sushi_engine::gpu::Gpu;
 use sushi_engine::overlay::{Corner, Overlay};
@@ -35,7 +36,7 @@ impl Player {
         instance: &wgpu::Instance,
         target: impl Into<wgpu::SurfaceTarget<'static>>,
         (width, height): (u32, u32),
-        archive: &[u8],
+        archive: Archive,
         logo: &[u8],
     ) -> Result<Self, Error> {
         let surface = instance.create_surface(target)?;
@@ -58,7 +59,7 @@ impl Player {
         surface.configure(&gpu.device, &config);
         let targets = Targets::new(&gpu, config.width, config.height, crate::TEN_BIT);
         let presenter = Presenter::new(&gpu, config.format);
-        let mut demo = Demo::load(&gpu, &[archive], crate::TEN_BIT)?;
+        let mut demo = Demo::from_archive(&gpu, archive, crate::TEN_BIT)?;
         if let Some(logo) = sushi_engine::overlay::read_tga(logo) {
             demo.set_logo(&gpu, &logo);
         }

@@ -9,3 +9,5 @@ pub mod pipeline;
 pub mod script;
 pub mod settings;
 pub mod targets;
+
+pub use sushi_formats::archive::Archive;

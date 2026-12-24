@@ -269,7 +269,11 @@ fn quad_matrix() -> Mat4 {
 impl Demo {
     /// `data` is the contents of the user's `Sushi.ati`.
     pub fn load(gpu: &Gpu, data: &[u8]) -> Result<Self> {
-        let archive = Archive::open(data)?;
+        Self::from_archive(gpu, &Archive::open(data)?)
+    }
+
+    /// From an opened archive, so the packed bytes can be freed before parsing.
+    pub fn from_archive(gpu: &Gpu, archive: &Archive) -> Result<Self> {
         let file = |name: &str| {
             archive
                 .get(name)
@@ -330,10 +334,10 @@ impl Demo {
         demo.quad_indices = demo.index_buffer(gpu, &[0, 2, 1, 2, 0, 3]);
         demo.quad_layout = demo.intern(VertexLayout(vec![quad_stream()]));
         demo.create_buffers(gpu);
-        demo.load_scene(gpu, &archive, &scene)?;
+        demo.load_scene(gpu, archive, &scene)?;
         // Some demos have only a scene.
         if let Ok(ini) = text(&format!("Objects/{}.ini", demo.settings.scene)) {
-            demo.load_objects(gpu, &archive, &ini)?;
+            demo.load_objects(gpu, archive, &ini)?;
         }
         demo.prewarm(gpu);
         let globals = scene::read_scene(file("Globals.ati")?)?;

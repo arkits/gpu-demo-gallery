@@ -8,3 +8,5 @@ pub mod overlay;
 pub mod pipeline;
 pub mod script;
 pub mod targets;
+
+pub use sushi_formats::archive::Archive;

@@ -11,3 +11,5 @@ pub mod psystem;
 pub mod settings;
 pub mod targets;
 pub mod transfer;
+
+pub use sushi_formats::archive::Archive;

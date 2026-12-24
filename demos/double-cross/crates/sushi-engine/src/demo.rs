@@ -558,6 +558,11 @@ impl Demo {
             [one] => Archive::open(one)?,
             parts => Archive::open(&parts.concat())?,
         };
+        Self::from_archive(gpu, archive, ten)
+    }
+
+    /// From an opened archive, so the packed bytes can be freed before parsing.
+    pub fn from_archive(gpu: &Gpu, archive: Archive, ten: bool) -> Result<Self> {
         let text = |name: &str| -> Result<String> {
             let b = archive
                 .get(name)
@@ -807,7 +812,12 @@ impl Demo {
         let size = data.len() as u64;
         let usage = usage | wgpu::BufferUsages::COPY_DST;
         let made = |size: u64| {
-            gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false })
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
         };
         let id = if let Some(id) = self.free_buffers.pop() {
             self.index_formats.remove(&id);

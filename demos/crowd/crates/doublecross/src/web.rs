@@ -1,6 +1,8 @@
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
+use sushi_engine::Archive;
+
 use crate::Player;
 
 #[wasm_bindgen(start)]
@@ -27,7 +29,13 @@ impl WebPlayer {
             ..desc
         });
         let target = wgpu::SurfaceTarget::Canvas(canvas);
-        let player = Player::new(&instance, target, size, &archive, &logo).await;
+        // Unpacked first so the packed bytes are freed before the demo is parsed:
+        // wasm memory never shrinks, so the peak is what a phone must have.
+        let archive = {
+            let bytes = archive;
+            Archive::open(&bytes).map_err(|e| JsError::new(&e.to_string()))?
+        };
+        let player = Player::new(&instance, target, size, archive, &logo).await;
         player
             .map(WebPlayer)
             .map_err(|e| JsError::new(&e.to_string()))

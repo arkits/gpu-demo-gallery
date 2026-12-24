@@ -26,14 +26,46 @@ fn bad(what: impl std::fmt::Display) -> Error {
     }
 }
 
+/// Reads a pack in one allocation: its table gives the size of everything after
+/// it. Left to grow by doubling, Pipe Dream's 131 MB pack briefly took 200 MB.
+fn read_sized(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
+    fn take(r: &mut impl Read, raw: &mut Vec<u8>, n: usize) -> std::io::Result<()> {
+        let start = raw.len();
+        raw.resize(start + n, 0);
+        r.read_exact(&mut raw[start..])
+    }
+    fn int(raw: &[u8]) -> usize {
+        (i32::from_le_bytes(raw[raw.len() - 4..].try_into().unwrap())).max(0) as usize
+    }
+    let mut raw = Vec::new();
+    take(r, &mut raw, 12)?;
+    if raw[..8] == PACK_MAGIC[..] {
+        let mut rest = 0usize;
+        for _ in 0..int(&raw) {
+            take(r, &mut raw, 4)?;
+            let name = int(&raw);
+            if name > 4096 {
+                // Damaged: read the rest as it comes and let unpack report it.
+                rest = 0;
+                break;
+            }
+            take(r, &mut raw, name)?;
+            take(r, &mut raw, 4)?;
+            rest = rest.saturating_add(int(&raw));
+        }
+        // A size too large to reserve is a damaged pack, which unpack reports.
+        let _ = raw.try_reserve_exact(rest);
+    }
+    r.read_to_end(&mut raw)?;
+    Ok(raw)
+}
+
 impl Archive {
     pub fn open(data: &[u8]) -> Result<Self> {
         if data.starts_with(XZ_MAGIC) {
-            let mut raw = Vec::new();
             // Verifies the checksums stored by xz.
-            lzma_rust2::XzReader::new(data, false)
-                .read_to_end(&mut raw)
-                .map_err(|e| bad(format!("xz: {e}")))?;
+            let mut xz = lzma_rust2::XzReader::new(data, false);
+            let raw = read_sized(&mut xz).map_err(|e| bad(format!("xz: {e}")))?;
             return Self::unpack(raw);
         }
         Self::unzip(data)

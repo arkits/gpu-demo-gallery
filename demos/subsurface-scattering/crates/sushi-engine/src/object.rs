@@ -103,7 +103,7 @@ pub struct Clip {
     bones: Vec<Bone>,
     params: Vec<ParamTrack>,
     visibility: Option<ParamTrack>,
-    bounds: Vec<[f32; 10]>,
+    bounds: Runs,
     bound_times: Times,
     bounds_end: f32,
 }
@@ -116,6 +116,42 @@ fn wrap(time: f32, end: f32) -> f32 {
 /// Tracks have a length of their own: that of the bones is 0 for what stands still.
 fn track_time(p: &ParamTrack, time: f32) -> f32 {
     wrap(time, f32_at(&p.raw, 0x4c))
+}
+
+/// Bounds samples stored as runs of identical values. There is one sample per
+/// frame and most instruments rest for much of the show: kept whole, they came
+/// to 69 MB, enough to run a phone out of memory while loading.
+#[derive(Debug, Default)]
+struct Runs {
+    /// First sample index of each run.
+    starts: Vec<u32>,
+    values: Vec<[f32; 10]>,
+    len: usize,
+}
+
+impl Runs {
+    fn new(samples: impl Iterator<Item = [f32; 10]>) -> Self {
+        let mut r = Self::default();
+        for (i, v) in samples.enumerate() {
+            let same = r
+                .values
+                .last()
+                .is_some_and(|l| l.map(f32::to_bits) == v.map(f32::to_bits));
+            if !same {
+                r.starts.push(i as u32);
+                r.values.push(v);
+            }
+            r.len = i + 1;
+        }
+        r.starts.shrink_to_fit();
+        r.values.shrink_to_fit();
+        r
+    }
+
+    fn get(&self, i: usize) -> &[f32; 10] {
+        let run = self.starts.partition_point(|&s| s as usize <= i) - 1;
+        &self.values[run]
+    }
 }
 
 impl Clip {
@@ -131,7 +167,7 @@ impl Clip {
             bones: a.bones.iter().map(Bone::new).collect(),
             params,
             visibility: visibility.into_iter().next(),
-            bounds: a.bounds.iter().map(bounds).collect(),
+            bounds: Runs::new(a.bounds.iter().map(bounds)),
             bound_times: Times::new(&a.bound_gaps),
             bounds_end: a.max_time,
         }
@@ -192,9 +228,12 @@ impl Clip {
     /// Bounding box and sphere, interpolated between samples (0x431b00): min,
     /// max, center, radius.
     pub fn bounds(&self, time: f32) -> Option<(Vec3, Vec3, Vec3, f32)> {
-        let last = self.bounds.len().checked_sub(1)?;
+        let last = self.bounds.len.checked_sub(1)?;
         let (i, f) = self.bound_times.locate(wrap(time, self.bounds_end));
-        let (a, b) = (&self.bounds[i.min(last)], &self.bounds[(i + 1).min(last)]);
+        let (a, b) = (
+            self.bounds.get(i.min(last)),
+            self.bounds.get((i + 1).min(last)),
+        );
         let v = |o: usize| {
             Vec3::new(a[o], a[o + 1], a[o + 2]).lerp(Vec3::new(b[o], b[o + 1], b[o + 2]), f)
         };
@@ -221,7 +260,7 @@ mod tests {
             bones: Vec::new(),
             params: Vec::new(),
             visibility: Some(track),
-            bounds: Vec::new(),
+            bounds: Runs::default(),
             bound_times: Times::new(&[]),
             bounds_end: 0.0,
         };
@@ -248,5 +287,31 @@ mod tests {
         assert_eq!(t.locate(0.5), (0, 0.5));
         assert_eq!(t.locate(1.0).0, 2);
         assert_eq!(t.locate(1.5), (2, 0.5));
+    }
+}
+
+#[cfg(test)]
+mod runs_tests {
+    use super::Runs;
+
+    #[test]
+    fn runs_return_every_sample() {
+        let s = |v: f32| [v; 10];
+        let samples = [
+            s(1.0),
+            s(1.0),
+            s(2.0),
+            s(2.0),
+            s(2.0),
+            s(-0.0),
+            s(0.0),
+            s(3.0),
+        ];
+        let r = Runs::new(samples.iter().copied());
+        assert_eq!(r.len, samples.len());
+        assert_eq!(r.values.len(), 5);
+        for (i, v) in samples.iter().enumerate() {
+            assert_eq!(r.get(i).map(f32::to_bits), v.map(f32::to_bits));
+        }
     }
 }

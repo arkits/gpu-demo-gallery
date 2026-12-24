@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dangerous_curves::{Player, SOUNDTRACK, TITLE};
+use sushi_engine::Archive;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -205,7 +206,7 @@ impl App {
             &instance,
             window.clone(),
             (size.width, size.height),
-            &self.archive,
+            Archive::open(&self.archive)?,
             &self.logo,
         );
         let mut player = pollster::block_on(player)?;

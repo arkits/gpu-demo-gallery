@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use naturallight::Player;
 use naturallight::music::{Pcm, decode_wav};
+use sushi_engine::Archive;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -223,11 +224,12 @@ impl App {
         let window = Arc::new(el.create_window(attrs)?);
         let size = window.inner_size();
         let instance = wgpu::Instance::default();
+        let archive = Archive::open(&self.archive)?;
         let player = Player::new(
             &instance,
             window.clone(),
             (size.width, size.height),
-            &self.archive,
+            &archive,
         );
         let mut player = pollster::block_on(player)?;
         while !player.ready() {
