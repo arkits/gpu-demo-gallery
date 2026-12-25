@@ -222,6 +222,20 @@
     ...devices.map((d) => d.lost),
     new Promise((done) => setTimeout(done, ms)),
   ]);
+  // Firefox keeps a page the visitor left for minutes, ready for Back, and its
+  // GPU device with it. After Apollo 11 the next demo in the same tab was then
+  // refused a device ("OperationError: Not enough memory left"). A page that is
+  // left gives its devices back at once; if the browser does bring it back, it
+  // starts over.
+  let released = false;
+  addEventListener("pagehide", () => {
+    if (!devices.length) return;
+    released = true;
+    for (const d of devices) d.destroy();
+  });
+  addEventListener("pageshow", (e) => {
+    if (e.persisted && released) location.reload();
+  });
   if (window.GPUCommandEncoder) {
     const beginRenderPass = GPUCommandEncoder.prototype.beginRenderPass;
     GPUCommandEncoder.prototype.beginRenderPass = function (...args) {
