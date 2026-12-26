@@ -752,7 +752,8 @@
     }
   }
   // The demo goes on without its sound.
-  const extra = (url) => get(url).then(joinBytes).catch((e) => (console.error(e), null));
+  // A dropped or blocked download (TypeError) is only a warning; a wrong answer from the server is an error.
+  const extra = (url) => get(url).then(joinBytes).catch((e) => (console[e instanceof TypeError ? "warn" : "error"](e), null));
   const mb = (n) => (n / 1e6).toFixed(0);
   try {
     const manifest = await fetch("./local/assets.json").catch(() => null);
